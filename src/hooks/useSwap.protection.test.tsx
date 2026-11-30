@@ -10,6 +10,7 @@ import { useAccount, useBalance, usePublicClient, useWalletClient } from "wagmi"
 import { BASE_MAINNET_TOKENS } from "@/config/tokens";
 import { getRoutePriceImpact } from "@/lib/amm/price-impact";
 import { quoteSmartRoutes, routeCandidates } from "@/lib/amm/smart-routing";
+import { splitSwapFee } from "@/lib/amm/swap-fee";
 
 import { useSwap } from "./useSwap";
 
@@ -34,6 +35,8 @@ const sd = BASE_MAINNET_TOKENS.find((t) => t.symbol === "SD")!;
 const account = "0x0000000000000000000000000000000000000001";
 const route = routeCandidates(eth, sd).find((r) => r.venue === "Uniswap V2")!;
 const output = parseEther("100");
+// Base swaps go through SwapFeeRouter: routes are quoted and checked on the input after its 0.25%.
+const AFTER_FEE = splitSwapFee(parseEther("0.01")).net;
 const wallet = {
   getChainId: vi.fn(),
   getAddresses: vi.fn(),
@@ -113,7 +116,7 @@ describe("venue choice", () => {
         client,
         8453,
         baseSwapRoute,
-        parseEther("0.01"),
+        AFTER_FEE,
         picked.output,
         1n
       )
@@ -164,7 +167,7 @@ describe("swap impact execution guard", () => {
       client,
       8453,
       route,
-      parseEther("0.01"),
+      AFTER_FEE,
       output,
       101n
     );

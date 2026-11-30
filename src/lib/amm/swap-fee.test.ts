@@ -25,9 +25,9 @@ describe("swap fee", () => {
     expect(splitSwapFee(399n)).toEqual({ fee: 0n, net: 399n });
   });
 
-  it("is off until a deployed address is configured", () => {
-    expect(SWAP_FEE_ROUTER[8453]).toBeUndefined();
-    expect(swapFeeRouterFor(8453)).toBeUndefined();
+  it("is live on Base only", () => {
+    expect(SWAP_FEE_ROUTER[8453]).toBe("0x61b5250d80c5338faDFEf386a617597e27c231b0");
+    expect(swapFeeRouterFor(8453)).toBe("0x61b5250d80c5338faDFEf386a617597e27c231b0");
     expect(swapFeeRouterFor(1)).toBeUndefined();
     expect(swapFeeRouterFor(undefined)).toBeUndefined();
   });

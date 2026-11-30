@@ -3,8 +3,8 @@
 // rest and calls it with the calldata the page already builds (routeSwapCall), so each venue's own
 // router still enforces the user's minimum output.
 //
-// Off until a deployed address is set below: with no address /swap quotes and swaps exactly as it
-// did before (no fee, approvals to the venue router).
+// Live on Base. A chain with no address here quotes and swaps as before (no fee, approvals to the
+// venue router).
 import { type Abi, type Address, encodeFunctionData, parseAbi, zeroAddress } from "viem";
 
 import type { Token } from "@/config/tokens";
@@ -14,11 +14,15 @@ export const SWAP_FEE_BIPS = 25n;
 
 /**
  * Deployed SwapFeeRouter per chain. Its constructor fixes the fee recipient and the venue router
- * allow-list (the Base routers in src/config/contracts.ts and AERODROME_ROUTER); set an address
- * here only after checking both on chain.
+ * allow-list (the Base routers in src/config/contracts.ts and AERODROME_ROUTER).
+ *
+ * Base: deployed 2026-11-30, tx 0x8e220861d48216b55ccc0a1fa534241b2c504d37e8fde971bef91edc50a83e47
+ * (block 64239168) from 0x9dC0…7C98. Checked on chain: deploy data matches the tested build,
+ * feeRecipient() = 0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98, FEE_BIPS() = 25, routers() = the
+ * eight /swap routers; simulated ETH→USDC swaps through it on Uniswap V2, V3 and Aerodrome.
  */
 export const SWAP_FEE_ROUTER: Readonly<Record<number, Address | undefined>> = {
-  8453: undefined,
+  8453: "0x61b5250d80c5338faDFEf386a617597e27c231b0",
 };
 
 export function swapFeeRouterFor(chainId: number | undefined): Address | undefined {
