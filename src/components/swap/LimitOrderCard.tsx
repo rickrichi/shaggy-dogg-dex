@@ -222,6 +222,9 @@ export const LimitOrderCard = memo<LimitOrderCardProps>(({ tokens, chainId, onCo
     marketPrice && parseFloat(limitPrice) > 0
       ? ((parseFloat(limitPrice) - marketPrice) / marketPrice) * 100
       : null;
+  // "Use market price" rounds to 8 decimals, which can land a hair under market. Within 0.01% the
+  // limit is treated as at market rather than shown as "-0.00%" with a below-market warning.
+  const atMarket = discrepancy !== null && Math.abs(discrepancy) < 0.01;
 
   const wrongChain = isConnected && supported && walletChainId !== chainId;
   const validationError = (() => {
@@ -493,14 +496,17 @@ export const LimitOrderCard = memo<LimitOrderCardProps>(({ tokens, chainId, onCo
                 Market (after fees): {trimDecimal(marketPrice.toFixed(12), 8)}
               </span>
             )}
-            {discrepancy !== null && (
-              <span className={discrepancy >= 0 ? "text-green-600" : "text-red-600"}>
-                {discrepancy >= 0 ? "+" : ""}
-                {discrepancy.toFixed(2)}% vs market
-              </span>
-            )}
+            {discrepancy !== null &&
+              (atMarket ? (
+                <span className="text-gray-500">At market</span>
+              ) : (
+                <span className={discrepancy > 0 ? "text-green-600" : "text-red-600"}>
+                  {discrepancy > 0 ? "+" : ""}
+                  {discrepancy.toFixed(2)}% vs market
+                </span>
+              ))}
           </div>
-          {discrepancy !== null && discrepancy < 0 && (
+          {discrepancy !== null && !atMarket && discrepancy < 0 && (
             <p className="text-xs text-amber-700">
               Below market: this fills almost at once, at market price or better.
             </p>
