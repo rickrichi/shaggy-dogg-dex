@@ -19,6 +19,7 @@ import {
 import { type Address, erc20Abi, formatGwei, getAddress } from "viem";
 import { useAccount, useBlockNumber, useGasPrice, usePublicClient, useSwitchChain } from "wagmi";
 
+import { LimitOrderCard } from "@/components/swap/LimitOrderCard";
 import { MarketScanner } from "@/components/swap/MarketScanner";
 import { PriceChart } from "@/components/swap/PriceChart";
 import { SwapCard } from "@/components/swap/SwapCard";
@@ -205,6 +206,7 @@ export default function Swap() {
   // ────────────────────────────────────────────────────────────────────────────
 
   const activeSwap = useSwap(baseTokens.initialSell, baseTokens.initialBuy);
+  const [tradeTab, setTradeTab] = useState<"swap" | "limit">("swap");
   const { sellToken, buyToken } = activeSwap.state;
 
   // Reflect the selected token pair's network when disconnected so L1 vs Base L2 badges & venues stay accurate.
@@ -579,7 +581,10 @@ export default function Swap() {
                 className="pointer-events-none absolute -inset-1 -z-10 rounded-3xl bg-gradient-to-b from-purple-500/15 via-fuchsia-500/10 to-pink-500/10 blur-xl"
               />
 
-              <Tabs value="swap">
+              <Tabs
+                value={tradeTab}
+                onValueChange={(v) => setTradeTab(v === "limit" ? "limit" : "swap")}
+              >
                 <TabsList className="mb-2.5 grid h-10 w-full grid-cols-2 rounded-xl border border-purple-200/70 bg-white/90 p-1 shadow-sm backdrop-blur-md">
                   <TabsTrigger
                     value="swap"
@@ -589,11 +594,9 @@ export default function Swap() {
                   </TabsTrigger>
                   <TabsTrigger
                     value="limit"
-                    disabled
-                    aria-label="Limit orders coming soon"
-                    className="rounded-lg text-xs font-semibold text-slate-400"
+                    className="rounded-lg text-xs font-bold tracking-wide data-[state=active]:bg-gradient-to-r data-[state=active]:from-purple-600 data-[state=active]:to-pink-600 data-[state=active]:text-white data-[state=active]:shadow-sm"
                   >
-                    Limit · Soon
+                    Limit
                   </TabsTrigger>
                 </TabsList>
                 <TabsContent value="swap" className="mt-0">
@@ -616,6 +619,13 @@ export default function Swap() {
                     onSettingsChange={setShowSettings}
                     usdPrices={usdPrices}
                     onImportCustomToken={handleImportCustomToken}
+                  />
+                </TabsContent>
+                <TabsContent value="limit" className="mt-0">
+                  <LimitOrderCard
+                    tokens={chainTokens}
+                    chainId={displayChainId}
+                    onConnectWallet={() => openWalletConnect("list")}
                   />
                 </TabsContent>
               </Tabs>

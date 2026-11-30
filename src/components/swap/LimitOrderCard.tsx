@@ -1,5 +1,9 @@
 // src/components/swap/LimitOrderCard.tsx
-import { memo, useMemo, useState } from "react";
+//
+// Limit orders settled by CoW Protocol (see src/lib/limit/cow.ts). The user approves the sell token
+// to CoW's vault relayer once, signs the order off-chain, and solvers fill it only at or above the
+// limit price before it expires. Unfilled orders cost nothing and can be cancelled off-chain for free.
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   AlertCircle,
@@ -7,20 +11,15 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  Settings,
+  Loader2,
+  X,
 } from "lucide-react";
-import { formatUnits } from "viem";
+import { type Address, erc20Abi, formatUnits, getAddress, parseUnits } from "viem";
+import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from "wagmi";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -30,464 +29,637 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-
-import type { Token } from "@/config/tokens";
-import type { UseSwapReturn } from "@/hooks/useSwap";
+import { type Erc20Token, isErc20Token, type Token } from "@/config/tokens";
+import { approvalSequence } from "@/lib/approvals";
+import {
+  buildLimitOrder,
+  CANCELLATION_TYPES,
+  cancelOrders,
+  COW_NATIVE_BUY_TOKEN,
+  COW_VAULT_RELAYER,
+  cowDomain,
+  type CowOrder,
+  cowOrderUrl,
+  fetchMarketQuote,
+  fetchOrders,
+  isLimitChain,
+  type LimitChainId,
+  minBuyAmount,
+  ORDER_TYPES,
+  submitLimitOrder,
+} from "@/lib/limit/cow";
 
 // ══════════════════════════════════════════════════════════════════════════════
-// TYPES
+// TYPES & CONSTANTS
 // ══════════════════════════════════════════════════════════════════════════════
 
 type ExpiryOption = "1h" | "24h" | "7d" | "30d" | "custom";
 
-interface ExpiryConfig {
-  readonly label: string;
-  readonly seconds: number;
-}
-
-interface LimitOrderCardProps {
-  swap: UseSwapReturn;
-  tokens: readonly Token[];
-  approveHash?: `0x${string}`;
-  swapHash?: `0x${string}`;
-  showSettings: boolean;
-  onSettingsChange: (open: boolean) => void;
-}
-
-// ══════════════════════════════════════════════════════════════════════════════
-// CONSTANTS
-// ══════════════════════════════════════════════════════════════════════════════
-
-const EXPIRY_OPTIONS: Record<ExpiryOption, ExpiryConfig> = {
+const EXPIRY_OPTIONS: Record<ExpiryOption, { label: string; seconds: number }> = {
   "1h": { label: "1 Hour", seconds: 3600 },
   "24h": { label: "24 Hours", seconds: 86400 },
   "7d": { label: "7 Days", seconds: 604800 },
   "30d": { label: "30 Days", seconds: 2592000 },
   custom: { label: "Custom", seconds: 0 },
-} as const;
+};
+
+/** CoW rejects orders that expire more than a year out. */
+const MAX_EXPIRY_HOURS = 24 * 365;
+
+interface LimitOrderCardProps {
+  /** Tokens of the chain the page shows. */
+  tokens: readonly Token[];
+  /** Chain the page shows (wallet chain when connected). */
+  chainId: number | undefined;
+  onConnectWallet: () => void;
+}
+
+type Status =
+  | { kind: "idle" }
+  | { kind: "busy"; message: string }
+  | { kind: "error"; message: string }
+  | { kind: "placed"; uid: string };
+
+const tokenAddress = (t: Token): Address => (isErc20Token(t) ? t.address : COW_NATIVE_BUY_TOKEN);
+
+const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+function errorMessage(err: unknown): string {
+  if (err && typeof err === "object" && "shortMessage" in err) {
+    return String((err as { shortMessage: unknown }).shortMessage);
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+function trimDecimal(value: string, max = 6): string {
+  const [whole, frac = ""] = value.split(".");
+  const cut = frac.slice(0, max).replace(/0+$/, "");
+  return cut ? `${whole}.${cut}` : (whole ?? "0");
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // COMPONENT
 // ══════════════════════════════════════════════════════════════════════════════
 
-export const LimitOrderCard = memo<LimitOrderCardProps>(
-  ({ swap, tokens, approveHash, swapHash, showSettings, onSettingsChange }) => {
-    const { state, balances, actions } = swap;
+export const LimitOrderCard = memo<LimitOrderCardProps>(({ tokens, chainId, onConnectWallet }) => {
+  const { address, chainId: walletChainId, isConnected } = useAccount();
+  const { data: wallet } = useWalletClient();
+  const { switchChain, isPending: isSwitching } = useSwitchChain();
+  const supported = isLimitChain(chainId);
+  const limitChain: LimitChainId | undefined = supported ? chainId : undefined;
+  const publicClient = usePublicClient(limitChain ? { chainId: limitChain } : {});
 
-    // ────────────────────────────────────────────────────────────────────────────
-    // Limit Order Specific State
-    // ────────────────────────────────────────────────────────────────────────────
+  const sellTokens = useMemo(() => tokens.filter(isErc20Token), [tokens]);
+  const [sellToken, setSellToken] = useState<Erc20Token | undefined>(sellTokens[0]);
+  const [buyToken, setBuyToken] = useState<Token | undefined>(
+    tokens.find((t) => !sellTokens[0] || !sameAddress(tokenAddress(t), sellTokens[0].address))
+  );
+  const [sellAmount, setSellAmount] = useState("");
+  const [limitPrice, setLimitPrice] = useState("");
+  const [expiry, setExpiry] = useState<ExpiryOption>("7d");
+  const [customHours, setCustomHours] = useState("");
+  const [marketPrice, setMarketPrice] = useState<number | null>(null);
+  const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const [orders, setOrders] = useState<CowOrder[]>([]);
+  const [cancelling, setCancelling] = useState<string | null>(null);
 
-    const [limitPrice, setLimitPrice] = useState<string>("");
-    const [expiry, setExpiry] = useState<ExpiryOption>("24h");
-    const [customExpiryHours, setCustomExpiryHours] = useState<string>("");
+  // Reset the pair when the chain (and so the token list) changes.
+  useEffect(() => {
+    const first = sellTokens[0];
+    setSellToken(first);
+    setBuyToken(tokens.find((t) => !first || !sameAddress(tokenAddress(t), first.address)));
+    setMarketPrice(null);
+  }, [tokens, sellTokens]);
 
-    // ────────────────────────────────────────────────────────────────────────────
-    // Computed Values
-    // ────────────────────────────────────────────────────────────────────────────
+  const sellUnits = useMemo(() => {
+    if (!sellToken || !sellAmount) return 0n;
+    try {
+      return parseUnits(sellAmount.trim(), sellToken.decimals);
+    } catch {
+      return 0n;
+    }
+  }, [sellAmount, sellToken]);
 
-    const formatBalance = (balance: typeof balances.sell) => {
-      if (!balance) return "0.0000";
-      return parseFloat(formatUnits(balance.value, balance.decimals)).toFixed(4);
+  const buyUnits = useMemo(() => {
+    if (!sellToken || !buyToken || !limitPrice || sellUnits === 0n) return 0n;
+    try {
+      return minBuyAmount(sellUnits, sellToken.decimals, limitPrice, buyToken.decimals);
+    } catch {
+      return 0n;
+    }
+  }, [sellUnits, sellToken, buyToken, limitPrice]);
+
+  const expiryHours =
+    expiry === "custom" ? parseFloat(customHours) || 0 : EXPIRY_OPTIONS[expiry].seconds / 3600;
+  const validTo = Math.floor(Date.now() / 1000 + expiryHours * 3600);
+
+  // Market rate (CoW quote, fee included) for the entered amount, refreshed as inputs settle.
+  useEffect(() => {
+    setMarketPrice(null);
+    if (!limitChain || !sellToken || !buyToken || sellUnits === 0n) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      fetchMarketQuote(
+        limitChain,
+        {
+          sellToken: sellToken.address,
+          buyToken: tokenAddress(buyToken),
+          owner: address ?? "0x0000000000000000000000000000000000000000",
+          sellAmount: sellUnits,
+        },
+        ctrl.signal
+      )
+        .then((q) => {
+          const sold = Number(formatUnits(q.sellAmount, sellToken.decimals));
+          const bought = Number(formatUnits(q.buyAmount, buyToken.decimals));
+          if (sold > 0) setMarketPrice(bought / sold);
+        })
+        .catch(() => {
+          // No route or quote: the order can still be placed; the hint just stays hidden.
+        });
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
     };
+  }, [limitChain, sellToken, buyToken, sellUnits, address]);
 
-    const expiryTimestamp = useMemo(() => {
-      if (expiry === "custom") {
-        const hours = parseFloat(customExpiryHours) || 0;
-        return Date.now() + hours * 3600 * 1000;
+  const refreshOrders = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!limitChain || !address) {
+        setOrders([]);
+        return;
       }
-      return Date.now() + EXPIRY_OPTIONS[expiry].seconds * 1000;
-    }, [expiry, customExpiryHours]);
-
-    const expiryDate = useMemo(() => {
-      return new Date(expiryTimestamp).toLocaleString();
-    }, [expiryTimestamp]);
-
-    const calculatedReceiveAmount = useMemo(() => {
-      if (!state.sellAmount || !limitPrice) return "0.0";
-      const sellAmt = parseFloat(state.sellAmount);
-      const price = parseFloat(limitPrice);
-      return (sellAmt * price).toFixed(6);
-    }, [state.sellAmount, limitPrice]);
-
-    const currentMarketPrice = useMemo(() => {
-      if (!state.sellAmount || !state.buyAmount) return null;
-      const sellAmt = parseFloat(state.sellAmount);
-      const buyAmt = parseFloat(state.buyAmount);
-      if (sellAmt === 0) return null;
-      return buyAmt / sellAmt;
-    }, [state.sellAmount, state.buyAmount]);
-
-    const priceDiscrepancy = useMemo(() => {
-      if (!currentMarketPrice || !limitPrice) return null;
-      const limit = parseFloat(limitPrice);
-      const market = currentMarketPrice;
-      const diff = ((limit - market) / market) * 100;
-      return {
-        percentage: diff,
-        isBetter: diff > 0,
-      };
-    }, [currentMarketPrice, limitPrice]);
-
-    // ────────────────────────────────────────────────────────────────────────────
-    // Event Handlers
-    // ────────────────────────────────────────────────────────────────────────────
-
-    const handleUseMarketPrice = () => {
-      if (currentMarketPrice) {
-        setLimitPrice(currentMarketPrice.toFixed(6));
+      try {
+        const all = await fetchOrders(limitChain, address, signal);
+        setOrders(all.filter((o) => o.class === undefined || o.class === "limit"));
+      } catch {
+        // Keep the last list on a transient API error.
       }
+    },
+    [limitChain, address]
+  );
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void refreshOrders(ctrl.signal);
+    const id = setInterval(() => void refreshOrders(ctrl.signal), 30_000);
+    return () => {
+      clearInterval(id);
+      ctrl.abort();
     };
+  }, [refreshOrders]);
 
-    // ────────────────────────────────────────────────────────────────────────────
-    // Render
-    // ────────────────────────────────────────────────────────────────────────────
+  const symbolFor = (addr: string) =>
+    tokens.find((t) => sameAddress(tokenAddress(t), addr))?.symbol ?? `${addr.slice(0, 6)}…`;
+  const decimalsFor = (addr: string) =>
+    tokens.find((t) => sameAddress(tokenAddress(t), addr))?.decimals;
 
-    return (
-      <Card className="border-2 border-blue-200 bg-white/95 shadow-xl backdrop-blur-sm">
-        <CardHeader className="pb-4">
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2 text-lg font-bold">
-              <Clock className="size-5 text-blue-600" />
-              Limit Order Preview
-            </CardTitle>
-            <Dialog open={showSettings} onOpenChange={onSettingsChange}>
-              <DialogTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Limit order settings"
-                  className="hover:bg-blue-50"
-                >
-                  <Settings className="size-4" />
-                </Button>
-              </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Limit Order Settings</DialogTitle>
-                </DialogHeader>
-                <div className="space-y-4">
-                  <div>
-                    <Label htmlFor="slippage" className="text-sm font-medium">
-                      Slippage Tolerance (%)
-                    </Label>
-                    <div className="mt-2 flex gap-2">
-                      {[0.1, 0.5, 1.0].map((value) => (
-                        <Button
-                          key={value}
-                          variant={state.slippage === value ? "default" : "outline"}
-                          size="sm"
-                          onClick={() => actions.setSlippage(value)}
-                          aria-pressed={state.slippage === value}
-                        >
-                          {value}%
-                        </Button>
-                      ))}
-                      <Input
-                        id="slippage"
-                        type="number"
-                        value={state.slippage}
-                        onChange={(e) => actions.setSlippage(parseFloat(e.target.value))}
-                        className="w-20"
-                        placeholder="Custom"
-                        min="0.01"
-                        max="50"
-                        step="0.1"
-                        aria-label="Custom slippage"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </DialogContent>
-            </Dialog>
-          </div>
-        </CardHeader>
+  const discrepancy =
+    marketPrice && parseFloat(limitPrice) > 0
+      ? ((parseFloat(limitPrice) - marketPrice) / marketPrice) * 100
+      : null;
 
-        <CardContent className="space-y-4">
-          {/* Important Disclaimer */}
+  const wrongChain = isConnected && supported && walletChainId !== chainId;
+  const validationError = (() => {
+    if (!supported) return "Limit orders are available on Base and Ethereum";
+    if (!sellToken || !buyToken) return "Select tokens";
+    if (sameAddress(sellToken.address, tokenAddress(buyToken)))
+      return "Select two different tokens";
+    if (sellUnits === 0n) return "Enter an amount";
+    if (buyUnits === 0n) return "Enter a limit price";
+    if (!(expiryHours > 0) || expiryHours > MAX_EXPIRY_HOURS) return "Expiry must be within a year";
+    return null;
+  })();
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // Actions
+  // ────────────────────────────────────────────────────────────────────────────
+
+  const placeOrder = async () => {
+    if (validationError || !limitChain || !sellToken || !buyToken) return;
+    if (!address || !wallet || !publicClient) return;
+    const owner = getAddress(address);
+    try {
+      setStatus({ kind: "busy", message: "Checking balance…" });
+      const balance = await publicClient.readContract({
+        address: sellToken.address,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [owner],
+      });
+      if (balance < sellUnits) {
+        setStatus({ kind: "error", message: `Insufficient ${sellToken.symbol} balance` });
+        return;
+      }
+
+      // Exact-amount approval to CoW's vault relayer (the only on-chain step).
+      const approvals = await approvalSequence(publicClient, {
+        token: sellToken.address,
+        owner,
+        spender: COW_VAULT_RELAYER,
+        amount: sellUnits,
+      });
+      for (const amount of approvals) {
+        setStatus({ kind: "busy", message: `Approve ${sellToken.symbol} in your wallet…` });
+        const hash = await wallet.writeContract({
+          address: sellToken.address,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [COW_VAULT_RELAYER, amount],
+          account: owner,
+          chain: wallet.chain,
+        });
+        setStatus({ kind: "busy", message: "Waiting for the approval to confirm…" });
+        await publicClient.waitForTransactionReceipt({ hash });
+      }
+
+      const order = buildLimitOrder({
+        sellToken: sellToken.address,
+        buyToken: tokenAddress(buyToken),
+        owner,
+        sellAmount: sellUnits,
+        buyAmount: buyUnits,
+        validTo,
+      });
+      setStatus({ kind: "busy", message: "Sign the order in your wallet (no gas)…" });
+      const signature = await wallet.signTypedData({
+        account: owner,
+        domain: cowDomain(limitChain),
+        types: ORDER_TYPES,
+        primaryType: "Order",
+        message: order,
+      });
+      setStatus({ kind: "busy", message: "Submitting to the CoW order book…" });
+      const uid = await submitLimitOrder(limitChain, order, owner, signature);
+      setStatus({ kind: "placed", uid });
+      setSellAmount("");
+      void refreshOrders();
+    } catch (err) {
+      setStatus({ kind: "error", message: errorMessage(err) });
+    }
+  };
+
+  const cancelOrder = async (uid: string) => {
+    if (!limitChain || !address || !wallet) return;
+    setCancelling(uid);
+    try {
+      const signature = await wallet.signTypedData({
+        account: getAddress(address),
+        domain: cowDomain(limitChain),
+        types: CANCELLATION_TYPES,
+        primaryType: "OrderCancellations",
+        message: { orderUids: [uid as `0x${string}`] },
+      });
+      await cancelOrders(limitChain, [uid], signature);
+      await refreshOrders();
+    } catch (err) {
+      setStatus({ kind: "error", message: errorMessage(err) });
+    } finally {
+      setCancelling(null);
+    }
+  };
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // Render
+  // ────────────────────────────────────────────────────────────────────────────
+
+  const busy = status.kind === "busy";
+  const tokenSelect = (
+    list: readonly Token[],
+    value: Token | undefined,
+    onPick: (t: Token) => void,
+    label: string
+  ) => (
+    <Select
+      value={value ? tokenAddress(value) : ""}
+      onValueChange={(addr) => {
+        const t = list.find((x) => tokenAddress(x) === addr);
+        if (t) onPick(t);
+      }}
+    >
+      <SelectTrigger className="w-36" aria-label={label}>
+        <SelectValue placeholder="Token" />
+      </SelectTrigger>
+      <SelectContent className="min-w-64">
+        {list.map((t) => (
+          <SelectItem key={tokenAddress(t)} value={tokenAddress(t)}>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold">{t.symbol}</span>
+              <span className="truncate text-xs text-slate-500">{t.name}</span>
+            </div>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  return (
+    <Card className="border-2 border-blue-200 bg-white/95 shadow-xl backdrop-blur-sm">
+      <CardHeader className="pb-4">
+        <CardTitle className="flex items-center gap-2 text-lg font-bold">
+          <Clock className="size-5 text-blue-600" />
+          Limit Order
+        </CardTitle>
+        <p className="text-xs text-slate-500">
+          Filled by CoW Protocol solvers only at your price or better. Signing is free; unfilled
+          orders cost nothing and can be cancelled any time.
+        </p>
+      </CardHeader>
+
+      <CardContent className="space-y-4">
+        {!supported && (
           <Alert className="border-amber-200 bg-amber-50">
             <AlertCircle className="size-4 text-amber-600" />
             <AlertDescription className="text-xs text-amber-800">
-              <strong>Preview only:</strong> this build has no limit-order contract, keeper, or
-              escrow. It cannot create, approve, or execute a limit order.
+              Limit orders are available on Base and Ethereum. Switch network to place one.
             </AlertDescription>
           </Alert>
+        )}
 
-          {/* Sell Token Input */}
-          <div className="space-y-2">
-            <Label htmlFor="sell-amount" className="text-sm font-medium text-gray-700">
-              You pay
-            </Label>
-            <div className="flex space-x-2">
-              <div className="flex-1">
-                <Input
-                  id="sell-amount"
-                  type="number"
-                  placeholder="0.0"
-                  value={state.sellAmount}
-                  onChange={(e) => actions.setSellAmount(e.target.value)}
-                  className="text-lg font-medium"
-                  min="0"
-                  step="any"
-                  aria-label="Amount to sell"
-                />
-              </div>
-              <Select
-                value={state.sellToken.symbol}
-                onValueChange={(symbol) => {
-                  const token = tokens.find((t) => t.symbol === symbol);
-                  if (token) actions.setSellToken(token);
-                }}
-              >
-                <SelectTrigger className="w-36" aria-label="Select token to sell">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="min-w-64">
-                  {tokens.map((token) => (
-                    <SelectItem key={token.symbol} value={token.symbol}>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold">{token.symbol}</span>
-                        <span className="truncate text-xs text-slate-500">{token.name}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex justify-between text-xs text-gray-500">
-              <span>
-                Balance: {formatBalance(balances.sell)} {state.sellToken.symbol}
-              </span>
-              {balances.sell && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-auto p-0 text-xs text-blue-600 hover:text-blue-700"
-                  onClick={actions.setMaxSellAmount}
-                  aria-label="Use maximum balance"
-                >
-                  MAX
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {/* Swap Direction Button */}
-          <div className="flex justify-center">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={actions.reverseTokens}
-              className="rounded-full border-2 border-gray-200 transition-all hover:border-blue-300 hover:bg-blue-50"
-              aria-label="Reverse token order"
-            >
-              <ArrowUpDown className="size-4" />
-            </Button>
-          </div>
-
-          {/* Buy Token Selection */}
-          <div className="space-y-2">
-            <Label htmlFor="buy-token" className="text-sm font-medium text-gray-700">
-              You receive
-            </Label>
-            <div className="flex space-x-2">
-              <div className="flex-1">
-                <Input
-                  id="calculated-receive"
-                  type="text"
-                  value={calculatedReceiveAmount}
-                  className="bg-gray-50 text-lg font-medium"
-                  readOnly
-                  aria-label="Calculated receive amount"
-                />
-              </div>
-              <Select
-                value={state.buyToken.symbol}
-                onValueChange={(symbol) => {
-                  const token = tokens.find((t) => t.symbol === symbol);
-                  if (token) actions.setBuyToken(token);
-                }}
-              >
-                <SelectTrigger className="w-36" aria-label="Select token to receive">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="min-w-64">
-                  {tokens.map((token) => (
-                    <SelectItem key={token.symbol} value={token.symbol}>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold">{token.symbol}</span>
-                        <span className="truncate text-xs text-slate-500">{token.name}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="text-xs text-gray-500">
-              Balance: {formatBalance(balances.buy)} {state.buyToken.symbol}
-            </div>
-          </div>
-
-          {/* Limit Price Input */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="limit-price" className="text-sm font-medium text-gray-700">
-                Limit Price
-              </Label>
-              {currentMarketPrice && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-auto p-0 text-xs text-blue-600 hover:text-blue-700"
-                  onClick={handleUseMarketPrice}
-                >
-                  Use market price
-                </Button>
-              )}
-            </div>
-            <div className="relative">
-              <Input
-                id="limit-price"
-                type="number"
-                placeholder="0.0"
-                value={limitPrice}
-                onChange={(e) => setLimitPrice(e.target.value)}
-                className="pr-20 text-lg font-medium"
-                min="0"
-                step="any"
-                aria-label="Limit price"
-              />
-              <div className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-500">
-                {state.buyToken.symbol}/{state.sellToken.symbol}
-              </div>
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              {currentMarketPrice && (
-                <span className="text-gray-500">
-                  Market: {currentMarketPrice.toFixed(6)} {state.buyToken.symbol}/
-                  {state.sellToken.symbol}
-                </span>
-              )}
-              {priceDiscrepancy && (
-                <span className={priceDiscrepancy.isBetter ? "text-green-600" : "text-red-600"}>
-                  {priceDiscrepancy.isBetter ? "+" : ""}
-                  {priceDiscrepancy.percentage.toFixed(2)}%
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Expiry Settings */}
-          <div className="space-y-2">
-            <Label htmlFor="expiry" className="text-sm font-medium text-gray-700">
-              Expiry
-            </Label>
-            <div className="grid grid-cols-5 gap-2">
-              {(Object.keys(EXPIRY_OPTIONS) as ExpiryOption[]).map((option) => (
-                <Button
-                  key={option}
-                  variant={expiry === option ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setExpiry(option)}
-                  className="text-xs"
-                >
-                  {EXPIRY_OPTIONS[option].label}
-                </Button>
-              ))}
-            </div>
-            {expiry === "custom" && (
-              <Input
-                type="number"
-                placeholder="Hours"
-                value={customExpiryHours}
-                onChange={(e) => setCustomExpiryHours(e.target.value)}
-                className="mt-2"
-                min="0.1"
-                step="0.1"
-                aria-label="Custom expiry in hours"
-              />
+        {/* Sell */}
+        <div className="space-y-2">
+          <Label htmlFor="limit-sell-amount" className="text-sm font-medium text-gray-700">
+            You sell
+          </Label>
+          <div className="flex space-x-2">
+            <Input
+              id="limit-sell-amount"
+              type="number"
+              placeholder="0.0"
+              value={sellAmount}
+              onChange={(e) => setSellAmount(e.target.value)}
+              className="flex-1 text-lg font-medium"
+              min="0"
+              step="any"
+              aria-label="Amount to sell"
+            />
+            {tokenSelect(
+              sellTokens,
+              sellToken,
+              (t) => isErc20Token(t) && setSellToken(t),
+              "Select token to sell"
             )}
+          </div>
+          <p className="text-xs text-slate-500">
+            Native ETH can't be signed into an order — sell WETH instead.
+          </p>
+        </div>
+
+        <div className="flex justify-center">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (buyToken && isErc20Token(buyToken)) {
+                const prevSell = sellToken;
+                setSellToken(buyToken);
+                setBuyToken(prevSell);
+                const p = parseFloat(limitPrice);
+                setLimitPrice(p > 0 ? trimDecimal((1 / p).toFixed(12), 8) : "");
+              }
+            }}
+            disabled={!buyToken || !isErc20Token(buyToken)}
+            className="rounded-full border-2 border-gray-200 transition-all hover:border-blue-300 hover:bg-blue-50"
+            aria-label="Reverse token order"
+          >
+            <ArrowUpDown className="size-4" />
+          </Button>
+        </div>
+
+        {/* Buy */}
+        <div className="space-y-2">
+          <Label className="text-sm font-medium text-gray-700">You receive at least</Label>
+          <div className="flex space-x-2">
+            <Input
+              type="text"
+              value={
+                buyToken && buyUnits > 0n
+                  ? trimDecimal(formatUnits(buyUnits, buyToken.decimals))
+                  : "0.0"
+              }
+              className="flex-1 bg-gray-50 text-lg font-medium"
+              readOnly
+              aria-label="Minimum receive amount"
+            />
+            {tokenSelect(tokens, buyToken, setBuyToken, "Select token to receive")}
+          </div>
+        </div>
+
+        {/* Limit price */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="limit-price" className="text-sm font-medium text-gray-700">
+              Limit price
+            </Label>
+            {marketPrice !== null && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-auto p-0 text-xs text-blue-600 hover:text-blue-700"
+                onClick={() => setLimitPrice(trimDecimal(marketPrice.toFixed(12), 8))}
+              >
+                Use market price
+              </Button>
+            )}
+          </div>
+          <div className="relative">
+            <Input
+              id="limit-price"
+              type="number"
+              placeholder="0.0"
+              value={limitPrice}
+              onChange={(e) => setLimitPrice(e.target.value)}
+              className="pr-28 text-lg font-medium"
+              min="0"
+              step="any"
+              aria-label="Limit price"
+            />
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-500">
+              {buyToken?.symbol}/{sellToken?.symbol}
+            </div>
+          </div>
+          <div className="flex items-center justify-between text-xs">
+            {marketPrice !== null && (
+              <span className="text-gray-500">
+                Market (after fees): {trimDecimal(marketPrice.toFixed(12), 8)}
+              </span>
+            )}
+            {discrepancy !== null && (
+              <span className={discrepancy >= 0 ? "text-green-600" : "text-red-600"}>
+                {discrepancy >= 0 ? "+" : ""}
+                {discrepancy.toFixed(2)}% vs market
+              </span>
+            )}
+          </div>
+          {discrepancy !== null && discrepancy < 0 && (
+            <p className="text-xs text-amber-700">
+              Below market: this fills almost at once, at market price or better.
+            </p>
+          )}
+        </div>
+
+        {/* Expiry */}
+        <div className="space-y-2">
+          <Label className="text-sm font-medium text-gray-700">Expiry</Label>
+          <div className="grid grid-cols-5 gap-2">
+            {(Object.keys(EXPIRY_OPTIONS) as ExpiryOption[]).map((option) => (
+              <Button
+                key={option}
+                variant={expiry === option ? "default" : "outline"}
+                size="sm"
+                onClick={() => setExpiry(option)}
+                className="text-xs"
+              >
+                {EXPIRY_OPTIONS[option].label}
+              </Button>
+            ))}
+          </div>
+          {expiry === "custom" && (
+            <Input
+              type="number"
+              placeholder="Hours"
+              value={customHours}
+              onChange={(e) => setCustomHours(e.target.value)}
+              min="0.1"
+              step="0.1"
+              aria-label="Custom expiry in hours"
+            />
+          )}
+          {expiryHours > 0 && (
             <div className="flex items-center gap-1 text-xs text-gray-500">
               <Clock className="size-3" />
-              Expires: {expiryDate}
-            </div>
-          </div>
-
-          {/* Order Summary */}
-          {limitPrice && state.sellAmount && (
-            <Card className="border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50">
-              <CardContent className="space-y-2 p-3">
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600">Order Type</span>
-                  <span className="font-medium">Limit Order Preview</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600">Limit Price</span>
-                  <span className="font-medium">
-                    {parseFloat(limitPrice).toFixed(6)} {state.buyToken.symbol}/
-                    {state.sellToken.symbol}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600">You will receive</span>
-                  <span className="font-medium">
-                    ≈ {calculatedReceiveAmount} {state.buyToken.symbol}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600">Slippage Tolerance</span>
-                  <span className="font-medium">{state.slippage}%</span>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Action Buttons */}
-          <div className="space-y-2">
-            <Button className="w-full bg-slate-400 py-3 font-medium text-white" disabled>
-              Limit orders are not available in this build
-            </Button>
-          </div>
-
-          {/* Transaction Status */}
-          {(approveHash || swapHash) && (
-            <div className="space-y-2" role="status" aria-live="polite">
-              {approveHash && (
-                <div className="flex items-center gap-2 text-xs text-gray-600">
-                  <CheckCircle2 className="size-3 text-green-500" aria-hidden="true" />
-                  <span>Approval: </span>
-                  <a
-                    href={`https://etherscan.io/tx/${approveHash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-blue-600 hover:underline"
-                  >
-                    View on Etherscan
-                    <ExternalLink className="size-3" aria-hidden="true" />
-                  </a>
-                </div>
-              )}
-              {swapHash && (
-                <div className="flex items-center gap-2 text-xs text-gray-600">
-                  <CheckCircle2 className="size-3 text-green-500" aria-hidden="true" />
-                  <span>Order: </span>
-                  <a
-                    href={`https://etherscan.io/tx/${swapHash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-blue-600 hover:underline"
-                  >
-                    View on Etherscan
-                    <ExternalLink className="size-3" aria-hidden="true" />
-                  </a>
-                </div>
-              )}
+              Expires: {new Date(validTo * 1000).toLocaleString()}
             </div>
           )}
-        </CardContent>
-      </Card>
-    );
-  }
-);
+        </div>
+
+        {/* Action */}
+        {!isConnected ? (
+          <Button className="w-full py-3 font-medium" onClick={onConnectWallet}>
+            Connect wallet
+          </Button>
+        ) : wrongChain && limitChain ? (
+          <Button
+            className="w-full py-3 font-medium"
+            onClick={() => switchChain({ chainId: limitChain })}
+            disabled={isSwitching}
+          >
+            Switch network
+          </Button>
+        ) : (
+          <Button
+            className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 py-3 font-medium text-white"
+            onClick={() => void placeOrder()}
+            disabled={busy || validationError !== null || !wallet}
+          >
+            {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
+            {busy ? status.message : (validationError ?? "Place limit order")}
+          </Button>
+        )}
+
+        {status.kind === "error" && (
+          <Alert className="border-red-200 bg-red-50" role="alert">
+            <AlertCircle className="size-4 text-red-600" />
+            <AlertDescription className="break-words text-xs text-red-800">
+              {status.message}
+            </AlertDescription>
+          </Alert>
+        )}
+        {status.kind === "placed" && limitChain && (
+          <div
+            className="flex items-center gap-2 text-xs text-gray-700"
+            role="status"
+            aria-live="polite"
+          >
+            <CheckCircle2 className="size-3 text-green-500" aria-hidden="true" />
+            Order placed.
+            <a
+              href={cowOrderUrl(limitChain, status.uid)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 text-blue-600 hover:underline"
+            >
+              Track on CoW Explorer
+              <ExternalLink className="size-3" aria-hidden="true" />
+            </a>
+          </div>
+        )}
+
+        {/* Your orders */}
+        {limitChain && orders.length > 0 && (
+          <div className="space-y-2 border-t pt-3">
+            <h3 className="text-sm font-semibold text-gray-700">Your limit orders</h3>
+            <ul className="space-y-2">
+              {orders.map((o) => {
+                const sd = decimalsFor(o.sellToken);
+                const bd = decimalsFor(o.buyToken);
+                const fmt = (v: string, d: number | undefined) =>
+                  d === undefined ? v : trimDecimal(formatUnits(BigInt(v), d), 4);
+                return (
+                  <li
+                    key={o.uid}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium">
+                        {fmt(o.sellAmount, sd)} {symbolFor(o.sellToken)} → ≥{fmt(o.buyAmount, bd)}{" "}
+                        {symbolFor(o.buyToken)}
+                      </div>
+                      <div className="text-slate-500">
+                        <span
+                          className={
+                            o.status === "fulfilled"
+                              ? "text-green-600"
+                              : o.status === "open"
+                                ? "text-blue-600"
+                                : ""
+                          }
+                        >
+                          {o.status}
+                        </span>
+                        {o.status === "open" &&
+                          ` · expires ${new Date(o.validTo * 1000).toLocaleString()}`}
+                        {o.status === "fulfilled" &&
+                          ` · got ${fmt(o.executedBuyAmount, bd)} ${symbolFor(o.buyToken)}`}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <a
+                        href={cowOrderUrl(limitChain, o.uid)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 hover:underline"
+                        aria-label="View order on CoW Explorer"
+                      >
+                        <ExternalLink className="size-3.5" />
+                      </a>
+                      {o.status === "open" && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1.5 text-red-600"
+                          onClick={() => void cancelOrder(o.uid)}
+                          disabled={cancelling !== null}
+                          aria-label="Cancel order"
+                        >
+                          {cancelling === o.uid ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <X className="size-3.5" />
+                          )}
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+});
 
 LimitOrderCard.displayName = "LimitOrderCard";

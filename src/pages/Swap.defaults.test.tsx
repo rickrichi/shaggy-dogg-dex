@@ -78,12 +78,14 @@ describe("Swap page defaults", () => {
     expect(pairs[0]).toEqual(["MRWD", "ETH"]);
   });
 
-  it("shows one active mode and a disabled limit preview", () => {
+  it("opens on Swap with Limit as an enabled second mode", () => {
     openSwap(8453);
     const swapTab = screen.getByRole("tab", { name: "Swap" });
     expect(swapTab).toHaveAttribute("aria-selected", "true");
     expect(document.getElementById(swapTab.getAttribute("aria-controls")!)).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Limit orders coming soon" })).toBeDisabled();
+    const limitTab = screen.getByRole("tab", { name: "Limit" });
+    expect(limitTab).toBeEnabled();
+    expect(limitTab).toHaveAttribute("aria-selected", "false");
     expect(screen.queryByRole("tab", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Sell" })).not.toBeInTheDocument();
   });
