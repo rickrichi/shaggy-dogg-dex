@@ -25,6 +25,7 @@ import {
   type SmartRouteVenue,
   v3RouteFees,
 } from "@/lib/amm/smart-routing";
+import { splitSwapFee, swapFeeRouterFor, withSwapFee } from "@/lib/amm/swap-fee";
 import { calculateMinimumAmountOut } from "@/lib/amm/swap-protection";
 import { approvalSequence } from "@/lib/approvals";
 
@@ -121,6 +122,8 @@ export interface UseSwapReturn {
     estimatedNetworkFee?: string;
     estimatedNetworkFeeUsd?: number;
     routerAddress?: Address;
+    /** Interface fee on this input (sell-token units, formatted), when SwapFeeRouter is live. */
+    interfaceFee?: string;
     venueRouteLabels?: Partial<Record<SmartRouteVenue, string>>;
     savingsAmount?: string;
     savingsComparedTo?: SmartRouteVenue;
@@ -175,6 +178,10 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
   const amount = positiveAmount(state.sellAmount, state.sellToken.decimals)
     ? parseUnits(state.sellAmount, state.sellToken.decimals)
     : 0n;
+  // With a SwapFeeRouter on this chain, 0.25% of the input is the interface fee and the venue
+  // router swaps the rest: quote, check and build the router call for that post-fee amount.
+  const feeRouter = swapFeeRouterFor(state.sellToken.chainId);
+  const routeAmount = feeRouter ? splitSwapFee(amount).net : amount;
   const key = `${state.sellToken.chainId}:${state.sellToken.address}:${state.buyToken.address}:${amount}`;
   scope.current = `${address}:${chainId}:${key}:${state.slippage}`;
   const sellBalance = useBalance({
@@ -192,7 +199,7 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
   const quotes = useQuery({
     queryKey: ["smart-routes", key, preferredVenue],
     queryFn: async () => {
-      const result = await quoteSmartRoutes(client!, state.sellToken, state.buyToken, amount);
+      const result = await quoteSmartRoutes(client!, state.sellToken, state.buyToken, routeAmount);
       const selected = preferredVenue
         ? (result.quotes.find((q) => q.route.venue === preferredVenue) ?? null)
         : result.best;
@@ -201,7 +208,7 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
             client!,
             state.sellToken.chainId,
             selected.route,
-            amount,
+            routeAmount,
             selected.output,
             result.blockNumber
           )
@@ -231,14 +238,14 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
       state.sellToken.chainId,
       address,
       state.sellToken.address,
-      best?.route.router,
+      feeRouter ?? best?.route.router,
     ],
     queryFn: () =>
       client!.readContract({
         address: state.sellToken.address as Address,
         abi: erc20Abi,
         functionName: "allowance",
-        args: [address!, best!.route.router],
+        args: [address!, feeRouter ?? best!.route.router],
       }),
     enabled: !!client && !!address && !!best && state.sellToken.address !== "native",
     refetchInterval: 10_000,
@@ -281,7 +288,7 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
         const approvals = await approvalSequence(client, {
           token: state.sellToken.address,
           owner: address,
-          spender: best.route.router,
+          spender: feeRouter ?? best.route.router,
           amount,
         });
         for (const value of approvals) {
@@ -289,7 +296,7 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
             address: state.sellToken.address,
             abi: erc20Abi,
             functionName: "approve",
-            args: [best.route.router, value],
+            args: [feeRouter ?? best.route.router, value],
             account: address,
           });
           await assertWallet();
@@ -317,7 +324,7 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
           );
           const blockNumber = await client.getBlockNumber();
           const current = await client.readContract({
-            ...routeQuoteCall(best.route, amount),
+            ...routeQuoteCall(best.route, routeAmount),
             blockNumber,
           });
           const currentOut = isV3Route(best.route)
@@ -331,7 +338,7 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
             client,
             state.sellToken.chainId,
             best.route,
-            amount,
+            routeAmount,
             currentOut,
             blockNumber
           );
@@ -344,16 +351,22 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
             void quotes.refetch();
             throw new Error("Price impact increased. Review and confirm the updated quote.");
           }
-          const call = routeSwapCall(
+          const routerCall = routeSwapCall(
             best.route,
             state.sellToken,
             state.buyToken,
-            amount,
+            routeAmount,
             minimum,
             address,
             BigInt(Math.floor(Date.now() / 1000) + SWAP_DEADLINE_BUFFER)
           );
-          const { request } = await client.simulateContract({ ...call, account: address });
+          const call = feeRouter
+            ? withSwapFee(feeRouter, routerCall, state.sellToken, amount)
+            : routerCall;
+          const { request } = await client.simulateContract({
+            ...(call as typeof routerCall),
+            account: address,
+          });
           await assertWallet();
           const hash = await wallet.writeContract({ ...request, chain: client.chain });
           setLastHashes((prev) => ({ ...prev, swap: hash }));
@@ -580,6 +593,9 @@ export function useSwap(initialSellToken: Token, initialBuyToken: Token): UseSwa
                   : ""
               }`,
             }
+          : {}),
+        ...(feeRouter && amount > 0n
+          ? { interfaceFee: formatUnits(splitSwapFee(amount).fee, state.sellToken.decimals) }
           : {}),
         ...(networkFee.data?.label ? { estimatedNetworkFee: networkFee.data.label } : {}),
         ...(networkFee.data?.usdFee !== undefined

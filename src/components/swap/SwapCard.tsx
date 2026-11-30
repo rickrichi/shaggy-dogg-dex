@@ -1197,6 +1197,15 @@ export const SwapCard = memo<SwapCardProps>(
                   <span className="font-mono font-medium text-slate-800">{state.slippage}%</span>
                 </div>
 
+                {quote.interfaceFee !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="shrink-0 text-slate-600">Interface fee (0.25%)</span>
+                    <span className="min-w-0 truncate text-right font-mono text-slate-800">
+                      {formatSwapAmount(Number(quote.interfaceFee))} {state.sellToken.symbol}
+                    </span>
+                  </div>
+                )}
+
                 {quote.minimumReceived !== null && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="shrink-0 text-slate-600">Minimum received</span>
