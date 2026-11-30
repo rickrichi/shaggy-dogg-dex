@@ -9,10 +9,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   Actions,
+  afterInterfaceFee,
   collectFeesCall,
   Commands,
   decodePositionInfo,
   decreaseCall,
+  INTERFACE_FEE_BIPS,
+  INTERFACE_FEE_RECIPIENT,
   mintCall,
   multiSwapCall,
   NATIVE,
@@ -102,7 +105,7 @@ describe("v4 encodings", () => {
     expect(() => poolKey(USDC, USDC, 3000, 60)).toThrow();
   });
 
-  it("swaps native ETH through V4_SWAP with SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL", () => {
+  it("swaps native ETH through V4_SWAP with SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_PORTION, TAKE_ALL", () => {
     const key = poolKey(NATIVE, USDC, 3000, 60);
     const call = singleSwapCall(8453, {
       key,
@@ -116,17 +119,23 @@ describe("v4 encodings", () => {
     const [commands, inputs] = call.args;
     expect(commands).toBe(`0x${Commands.V4_SWAP.toString(16)}`);
     const [actions, params] = decodeAbiParameters(parseAbiParameters("bytes, bytes[]"), inputs[0]!);
-    expect(actions).toBe("0x060c0f");
+    expect(actions).toBe("0x060c100f");
     const [settleCurrency, settleMax] = decodeAbiParameters(
       parseAbiParameters("address, uint256"),
       params[1]!
     );
     expect([settleCurrency, settleMax]).toEqual([zeroAddress, 10n ** 16n]);
+    // Interface fee: 0.25% of the output to the DEX recipient.
+    expect(
+      decodeAbiParameters(parseAbiParameters("address, address, uint256"), params[2]!)
+    ).toEqual([USDC, INTERFACE_FEE_RECIPIENT, INTERFACE_FEE_BIPS]);
+    // The user's minimum is the gross minimum after the fee.
     const [takeCurrency, takeMin] = decodeAbiParameters(
       parseAbiParameters("address, uint256"),
-      params[2]!
+      params[3]!
     );
-    expect([takeCurrency, takeMin]).toEqual([USDC, 22n * 10n ** 6n]);
+    expect([takeCurrency, takeMin]).toEqual([USDC, afterInterfaceFee(22n * 10n ** 6n)]);
+    expect(takeMin).toBe(21_945_000n);
     // The calldata decodes as the router's execute().
     expect(decodeFunctionData({ abi: universalRouterAbi, data: encode(call) }).functionName).toBe(
       "execute"
@@ -145,9 +154,25 @@ describe("v4 encodings", () => {
     expect(call.value).toBe(0n);
     const [, params] = decodeAbiParameters(parseAbiParameters("bytes, bytes[]"), call.args[1][0]!);
     expect(decodeAbiParameters(parseAbiParameters("address, uint256"), params[1]!)[0]).toBe(USDC);
-    expect(decodeAbiParameters(parseAbiParameters("address, uint256"), params[2]!)[0]).toBe(
+    expect(
+      decodeAbiParameters(parseAbiParameters("address, address, uint256"), params[2]!)[0]
+    ).toBe(zeroAddress);
+    expect(decodeAbiParameters(parseAbiParameters("address, uint256"), params[3]!)[0]).toBe(
       zeroAddress
     );
+  });
+
+  it("keeps the user's slippage limit after the fee", () => {
+    expect(INTERFACE_FEE_BIPS).toBe(25n);
+    expect(afterInterfaceFee(10_000n)).toBe(9_975n);
+    // floor(gross × bips / 10000), as V4Router's calculatePortion rounds.
+    expect(afterInterfaceFee(1_661_834n)).toBe(1_657_680n); // simulated on Base 2026-11-30
+    // The remainder never falls as the gross output rises, so gross >= min implies net >= netMin.
+    for (const min of [1n, 399n, 400n, 12_345n, 10n ** 18n]) {
+      for (const extra of [0n, 1n, 39n, 400n]) {
+        expect(afterInterfaceFee(min + extra)).toBeGreaterThanOrEqual(afterInterfaceFee(min));
+      }
+    }
   });
 
   it("builds multi-hop swaps with SWAP_EXACT_IN", () => {
@@ -174,7 +199,7 @@ describe("v4 encodings", () => {
       deadline: 1n,
     });
     const [actions] = decodeAbiParameters(parseAbiParameters("bytes, bytes[]"), call.args[1][0]!);
-    expect(actions).toBe("0x070c0f");
+    expect(actions).toBe("0x070c100f");
     expect(() =>
       multiSwapCall(8453, {
         currencyIn: NATIVE,

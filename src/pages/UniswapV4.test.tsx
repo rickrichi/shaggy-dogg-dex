@@ -77,8 +77,10 @@ describe("Uniswap v4 page", () => {
   it("quotes ETH -> USDC and swaps through Universal Router 2.1.2 after simulating", async () => {
     renderPage();
     fireEvent.change(screen.getByPlaceholderText("Amount of ETH"), { target: { value: "0.01" } });
-    expect(await screen.findByText(/22 USDC/)).toBeTruthy();
+    expect(await screen.findByText(/21.945 USDC/)).toBeTruthy();
     expect(screen.getByText(/direct, 0.3% pool/)).toBeTruthy();
+    // The 22 USDC quote is shown after the 0.25% interface fee, with the fee itemised.
+    expect(screen.getByText(/Interface fee 0.25%: 0.055 USDC/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Swap" }));
     await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));
     const call = mocks.write.mock.calls[0]![0];
@@ -99,7 +101,7 @@ describe("Uniswap v4 page", () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Ethereum" }));
     fireEvent.change(screen.getByPlaceholderText("Amount of ETH"), { target: { value: "0.01" } });
-    await screen.findByText(/22 USDC/);
+    await screen.findByText(/21.945 USDC/);
     fireEvent.click(screen.getByRole("button", { name: "Swap" }));
     await waitFor(() => expect(mocks.write).toHaveBeenCalled());
     expect(mocks.switchChain).toHaveBeenCalledWith({ chainId: 1 });
@@ -117,7 +119,7 @@ describe("Uniswap v4 page", () => {
     );
     renderPage();
     fireEvent.change(screen.getByPlaceholderText("Amount of ETH"), { target: { value: "0.01" } });
-    await screen.findByText(/22 USDC/);
+    await screen.findByText(/21.945 USDC/);
     fireEvent.click(screen.getByRole("button", { name: "Swap" }));
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
     expect(mocks.write).not.toHaveBeenCalled();

@@ -65,6 +65,7 @@ export const Actions = {
   SETTLE_PAIR: 0x0d,
   TAKE: 0x0e,
   TAKE_ALL: 0x0f,
+  TAKE_PORTION: 0x10,
   TAKE_PAIR: 0x11,
   CLOSE_CURRENCY: 0x12,
   SWEEP: 0x14,
@@ -166,6 +167,47 @@ const takeAll = (currency: Address, minAmount: bigint) =>
     currency,
     minAmount,
   ]);
+const takePortion = (currency: Address, recipient: Address, bips: bigint) =>
+  encodeAbiParameters(parseAbiParameters("address currency, address recipient, uint256 bips"), [
+    currency,
+    recipient,
+    bips,
+  ]);
+
+/**
+ * Interface fee on v4 swaps: TAKE_PORTION pays this share of the swap output to the DEX in the
+ * same transaction (v4-periphery V4Router: `_getFullCredit(currency).calculatePortion(bips)`,
+ * i.e. floor(output × bips / 10000)); TAKE_ALL then sends the rest to the user.
+ */
+export const INTERFACE_FEE_BIPS = 25n;
+export const INTERFACE_FEE_RECIPIENT: Address = "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98";
+
+/** What the user receives from `gross` swap output after the interface fee. */
+export function afterInterfaceFee(gross: bigint, bips: bigint = INTERFACE_FEE_BIPS): bigint {
+  return gross - (gross * bips) / 10_000n;
+}
+
+/**
+ * Settles the input, takes the fee portion, then the remainder to the user. The swap's own
+ * amountOutMinimum bounds the gross output; TAKE_ALL bounds what the user receives. Since the
+ * remainder rises with the gross output, a gross output at or above amountOutMinimum always leaves
+ * at least afterInterfaceFee(amountOutMinimum), so the user's slippage limit holds after the fee.
+ */
+function settleAndTake(
+  currencyIn: Address,
+  currencyOut: Address,
+  amountIn: bigint,
+  grossMin: bigint
+) {
+  return {
+    actions: [Actions.SETTLE_ALL, Actions.TAKE_PORTION, Actions.TAKE_ALL],
+    params: [
+      settleAll(currencyIn, amountIn),
+      takePortion(currencyOut, INTERFACE_FEE_RECIPIENT, INTERFACE_FEE_BIPS),
+      takeAll(currencyOut, afterInterfaceFee(grossMin)),
+    ],
+  };
+}
 
 export interface SingleSwap {
   key: PoolKey;
@@ -176,7 +218,10 @@ export interface SingleSwap {
   hookData?: Hex;
 }
 
-/** Exact-input swap through one pool: SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL. */
+/**
+ * Exact-input swap through one pool: SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_PORTION (interface
+ * fee), TAKE_ALL. `amountOutMinimum` is the gross (pre-fee) minimum.
+ */
 export function singleSwapCall(chainId: V4ChainId, s: SingleSwap) {
   const [currencyIn, currencyOut] = s.zeroForOne
     ? [s.key.currency0, s.key.currency1]
@@ -191,9 +236,10 @@ export function singleSwapCall(chainId: V4ChainId, s: SingleSwap) {
       hookData: s.hookData ?? "0x",
     },
   ]);
+  const tail = settleAndTake(currencyIn, currencyOut, s.amountIn, s.amountOutMinimum);
   const input = v4SwapInput(
-    [Actions.SWAP_EXACT_IN_SINGLE, Actions.SETTLE_ALL, Actions.TAKE_ALL],
-    [swap, settleAll(currencyIn, s.amountIn), takeAll(currencyOut, s.amountOutMinimum)]
+    [Actions.SWAP_EXACT_IN_SINGLE, ...tail.actions],
+    [swap, ...tail.params]
   );
   return {
     address: V4[chainId].universalRouter,
@@ -212,7 +258,10 @@ export interface MultiSwap {
   deadline: bigint;
 }
 
-/** Exact-input swap across several pools: SWAP_EXACT_IN, SETTLE_ALL, TAKE_ALL. */
+/**
+ * Exact-input swap across several pools: SWAP_EXACT_IN, SETTLE_ALL, TAKE_PORTION (interface fee),
+ * TAKE_ALL. `amountOutMinimum` is the gross (pre-fee) minimum.
+ */
 export function multiSwapCall(chainId: V4ChainId, s: MultiSwap) {
   const currencyOut = s.path[s.path.length - 1]?.intermediateCurrency;
   if (!currencyOut) throw new Error("A multi-hop swap needs at least one hop");
@@ -225,10 +274,8 @@ export function multiSwapCall(chainId: V4ChainId, s: MultiSwap) {
       amountOutMinimum: s.amountOutMinimum,
     },
   ]);
-  const input = v4SwapInput(
-    [Actions.SWAP_EXACT_IN, Actions.SETTLE_ALL, Actions.TAKE_ALL],
-    [swap, settleAll(s.currencyIn, s.amountIn), takeAll(currencyOut, s.amountOutMinimum)]
-  );
+  const tail = settleAndTake(s.currencyIn, currencyOut, s.amountIn, s.amountOutMinimum);
+  const input = v4SwapInput([Actions.SWAP_EXACT_IN, ...tail.actions], [swap, ...tail.params]);
   return {
     address: V4[chainId].universalRouter,
     abi: universalRouterAbi,

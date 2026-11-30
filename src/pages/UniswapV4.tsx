@@ -16,10 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NATIVE_ETH, V4_HUBS, V4_TOKENS, type V4Token } from "@/config/v4-tokens";
 import {
+  afterInterfaceFee,
   collectFeesCall,
   createPoolCall,
   decreaseCall,
   increaseCall,
+  INTERFACE_FEE_BIPS,
   mintCall,
   multiSwapCall,
   NATIVE,
@@ -343,12 +345,17 @@ function SwapCard({ chainId }: { chainId: V4ChainId }) {
               <p>
                 You receive ≈{" "}
                 <strong>
-                  {fmt(route.amountOut, tokenOut.decimals)} {tokenOut.symbol}
+                  {fmt(afterInterfaceFee(route.amountOut), tokenOut.decimals)} {tokenOut.symbol}
                 </strong>
               </p>
               <p>
-                Minimum after {slippageBps / 100}% slippage: {fmt(minOut, tokenOut.decimals)}{" "}
-                {tokenOut.symbol}
+                Minimum after {slippageBps / 100}% slippage:{" "}
+                {fmt(afterInterfaceFee(minOut), tokenOut.decimals)} {tokenOut.symbol}
+              </p>
+              <p className="text-slate-500">
+                Interface fee {Number(INTERFACE_FEE_BIPS) / 100}%:{" "}
+                {fmt(route.amountOut - afterInterfaceFee(route.amountOut), tokenOut.decimals)}{" "}
+                {tokenOut.symbol} to Shaggy Mutt DEX (included above)
               </p>
               <p>
                 Route:{" "}
