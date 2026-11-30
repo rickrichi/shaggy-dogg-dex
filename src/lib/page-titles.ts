@@ -26,6 +26,7 @@ const pageNames: Record<string, string> = {
   "/markets": "Markets",
   "/market-data": "Market Data",
   "/mev": "MEV Bots",
+  "/v4": "Uniswap v4",
   "/portfolio": "Portfolio",
   "/activity": "Activity",
   "/admin": "Admin",

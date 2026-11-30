@@ -54,8 +54,8 @@ import type { UseSwapReturn } from "@/hooks/useSwap";
 interface SwapCardProps {
   swap: UseSwapReturn;
   tokens: readonly Token[];
-  approveHash?: `0x${string}`;
-  swapHash?: `0x${string}`;
+  approveHash?: `0x${string}` | undefined;
+  swapHash?: `0x${string}` | undefined;
   isConnected?: boolean;
   onConnectWallet?: () => void;
   isCorrectNetwork?: boolean;

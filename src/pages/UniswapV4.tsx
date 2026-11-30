@@ -34,7 +34,7 @@ import {
   bestRoute,
   discoverPools,
   erc20Abi,
-  findPositionIds,
+  findOwnedPositionIds,
   loadPositionView,
   type PoolState,
   type PositionView,
@@ -390,7 +390,11 @@ function PoolsCard({
     queryKey: ["v4-pools", chainId, a.address, b.address],
     enabled: !!client && a.address !== b.address,
     refetchInterval: 30_000,
-    queryFn: () => discoverPools(client!, chainId, a.address, b.address),
+    // Lowest fee tier first, so the table reads 0.01% → 1% like the fee pickers.
+    queryFn: async () =>
+      [...(await discoverPools(client!, chainId, a.address, b.address))].sort(
+        (x, y) => x.key.fee - y.key.fee
+      ),
   });
   const [t0, t1] = BigInt(a.address) < BigInt(b.address) ? [a, b] : [b, a];
   return (
@@ -831,7 +835,7 @@ function PositionsCard({ chainId }: { chainId: V4ChainId }) {
     queryKey: ["v4-position-ids", chainId, address],
     enabled: !!client && !!address,
     staleTime: 300_000,
-    queryFn: () => findPositionIds(client!, chainId, address!),
+    queryFn: () => findOwnedPositionIds(client!, chainId, address!),
   });
   const ids = useMemo(
     () => [...new Set([...(scan.data?.ids ?? []), ...extra])],
@@ -859,8 +863,8 @@ function PositionsCard({ chainId }: { chainId: V4ChainId }) {
         <div>
           <CardTitle>Your v4 positions</CardTitle>
           <CardDescription>
-            Found from PositionManager transfer logs; holdings and uncollected fees read from
-            StateView.
+            Found from the explorer&apos;s NFT index (or recent PositionManager logs); holdings and
+            uncollected fees read from StateView.
           </CardDescription>
         </div>
         <Button
@@ -881,13 +885,17 @@ function PositionsCard({ chainId }: { chainId: V4ChainId }) {
             Connect a wallet to find your positions, or add one by ID below.
           </p>
         ) : scan.isPending ? (
-          <p className="text-slate-500">Searching transfer logs… (up to a minute on public RPCs)</p>
+          <p className="text-slate-500">Finding your positions… (up to about 30 seconds)</p>
+        ) : scan.isError ? (
+          <p className="text-xs text-red-700">
+            Could not search for positions right now. Use Refresh, or add a position by ID below.
+          </p>
         ) : (
           scan.data &&
           !scan.data.complete && (
             <p className="text-xs text-amber-700">
-              Searched back to block {scan.data.scannedFrom.toString()}; older positions can be
-              added by ID.
+              The explorer was unavailable, so only recent blocks were searched (back to block{" "}
+              {scan.data.scannedFrom.toString()}). Add older positions by ID below.
             </p>
           )
         )}
@@ -899,7 +907,7 @@ function PositionsCard({ chainId }: { chainId: V4ChainId }) {
             onChanged={() => void views.refetch()}
           />
         ))}
-        {address && views.data?.length === 0 && !scan.isPending && (
+        {address && scan.isSuccess && (ids.length === 0 || views.data?.length === 0) && (
           <p className="text-slate-600">No open v4 positions found for this wallet.</p>
         )}
         <div className="flex gap-1.5">

@@ -188,22 +188,30 @@ const stateViewFeeAbi = parseAbi([
 ]);
 
 /**
- * Token IDs ever transferred to `owner`, newest first. Scans backwards from the head with an
- * adaptive range: as wide as the RPC accepts, halved on refusal, widened again after successes.
- * Stops after `maxRequests`; `complete` says whether it reached the deployment block.
+ * RPC log ranges the site's proxies accept: 10,000 blocks worked, 100,000 was refused
+ * ("Block range too large"), measured 2026-11-30. Base makes 5 blocks a second, so a full scan from
+ * the PositionManager deployment (~39M blocks) cannot finish; the scan below is bounded instead.
+ */
+export const MAX_LOG_RANGE = 10_000n;
+
+/**
+ * Token IDs ever transferred to `owner`, newest first. Scans backwards from the head in ranges of
+ * at most MAX_LOG_RANGE (quartered on refusal), until `maxRequests` or `deadlineMs` runs out;
+ * `complete` says whether it reached the deployment block.
  */
 export async function findPositionIds(
   client: Client,
   chainId: V4ChainId,
   owner: Address,
-  maxRequests = 80
+  { maxRequests = 80, deadlineMs = 20_000 }: { maxRequests?: number; deadlineMs?: number } = {}
 ): Promise<{ ids: bigint[]; complete: boolean; scannedFrom: bigint }> {
   const address = V4[chainId].positionManager;
   const start = POSITION_MANAGER_START[chainId];
+  const stopAt = Date.now() + deadlineMs;
   let to = await client.getBlockNumber();
-  let range = to - start + 1n;
+  let range = MAX_LOG_RANGE;
   const ids: bigint[] = [];
-  for (let i = 0; i < maxRequests && to >= start; i++) {
+  for (let i = 0; i < maxRequests && to >= start && Date.now() < stopAt; i++) {
     const from = to - range + 1n > start ? to - range + 1n : start;
     try {
       const logs = await client.getLogs({
@@ -215,13 +223,87 @@ export async function findPositionIds(
       });
       for (const l of [...logs].reverse()) if (l.args.id !== undefined) ids.push(l.args.id);
       to = from - 1n;
-      range *= 2n;
+      range = range * 2n > MAX_LOG_RANGE ? MAX_LOG_RANGE : range * 2n;
     } catch {
       if (range <= 1_000n) break;
       range /= 4n;
     }
   }
   return { ids: [...new Set(ids)], complete: to < start, scannedFrom: to + 1n };
+}
+
+/** Blockscout explorers, whose API lists the NFTs an address holds now. */
+const BLOCKSCOUT: Record<V4ChainId, string> = {
+  1: "https://eth.blockscout.com",
+  8453: "https://base.blockscout.com",
+};
+
+/**
+ * v4 position IDs `owner` holds now, from Blockscout's NFT index: one request per 50 NFTs instead
+ * of scanning ~39M blocks of logs. Returns null when the explorer is unreachable, answers with an
+ * error, or serves a non-JSON challenge page, so the caller can fall back to the log scan.
+ */
+export async function findPositionIdsViaExplorer(
+  chainId: V4ChainId,
+  owner: Address,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 10_000
+): Promise<bigint[] | null> {
+  const pm = V4[chainId].positionManager.toLowerCase();
+  const base = `${BLOCKSCOUT[chainId]}/api/v2/addresses/${owner}/nft?type=ERC-721`;
+  const ids: bigint[] = [];
+  let url = base;
+  for (let page = 0; page < 10; page++) {
+    let body: {
+      items?: Array<{ id?: unknown; token?: { address_hash?: string; address?: string } }>;
+      next_page_params?: Record<string, unknown> | null;
+    };
+    try {
+      const res = await fetchImpl(url, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return null;
+      body = (await res.json()) as typeof body;
+    } catch {
+      return null;
+    }
+    for (const item of body.items ?? []) {
+      const token = (item.token?.address_hash ?? item.token?.address ?? "").toLowerCase();
+      const id = String(item.id ?? "");
+      if (token === pm && /^\d+$/.test(id)) ids.push(BigInt(id));
+    }
+    const next = body.next_page_params;
+    if (!next) return [...new Set(ids)];
+    const qs = new URLSearchParams(Object.entries(next).map(([k, v]) => [k, String(v)]));
+    url = `${base}&${qs.toString()}`;
+  }
+  return [...new Set(ids)];
+}
+
+export interface OwnedPositionIds {
+  ids: bigint[];
+  complete: boolean;
+  scannedFrom: bigint;
+  source: "explorer" | "logs";
+}
+
+/** Explorer index first (complete and fast); a bounded recent-log scan when it is unavailable. */
+export async function findOwnedPositionIds(
+  client: Client,
+  chainId: V4ChainId,
+  owner: Address
+): Promise<OwnedPositionIds> {
+  const held = await findPositionIdsViaExplorer(chainId, owner);
+  if (held) {
+    return {
+      ids: held,
+      complete: true,
+      scannedFrom: POSITION_MANAGER_START[chainId],
+      source: "explorer",
+    };
+  }
+  return { ...(await findPositionIds(client, chainId, owner)), source: "logs" };
 }
 
 export interface PositionView {
