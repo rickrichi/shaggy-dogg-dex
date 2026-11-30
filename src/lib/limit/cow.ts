@@ -28,11 +28,25 @@ export function cowOrderUrl(chainId: LimitChainId, uid: string): string {
   return `${NETWORKS[chainId].explorer}/orders/${uid}`;
 }
 
-/** App data identifies the DEX as the order's origin and marks it a limit order. */
+/**
+ * Partner fee: a share of each filled order's volume, paid by CoW to the DEX. CoW keeps 25% as a
+ * service fee and pays the rest weekly in WETH on Ethereum once at least 0.001 WETH has accrued
+ * (docs.cow.fi/governance/fees/partner-fee; their cap is 100 bps). The settlement contract still
+ * pays the user at least the signed buyAmount, so the fee never fills an order below the limit
+ * price; it means the market must beat the limit by about the fee before the order fills.
+ */
+export const PARTNER_FEE_BPS = 25;
+export const PARTNER_FEE_RECIPIENT = "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98" as const;
+
+/** App data: the DEX as the order's origin, a limit-order class, and the partner fee. */
 export const APP_DATA_JSON = JSON.stringify({
   appCode: "Shaggy Mutt DEX",
-  metadata: { orderClass: { orderClass: "limit" } },
-  version: "1.3.0",
+  metadata: {
+    orderClass: { orderClass: "limit" },
+    // partnerFee schema v1.1.0, referenced by app-data root schema v1.16.0.
+    partnerFee: { volumeBps: PARTNER_FEE_BPS, recipient: PARTNER_FEE_RECIPIENT },
+  },
+  version: "1.16.0",
 });
 export const APP_DATA_HASH: Hex = keccak256(toBytes(APP_DATA_JSON));
 

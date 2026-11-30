@@ -46,8 +46,11 @@ import {
   type LimitChainId,
   minBuyAmount,
   ORDER_TYPES,
+  PARTNER_FEE_BPS,
   submitLimitOrder,
 } from "@/lib/limit/cow";
+
+const FEE_PERCENT = `${(PARTNER_FEE_BPS / 100).toFixed(2)}%`;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // TYPES & CONSTANTS
@@ -364,6 +367,11 @@ export const LimitOrderCard = memo<LimitOrderCardProps>(({ tokens, chainId, onCo
         <p className="text-xs text-slate-500">
           Filled by CoW Protocol solvers only at your price or better. Signing is free; unfilled
           orders cost nothing and can be cancelled any time.
+        </p>
+        <p className="text-xs text-slate-500">
+          Fee: {FEE_PERCENT} of the filled amount, paid to Shaggy Mutt DEX. You still receive at
+          least the amount shown, so orders fill once the market beats your price by about{" "}
+          {FEE_PERCENT}.
         </p>
       </CardHeader>
 

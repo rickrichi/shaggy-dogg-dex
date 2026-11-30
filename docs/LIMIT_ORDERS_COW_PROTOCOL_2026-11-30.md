@@ -5,7 +5,8 @@ orders on **Base (8453)** and **Ethereum (1)**. Orders are settled by
 [CoW Protocol](https://cow.fi): the user signs an order off-chain and CoW's solvers fill it only at
 the limit price or better, before it expires.
 
-Status: implemented and tested locally. **Not committed, not deployed, and not yet checked in a browser.**
+Status: deployed 2026-11-30 (commit `0825b3d`). A browser check on the live site found the site's
+Content-Security-Policy blocked `api.cow.fi`; the follow-up commit fixes that and adds the partner fee.
 
 ## Why CoW Protocol
 
@@ -45,7 +46,7 @@ Notes shown to the user:
 | `partiallyFillable` | `false` | Fill-or-kill: the order fills completely or not at all. |
 | `feeAmount` | `0` | Limit orders carry no signed fee; CoW takes its fee from surplus above the limit. |
 | `receiver` | the signer | Proceeds go back to the user's own wallet. |
-| `appData` | keccak256 of `{"appCode":"Shaggy Mutt DEX","metadata":{"orderClass":{"orderClass":"limit"}},"version":"1.3.0"}` | Tags the order as a limit order from this DEX. The full JSON is sent with the order. |
+| `appData` | keccak256 of `{"appCode":"Shaggy Mutt DEX","metadata":{"orderClass":{"orderClass":"limit"},"partnerFee":{"volumeBps":25,"recipient":"0x9dC0…7C98"}},"version":"1.16.0"}` | Tags the order as a limit order from this DEX and carries the partner fee. The full JSON is sent with the order. |
 | `sell/buyTokenBalance` | `erc20` | Plain ERC-20 balances (no Balancer vault). |
 
 ## Verified contract addresses
@@ -102,11 +103,51 @@ The browser calls the CoW API directly; nothing goes through our Hono `/api` ser
   - `Swap.tsx` was not Prettier-formatted on `HEAD`.
 - **Not yet done:** a manual check in a browser (dev server and wallet) and a real funded order.
 
-## Economics
+## Economics: partner fee
 
-- Users pay gas only for the one-time approval. CoW's fee comes out of surplus above their limit.
-- The DEX earns nothing on these orders as built. CoW app data supports a partner fee, but adding one
-  is a business decision and has not been implemented.
+Every order carries a CoW **partner fee** of **0.25% of volume** (`PARTNER_FEE_BPS = 25` in
+`src/lib/limit/cow.ts`), payable to `0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98`. That address has no
+contract code on Ethereum. On Base it carries an EIP-7702 delegation.
+
+- Format: app-data root schema **v1.16.0**, which references partnerFee schema v1.1.0
+  (`{"volumeBps", "recipient"}`). Earlier root versions use older partnerFee shapes.
+- Per CoW's docs (docs.cow.fi/governance/fees/partner-fee):
+  - CoW keeps **25%** as a service fee.
+  - The rest is paid **weekly in WETH** to the recipient on Ethereum.
+  - Accruals below 0.001 WETH are voided.
+  - The fee is capped at 100 bps.
+- The user still receives at least the signed `buyAmount`, because the settlement contract enforces
+  it. The fee therefore never fills an order below the limit price. In practice the market must beat
+  the limit by about 0.25% before the order fills.
+- The card shows the fee to the user before they sign.
+- **Unverified until a real fill.** CoW's order API accepts any partner-fee data, including values
+  above the cap, and `/quote` returned identical amounts with and without the fee (2026-11-30). The
+  fee only shows up at settlement: check the first filled order's fee breakdown on CoW Explorer, then
+  the first weekly WETH payout.
+- To change the rate or recipient, edit the two constants and redeploy. Orders already signed keep
+  the fee they were signed with.
+
+## Content-Security-Policy allowlist audit (2026-11-30)
+
+Method:
+- Loaded 12 live pages with a wallet connected and read the browser's buffered `csp-violation`
+  reports, including those raised during page load.
+- Extracted every host from all 224 production JavaScript files.
+
+Added to `connect-src` in `vercel.json`:
+
+| Host | Reason |
+| --- | --- |
+| `https://api.cow.fi` | Limit orders (quote, submit, list, cancel). Without it the Limit tab cannot work. |
+| `https://` and `wss://metamask-sdk.api.cx.metamask.io` | MetaMask SDK relay (`communicationServerUrl`). It was blocked on every page except `/mrwd`. Mobile users without the extension connect through it. |
+
+Deliberately not added:
+- **Coinbase Wallet SDK inline telemetry script.** Allowing it would need `'unsafe-inline'`; only
+  Coinbase analytics is lost.
+- **viem's default RPC hosts.** Production has an Alchemy key, so every chain reads through
+  `*.alchemy.com`.
+- **About 60 other hosts in the bundle.** They are links, images (`img-src https:` already allows
+  them) or library code paths the app never runs.
 
 ## Remaining steps
 

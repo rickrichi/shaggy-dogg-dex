@@ -1,4 +1,4 @@
-import { recoverTypedDataAddress } from "viem";
+import { keccak256, recoverTypedDataAddress, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +12,8 @@ import {
   isLimitChain,
   minBuyAmount,
   ORDER_TYPES,
+  PARTNER_FEE_BPS,
+  PARTNER_FEE_RECIPIENT,
   submitLimitOrder,
 } from "./cow";
 
@@ -23,6 +25,23 @@ const account = privateKeyToAccount(
 );
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("app data", () => {
+  it("carries the partner fee within CoW's 100 bps cap, hashed into the signed order", () => {
+    const parsed = JSON.parse(APP_DATA_JSON) as {
+      version: string;
+      metadata: { partnerFee: { volumeBps: number; recipient: string } };
+    };
+    expect(parsed.version).toBe("1.16.0");
+    expect(parsed.metadata.partnerFee).toEqual({
+      volumeBps: PARTNER_FEE_BPS,
+      recipient: PARTNER_FEE_RECIPIENT,
+    });
+    expect(PARTNER_FEE_BPS).toBeGreaterThan(0);
+    expect(PARTNER_FEE_BPS).toBeLessThanOrEqual(100);
+    expect(APP_DATA_HASH).toBe(keccak256(toBytes(APP_DATA_JSON)));
+  });
+});
 
 describe("minBuyAmount", () => {
   it("converts across decimals: 1 WETH at 3000 USDC/WETH = 3000 USDC", () => {
