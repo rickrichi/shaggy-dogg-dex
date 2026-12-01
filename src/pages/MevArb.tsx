@@ -7,6 +7,7 @@ import { ArbExecutorDeployCard } from "@/components/ArbExecutorDeployCard";
 import {
   type ArbInsights,
   BaseSpeedCard,
+  EquityFunnelCard,
   EthereumLossCard,
   OperatorGasCard,
   type OperatorGasStatus,
@@ -1449,6 +1450,17 @@ export default function MevArb({ now }: { now: number }) {
       ) : null}
       {q.data ? (
         <div className="grid grid-cols-1 gap-4">
+          <EquityFunnelCard
+            insights={q.data.insights}
+            rows={[
+              ...q.data.chains.map((c) => ({
+                bot: c.chain,
+                label: `${c.chain === "base" ? "Base" : "Ethereum"} arbitrage`,
+                execution: c.execution,
+              })),
+              { bot: "backrun", label: "Ethereum backrun", execution: q.data.backrun?.execution },
+            ]}
+          />
           <RevenueCard insights={q.data.insights} now={now} />
           {q.data.insights ? <BaseSpeedCard sends={q.data.insights.baseSends} /> : null}
           {q.data.insights ? <EthereumLossCard insights={q.data.insights} /> : null}

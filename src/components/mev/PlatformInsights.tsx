@@ -499,3 +499,155 @@ export function OperatorGasCard({
     </Card>
   );
 }
+
+// ── Equity funnel: E = L × B_r × S_r × A ─────────────────────────────────────────────────────────
+
+export interface FunnelCounts {
+  attempts: number;
+  accepted: number;
+  landed: number;
+  reverted: number;
+  notIncluded: number;
+  realizedLossWei: string;
+}
+
+export interface FunnelRow {
+  bot: string;
+  label: string;
+  execution?: FunnelCounts | undefined;
+}
+
+/** One bot's funnel: E = L × B_r × S_r × A, and the real net after reverted trades' gas. */
+export function funnelMath(
+  ex: FunnelCounts,
+  profitUsd: number,
+  ethUsd: number | null
+): {
+  L: number;
+  Br: number;
+  Sr: number;
+  A: number;
+  E: number;
+  revertCostUsd: number | null;
+  net: number | null;
+} {
+  const L = ex.attempts;
+  const Br = L > 0 ? ex.accepted / L : 0;
+  const Sr = ex.accepted > 0 ? ex.landed / ex.accepted : 0;
+  const A = ex.landed > 0 ? profitUsd / ex.landed : 0;
+  const E = L * Br * Sr * A;
+  const revertCostUsd =
+    ethUsd === null ? null : Number(formatEther(BigInt(ex.realizedLossWei || "0"))) * ethUsd;
+  return { L, Br, Sr, A, E, revertCostUsd, net: revertCostUsd === null ? null : E - revertCostUsd };
+}
+
+export function EquityFunnelCard({
+  rows,
+  insights,
+}: {
+  rows: FunnelRow[];
+  insights?: ArbInsights | undefined;
+}) {
+  const ethUsd = useEthUsd().data ?? null;
+  const profitUsd = (bot: string) => {
+    let usdSum = 0;
+    for (const d of insights?.pnl[bot] ?? []) {
+      for (const [q, v] of Object.entries(d.profitByQuote)) {
+        const sym = q.toUpperCase();
+        if (STABLE.has(sym)) usdSum += v;
+        else if (ETHLIKE.has(sym) && ethUsd !== null) usdSum += v * ethUsd;
+      }
+    }
+    return usdSum;
+  };
+  const computed = rows
+    .filter((r) => r.execution)
+    .map((r) => ({ ...r, m: funnelMath(r.execution!, profitUsd(r.bot), ethUsd) }));
+  const totalE = computed.reduce((s, r) => s + r.m.E, 0);
+  const totalNet = computed.every((r) => r.m.net !== null)
+    ? computed.reduce((s, r) => s + (r.m.net ?? 0), 0)
+    : null;
+  const pct = (x: number) => `${(x * 100).toFixed(x > 0 && x < 0.001 ? 3 : 1)}%`;
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex flex-wrap items-center gap-2 text-base">
+          Equity funnel
+          <Badge variant="outline" className="font-mono">
+            E = L × B_r × S_r × A
+          </Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px] text-left font-mono text-xs">
+            <thead className="font-sans text-muted-foreground">
+              <tr>
+                <th className="py-1 pr-2">Bot</th>
+                <th className="pr-2" title="Trades sent">
+                  L · sent
+                </th>
+                <th className="pr-2" title="Share the relay or sequencer accepted">
+                  B_r · bid accepted
+                </th>
+                <th className="pr-2" title="Share of accepted that landed without reverting">
+                  S_r · succeeded
+                </th>
+                <th className="pr-2" title="Average profit per successful trade">
+                  A · avg profit
+                </th>
+                <th className="pr-2">E</th>
+                <th className="pr-2" title="Gas paid by reverted trades">
+                  Revert cost
+                </th>
+                <th>Net equity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {computed.map(({ bot, label, execution: ex, m }) => (
+                <tr key={bot} className="border-t">
+                  <td className="py-1 pr-2 font-sans">{label}</td>
+                  <td className="pr-2">{m.L.toLocaleString()}</td>
+                  <td className="pr-2">
+                    {pct(m.Br)} <span className="text-muted-foreground">({ex!.accepted})</span>
+                  </td>
+                  <td className="pr-2">
+                    {pct(m.Sr)} <span className="text-muted-foreground">({ex!.landed})</span>
+                  </td>
+                  <td className="pr-2">{usd(m.A)}</td>
+                  <td className="pr-2">{usd(m.E)}</td>
+                  <td className="pr-2">{m.revertCostUsd === null ? "—" : usd(m.revertCostUsd)}</td>
+                  <td className={m.net !== null && m.net < 0 ? "text-red-600" : "text-emerald-700"}>
+                    {m.net === null ? "—" : usd(m.net)}
+                  </td>
+                </tr>
+              ))}
+              <tr className="border-t-2 font-semibold">
+                <td className="py-1 pr-2 font-sans" colSpan={5}>
+                  All bots
+                </td>
+                <td className="pr-2">{usd(totalE)}</td>
+                <td />
+                <td
+                  className={
+                    totalNet !== null && totalNet < 0 ? "text-red-600" : "text-emerald-700"
+                  }
+                >
+                  {totalNet === null ? "—" : usd(totalNet)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          L = trades sent · B_r = accepted ÷ sent · S_r = landed without reverting ÷ accepted · A =
+          realized profit ÷ successful trades, i.e. (P_s − P_b) as the contract paid it after the
+          builder bid. E = L·B_r·S_r·A, which equals total realized profit. Net equity = E − gas of
+          reverted trades (on Base a revert still pays gas; on Ethereum a bundle that is not
+          included costs nothing). Gas of successful trades is not yet subtracted. E₀ (starting
+          equity) is taken as 0, so the table shows equity generated since each bot started.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
