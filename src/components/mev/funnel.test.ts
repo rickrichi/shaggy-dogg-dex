@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { funnelMath } from "./PlatformInsights";
+import { funnelCounts, funnelMath } from "./PlatformInsights";
 
 describe("funnelMath: E = L × B_r × S_r × A", () => {
   it("matches Base's live funnel: 24 sent, 24 accepted, 1 succeeded at $0.041567", () => {
@@ -34,5 +34,42 @@ describe("funnelMath: E = L × B_r × S_r × A", () => {
     );
     expect([m.L, m.Br, m.Sr, m.A, m.E]).toEqual([0, 0, 0, 0, 0]);
     expect(m.net).toBeNull();
+  });
+});
+
+describe("funnelCounts: per unique opportunity", () => {
+  it("uses opportunity counts when the bot reports them, keeping revert gas per send", () => {
+    const c = funnelCounts({
+      bot: "backrun",
+      label: "Ethereum backrun",
+      execution: {
+        attempts: 246836,
+        accepted: 245900,
+        landed: 0,
+        reverted: 0,
+        notIncluded: 237700,
+        realizedLossWei: "7",
+      },
+      unique: { sent: 52000, accepted: 51000, landed: 3, succeeded: 2, reverted: 1 },
+    });
+    expect(c).toEqual({
+      attempts: 52000,
+      accepted: 51000,
+      landed: 2,
+      reverted: 1,
+      notIncluded: 50997,
+      realizedLossWei: "7",
+    });
+  });
+  it("falls back to per-send counts", () => {
+    const ex = {
+      attempts: 24,
+      accepted: 24,
+      landed: 1,
+      reverted: 23,
+      notIncluded: 0,
+      realizedLossWei: "1",
+    };
+    expect(funnelCounts({ bot: "base", label: "Base", execution: ex })).toBe(ex);
   });
 });

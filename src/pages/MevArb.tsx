@@ -1432,8 +1432,14 @@ function engineRows(s: ArbSummary) {
       bot: c.chain,
       label: `${c.chain === "base" ? "Base" : "Ethereum"} arbitrage`,
       execution: c.execution,
+      unique: s.insights?.uniqueOpportunities?.[c.chain],
     })),
-    { bot: "backrun", label: "Ethereum backrun", execution: s.backrun?.execution },
+    {
+      bot: "backrun",
+      label: "Ethereum backrun",
+      execution: s.backrun?.execution,
+      unique: s.insights?.uniqueOpportunities?.backrun,
+    },
   ];
 }
 

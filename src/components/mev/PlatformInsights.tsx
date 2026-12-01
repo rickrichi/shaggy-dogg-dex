@@ -55,6 +55,15 @@ export interface ArbInsights {
     lastFallbackError: string | null;
     receipts: Record<string, number>;
   };
+  /** Per bot: unique opportunities sent, accepted, landed, succeeded, reverted (aave-mev 107df03+). */
+  uniqueOpportunities?: Record<string, OpportunityCounts>;
+}
+export interface OpportunityCounts {
+  sent: number;
+  accepted: number;
+  landed: number;
+  succeeded: number;
+  reverted: number;
 }
 export interface OperatorGasStatus {
   address: string;
@@ -514,7 +523,28 @@ export interface FunnelCounts {
 export interface FunnelRow {
   bot: string;
   label: string;
+  /** Per-send counts (every bundle or transaction). */
   execution?: FunnelCounts | undefined;
+  /** Per-opportunity counts; preferred when present. */
+  unique?: OpportunityCounts | undefined;
+}
+
+/**
+ * The counts the funnel math uses: one per unique opportunity when the bot reports them, otherwise
+ * per send. `landed` here means landed without reverting (a success), as in the per-send funnel.
+ * Revert gas stays the per-send total: every reverted transaction paid it.
+ */
+export function funnelCounts(row: FunnelRow): FunnelCounts | undefined {
+  const u = row.unique;
+  if (!u) return row.execution;
+  return {
+    attempts: u.sent,
+    accepted: u.accepted,
+    landed: u.succeeded,
+    reverted: u.reverted,
+    notIncluded: Math.max(0, u.accepted - u.landed),
+    realizedLossWei: row.execution?.realizedLossWei ?? "0",
+  };
 }
 
 /** One bot's funnel: E = L × B_r × S_r × A, and the real net after reverted trades' gas. */
@@ -561,8 +591,10 @@ export function EquityFunnelCard({
     return usdSum;
   };
   const computed = rows
-    .filter((r) => r.execution)
-    .map((r) => ({ ...r, m: funnelMath(r.execution!, profitUsd(r.bot), ethUsd) }));
+    .map((r) => ({ ...r, counts: funnelCounts(r) }))
+    .filter((r) => r.counts)
+    .map((r) => ({ ...r, m: funnelMath(r.counts!, profitUsd(r.bot), ethUsd) }));
+  const perOpportunity = computed.some((r) => r.unique);
   const totalE = computed.reduce((s, r) => s + r.m.E, 0);
   const totalNet = computed.every((r) => r.m.net !== null)
     ? computed.reduce((s, r) => s + (r.m.net ?? 0), 0)
@@ -576,6 +608,9 @@ export function EquityFunnelCard({
           <Badge variant="outline" className="font-mono">
             E = L × B_r × S_r × A
           </Badge>
+          <Badge variant={perOpportunity ? "default" : "secondary"}>
+            {perOpportunity ? "per unique opportunity" : "per send"}
+          </Badge>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -584,8 +619,8 @@ export function EquityFunnelCard({
             <thead className="font-sans text-muted-foreground">
               <tr>
                 <th className="py-1 pr-2">Bot</th>
-                <th className="pr-2" title="Trades sent">
-                  L · sent
+                <th className="pr-2" title="Unique opportunities sent (raw sends in brackets)">
+                  L · opportunities
                 </th>
                 <th className="pr-2" title="Share the relay or sequencer accepted">
                   B_r · bid accepted
@@ -604,10 +639,18 @@ export function EquityFunnelCard({
               </tr>
             </thead>
             <tbody>
-              {computed.map(({ bot, label, execution: ex, m }) => (
+              {computed.map(({ bot, label, counts: ex, execution, unique, m }) => (
                 <tr key={bot} className="border-t">
                   <td className="py-1 pr-2 font-sans">{label}</td>
-                  <td className="pr-2">{m.L.toLocaleString()}</td>
+                  <td className="pr-2">
+                    {m.L.toLocaleString()}
+                    {unique && execution && (
+                      <span className="text-muted-foreground">
+                        {" "}
+                        ({execution.attempts.toLocaleString()} sends)
+                      </span>
+                    )}
+                  </td>
                   <td className="pr-2">
                     {pct(m.Br)} <span className="text-muted-foreground">({ex!.accepted})</span>
                   </td>
@@ -640,12 +683,14 @@ export function EquityFunnelCard({
           </table>
         </div>
         <p className="text-xs text-muted-foreground">
-          L = trades sent · B_r = accepted ÷ sent · S_r = landed without reverting ÷ accepted · A =
-          realized profit ÷ successful trades, i.e. (P_s − P_b) as the contract paid it after the
-          builder bid. E = L·B_r·S_r·A, which equals total realized profit. Net equity = E − gas of
-          reverted trades (on Base a revert still pays gas; on Ethereum a bundle that is not
-          included costs nothing). Gas of successful trades is not yet subtracted. E₀ (starting
-          equity) is taken as 0, so the table shows equity generated since each bot started.
+          L = unique opportunities sent (a route on one block, or one user transaction for the
+          backrun, however many bundles it took) · B_r = accepted ÷ sent · S_r = landed without
+          reverting ÷ accepted · A = realized profit ÷ successful opportunities, i.e. (P_s − P_b) as
+          the contract paid it after the builder bid. E = L·B_r·S_r·A, which equals total realized
+          profit. Net equity = E − gas of reverted trades (on Base a revert still pays gas; on
+          Ethereum a bundle that is not included costs nothing). Gas of successful trades is not yet
+          subtracted. E₀ (starting equity) is taken as 0, so the table shows equity generated since
+          each bot started.
         </p>
       </CardContent>
     </Card>

@@ -16,6 +16,7 @@ import {
   type ArbInsights,
   ETHLIKE,
   type FunnelCounts,
+  funnelCounts,
   type FunnelRow,
   STABLE,
   usd,
@@ -133,9 +134,10 @@ export function ArbitrageMathCard({
       return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
     })();
     return rows
-      .filter((r) => r.execution)
+      .map((r) => ({ ...r, counts: funnelCounts(r) }))
+      .filter((r) => r.counts)
       .map((r) => {
-        const ex = r.execution!;
+        const ex = r.counts!;
         const lossUsd =
           ethUsd === null ? 0 : Number(formatEther(BigInt(ex.realizedLossWei || "0"))) * ethUsd;
         const t = engineTerm(ex, profitUsd(r.bot), lossUsd);
@@ -183,12 +185,13 @@ export function ArbitrageMathCard({
   // Base + Ethereum together: bids → landings → successful arbitrage → equity.
   const totals = engines.reduce(
     (a, e) => ({
-      bids: a.bids + (e.execution?.attempts ?? 0),
-      accepted: a.accepted + (e.execution?.accepted ?? 0),
-      landed: a.landed + (e.execution?.landed ?? 0) + (e.execution?.reverted ?? 0),
-      successful: a.successful + (e.execution?.landed ?? 0),
+      bids: a.bids + (e.counts?.attempts ?? 0),
+      accepted: a.accepted + (e.counts?.accepted ?? 0),
+      landed: a.landed + (e.counts?.landed ?? 0) + (e.counts?.reverted ?? 0),
+      successful: a.successful + (e.counts?.landed ?? 0),
+      sends: a.sends + (e.execution?.attempts ?? 0),
     }),
-    { bids: 0, accepted: 0, landed: 0, successful: 0 }
+    { bids: 0, accepted: 0, landed: 0, successful: 0, sends: 0 }
   );
   const eT = e0 + sum - co;
   const pct = (x: number) => `${(x * 100).toFixed(x > 0 && x < 0.001 ? 4 : 2)}%`;
@@ -209,7 +212,7 @@ export function ArbitrageMathCard({
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             {(
               [
-                ["Bids sent", totals.bids.toLocaleString(), null],
+                ["Opportunities bid on", totals.bids.toLocaleString(), null],
                 ["Bids accepted", totals.accepted.toLocaleString(), null],
                 ["Landed on-chain", totals.landed.toLocaleString(), null],
                 [
@@ -234,7 +237,10 @@ export function ArbitrageMathCard({
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            A landed trade either succeeds (a successful arbitrage, adding its profit to equity) or
+            Counted per unique opportunity: a route on one block, or one user transaction for the
+            backrun, however many bundles or retries it took
+            {totals.sends > totals.bids ? ` (${totals.sends.toLocaleString()} raw sends)` : ""}. A
+            landed trade either succeeds (a successful arbitrage, adding its profit to equity) or
             reverts (on Base it still pays gas). Equity generated = Σ of the master equation&apos;s
             engine terms below, from all three engines since they started.
           </p>
@@ -433,7 +439,9 @@ export function ArbitrageMathCard({
               <thead className="font-sans text-muted-foreground">
                 <tr>
                   <th className="py-1 pr-2">Engine i</th>
-                  <th className="pr-2">N</th>
+                  <th className="pr-2" title="Unique opportunities (raw sends in brackets)">
+                    N
+                  </th>
                   <th className="pr-2">L_r</th>
                   <th className="pr-2">S_r</th>
                   <th className="pr-2">Π̄</th>
@@ -442,10 +450,18 @@ export function ArbitrageMathCard({
                 </tr>
               </thead>
               <tbody>
-                {engines.map(({ bot, label, t }) => (
+                {engines.map(({ bot, label, t, unique, execution }) => (
                   <tr key={bot} className="border-t">
                     <td className="py-1 pr-2 font-sans">{label}</td>
-                    <td className="pr-2">{t.N.toLocaleString()}</td>
+                    <td className="pr-2">
+                      {t.N.toLocaleString()}
+                      {unique && execution && (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          ({execution.attempts.toLocaleString()} sends)
+                        </span>
+                      )}
+                    </td>
                     <td className="pr-2">{pct(t.Lr)}</td>
                     <td className="pr-2">{pct(t.Sr)}</td>
                     <td className="pr-2">{usd(t.piBar)}</td>
@@ -483,9 +499,10 @@ export function ArbitrageMathCard({
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            N = trades sent; L_r = landed (succeeded or reverted) ÷ N; S_r = succeeded ÷ landed; Π̄ =
-            realized profit per success; C̄_f = gas per reverted trade. An Ethereum bundle that is
-            not included never lands and costs nothing. Converted at the live ETH price
+            N = unique opportunities sent; L_r = landed (succeeded or reverted) ÷ N; S_r = succeeded
+            ÷ landed; Π̄ = realized profit per success; C̄_f = gas per reverted trade. An Ethereum
+            bundle that is not included never lands and costs nothing. Converted at the live ETH
+            price
             {ethUsd === null ? " (loading)" : ""}; gas of successful trades is not yet subtracted.
           </p>
         </section>
