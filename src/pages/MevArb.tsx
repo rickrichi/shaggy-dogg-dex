@@ -4,6 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRightLeft, ExternalLink } from "lucide-react";
 
 import { ArbExecutorDeployCard } from "@/components/ArbExecutorDeployCard";
+import {
+  type ArbInsights,
+  BaseSpeedCard,
+  EthereumLossCard,
+  OperatorGasCard,
+  type OperatorGasStatus,
+  RevenueCard,
+} from "@/components/mev/PlatformInsights";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -114,6 +122,8 @@ export interface Tier3TelemetrySummary {
 export interface ChainSummary {
   chain: string;
   mode: "shadow" | "live";
+  /** The bot's gas wallet on this chain (live chains). */
+  operatorGas?: OperatorGasStatus;
   lastBlock: string | null;
   lastBlockAt: string | null;
   blocksProcessed: number;
@@ -540,6 +550,8 @@ export interface ArbSummary {
   backrun?: BackrunSummary;
   routeReport?: RouteReportSnapshot;
   sessionRouteReport?: RouteReportSnapshot;
+  /** Journal-derived P&L, Base send speed, Ethereum loss split, builder routing. */
+  insights?: ArbInsights;
 }
 
 interface ExecutionFunnel {
@@ -1437,6 +1449,10 @@ export default function MevArb({ now }: { now: number }) {
       ) : null}
       {q.data ? (
         <div className="grid grid-cols-1 gap-4">
+          <RevenueCard insights={q.data.insights} now={now} />
+          {q.data.insights ? <BaseSpeedCard sends={q.data.insights.baseSends} /> : null}
+          {q.data.insights ? <EthereumLossCard insights={q.data.insights} /> : null}
+          <OperatorGasCard chains={q.data.chains} />
           {q.data.routeReport ? (
             <RouteRolloutCard
               lifetime={q.data.routeReport}
