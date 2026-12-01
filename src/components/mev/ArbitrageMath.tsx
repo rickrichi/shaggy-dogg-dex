@@ -166,17 +166,13 @@ export function ArbitrageMathCard({
       minProfit: live.floorUsd,
     };
   }, [live]);
-  const [input, setInput] = useState<EconomicsInput | null>(null);
-  const [edited, setEdited] = useState<Set<keyof EconomicsInput>>(new Set());
-  useEffect(() => {
-    setInput(liveInput);
-    setEdited(new Set());
-  }, [engine, liveInput === null]);
-  const cur = input ?? liveInput;
-  const set = (k: keyof EconomicsInput) => (v: number) => {
-    setInput((p) => ({ ...(p ?? liveInput!), [k]: v }));
-    setEdited((s) => new Set(s).add(k));
-  };
+  // Only the fields the user edits are held locally; every other field tracks the live value as
+  // it updates (the ETH price and the bots' counts arrive after the first render).
+  const [overrides, setOverrides] = useState<Partial<EconomicsInput>>({});
+  useEffect(() => setOverrides({}), [engine]);
+  const cur = liveInput ? { ...liveInput, ...overrides } : null;
+  const edited = new Set(Object.keys(overrides) as Array<keyof EconomicsInput>);
+  const set = (k: keyof EconomicsInput) => (v: number) => setOverrides((o) => ({ ...o, [k]: v }));
   const m = cur ? arbEconomics(cur) : null;
   const isLive = (k: keyof EconomicsInput) => !edited.has(k);
 
@@ -305,15 +301,7 @@ export function ArbitrageMathCard({
               </Button>
             ))}
             {edited.size > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setInput(liveInput);
-                  setEdited(new Set());
-                }}
-              >
+              <Button type="button" size="sm" variant="ghost" onClick={() => setOverrides({})}>
                 Reset to live
               </Button>
             )}
