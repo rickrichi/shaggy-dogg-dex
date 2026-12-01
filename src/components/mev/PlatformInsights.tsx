@@ -65,15 +65,15 @@ export interface OperatorGasStatus {
   checkedAt: string;
 }
 
-const STABLE = new Set(["USDC", "USDT", "DAI", "USDBC", "USDS", "EURC"]);
-const ETHLIKE = new Set(["ETH", "WETH"]);
+export const STABLE = new Set(["USDC", "USDT", "DAI", "USDBC", "USDS", "EURC"]);
+export const ETHLIKE = new Set(["ETH", "WETH"]);
 const BASE_WETH = "0x4200000000000000000000000000000000000006";
-const usd = (n: number) =>
+export const usd = (n: number) =>
   `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const eth = (wei: bigint, dp = 6) => `${Number(formatEther(wei)).toFixed(dp)} ETH`;
 const dayMs = 86_400_000;
 
-function useEthUsd() {
+export function useEthUsd() {
   return useQuery({
     queryKey: ["eth-usd-base"],
     staleTime: 60_000,
