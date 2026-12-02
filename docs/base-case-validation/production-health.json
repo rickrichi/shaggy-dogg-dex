@@ -1,23 +1,14 @@
 {
-  "checkedAt": "2026-12-02T12:07:44.897Z",
+  "checkedAt": "2026-12-02T12:14:12.435Z",
   "results": [
     {
       "path": "/api/mev/authority/health",
-      "status": 503,
+      "status": 200,
       "body": {
-        "ok": false,
-        "healthy": 4,
+        "ok": true,
+        "healthy": 12,
         "total": 12,
-        "unhealthy": [
-          "compound",
-          "morpho",
-          "euler",
-          "aave-arbitrum",
-          "aave-base",
-          "aave-optimism",
-          "aave-polygon",
-          "aave-avalanche"
-        ]
+        "unhealthy": []
       }
     },
     {
@@ -25,7 +16,7 @@
       "status": 200,
       "body": {
         "startedAt": "2026-12-02T12:06:27.088Z",
-        "healthy": 4,
+        "healthy": 12,
         "total": 12,
         "instances": [
           {
@@ -34,7 +25,7 @@
             "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": "2026-12-02T12:07:27.566Z"
+            "lastBlockAt": "2026-12-02T12:14:04.900Z"
           },
           {
             "name": "arb-ethereum",
@@ -42,7 +33,7 @@
             "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": "2026-12-02T12:07:39.916Z"
+            "lastBlockAt": "2026-12-02T12:13:52.519Z"
           },
           {
             "name": "arb-base",
@@ -50,71 +41,71 @@
             "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": "2026-12-02T12:07:32.523Z"
+            "lastBlockAt": "2026-12-02T12:14:02.696Z"
           },
           {
             "name": "compound",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:03.706Z"
           },
           {
             "name": "morpho",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:04.857Z"
           },
           {
             "name": "euler",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:05.228Z"
           },
           {
             "name": "aave-arbitrum",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:05.936Z"
           },
           {
             "name": "aave-base",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:08.029Z"
           },
           {
             "name": "aave-optimism",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:05.591Z"
           },
           {
             "name": "aave-polygon",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:07.552Z"
           },
           {
             "name": "aave-avalanche",
             "state": "running",
-            "healthy": false,
+            "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": null
+            "lastBlockAt": "2026-12-02T12:14:04.300Z"
           },
           {
             "name": "spark",
@@ -122,7 +113,7 @@
             "healthy": true,
             "lastError": null,
             "restarts": 0,
-            "lastBlockAt": "2026-12-02T12:07:40.014Z"
+            "lastBlockAt": "2026-12-02T12:13:51.269Z"
           }
         ]
       }
@@ -139,11 +130,11 @@
       "status": 200,
       "body": {
         "startedAt": "2026-12-02T12:06:31.482Z",
-        "updatedAt": "2026-12-02T12:07:42.053Z",
+        "updatedAt": "2026-12-02T12:14:09.595Z",
         "chains": [
           {
             "chain": "base",
-            "lastBlockAt": "2026-12-02T12:07:40.430Z",
+            "lastBlockAt": "2026-12-02T12:14:08.725Z",
             "execution": {
               "attempts": 30,
               "accepted": 30,
@@ -169,7 +160,7 @@
           },
           {
             "chain": "ethereum",
-            "lastBlockAt": "2026-12-02T12:07:39.916Z",
+            "lastBlockAt": "2026-12-02T12:14:05.151Z",
             "execution": {
               "attempts": 162,
               "accepted": 162,
@@ -227,8 +218,8 @@
       "body": {
         "mode": "live",
         "startedAt": "2026-12-02T12:06:55.152Z",
-        "updatedAt": "2026-12-02T12:07:42.096Z",
-        "lastBlockAt": null,
+        "updatedAt": "2026-12-02T12:14:09.632Z",
+        "lastBlockAt": "2026-12-02T12:14:08.029Z",
         "live": {
           "executor": "0x1167fdaf7fbc99d341d4b703bc339a6456b58338",
           "operator": "0x804E445427A0B867278a838C2d81a93A3A3200Be",

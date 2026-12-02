@@ -160,3 +160,14 @@ The latest [production-health.json](base-case-validation/production-health.json)
 health, live addresses, restarts, and heartbeat timestamps. Monitor startup includes full account
 health scans before block watching. Receipt-cost reports remain observational; no trade savings
 percentage is claimed from deployment receipts or from a window with no trade/skip receipts.
+
+At **12:12:41 UTC**, Base liquidation had completed its initial scan and reported a fresh block
+heartbeat at **12:12:35 UTC**, in live mode with the new guarded executor. Base and Ethereum arb
+were healthy with MEV-Share connected. Eleven of twelve authority instances were healthy; the
+Arbitrum shadow monitor was still completing its initial scan, with no restart or startup error.
+At **12:14:12 UTC**, the authority health endpoint returned **200**, `ok: true`, and **12/12 healthy**.
+Every instance reported a fresh heartbeat, zero restarts, and no startup error. Base liquidation's
+latest heartbeat was **12:14:08 UTC**.
+[production-runtime.json](base-case-validation/production-runtime.json) records the matching
+deployed bundle/module hashes, pinned projected-block logic, current session IDs, preserved risk
+counter, and successful production-RPC projected expiry measurement.
