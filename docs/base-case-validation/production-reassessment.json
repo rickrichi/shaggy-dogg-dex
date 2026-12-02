@@ -1,0 +1,369 @@
+﻿{
+  "checkedAt": "2026-12-02T11:36:57.051Z",
+  "files": [
+    {
+      "file": "arb-base.jsonl",
+      "bytes": 14093738
+    },
+    {
+      "file": "arb-ethereum.jsonl",
+      "bytes": 137852016
+    },
+    {
+      "file": "arb-backrun.jsonl",
+      "bytes": 439667230
+    }
+  ],
+  "summary": [
+    {
+      "scope": "chain:base",
+      "attempts": 30,
+      "accepted": 30,
+      "landed": 3,
+      "reverted": 27,
+      "notIncluded": 0,
+      "reportedPending": 0,
+      "reportedUnresolved": 0,
+      "computedGap": 0,
+      "recentSubmissionsCount": 25,
+      "orphanRowsInRecent": 0,
+      "stalenessSeconds": 28,
+      "staleVsWallClock": false
+    },
+    {
+      "scope": "chain:ethereum",
+      "attempts": 161,
+      "accepted": 161,
+      "landed": 0,
+      "reverted": 0,
+      "notIncluded": 159,
+      "reportedPending": 0,
+      "reportedUnresolved": 2,
+      "computedGap": 2,
+      "recentSubmissionsCount": 25,
+      "orphanRowsInRecent": 0,
+      "stalenessSeconds": 30,
+      "staleVsWallClock": false
+    },
+    {
+      "scope": "backrun:ethereum",
+      "attempts": 246950,
+      "accepted": 245988,
+      "landed": 0,
+      "reverted": 0,
+      "notIncluded": 237814,
+      "reportedPending": 0,
+      "reportedUnresolved": 8174,
+      "computedGap": 8174,
+      "recentSubmissionsCount": 25,
+      "orphanRowsInRecent": 3,
+      "stalenessSeconds": 28,
+      "staleVsWallClock": false
+    }
+  ],
+  "journal": [
+    {
+      "chain": "base",
+      "lane": "arb",
+      "acceptedRows": 30,
+      "landed": 3,
+      "reverted": 27,
+      "notIncluded": 0,
+      "dupAccept": 0,
+      "inFlight": 0,
+      "needsReceipt": 0,
+      "noTargetBlock": 0,
+      "noObservedHead": 0,
+      "restartOrphan": 0,
+      "overdue": 0,
+      "distinctSubmissions": 30,
+      "oldestUnaccounted": null,
+      "newestUnaccounted": null
+    },
+    {
+      "chain": "ethereum",
+      "lane": "arb",
+      "acceptedRows": 161,
+      "landed": 0,
+      "reverted": 0,
+      "notIncluded": 159,
+      "dupAccept": 0,
+      "inFlight": 0,
+      "needsReceipt": 0,
+      "noTargetBlock": 0,
+      "noObservedHead": 0,
+      "restartOrphan": 2,
+      "overdue": 0,
+      "distinctSubmissions": 161,
+      "oldestUnaccounted": "2026-11-22T12:19:04.369Z",
+      "newestUnaccounted": "2026-11-22T12:22:41.128Z"
+    },
+    {
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "acceptedRows": 244894,
+      "landed": 0,
+      "reverted": 0,
+      "notIncluded": 236738,
+      "dupAccept": 0,
+      "inFlight": 0,
+      "needsReceipt": 0,
+      "noTargetBlock": 8,
+      "noObservedHead": 0,
+      "restartOrphan": 0,
+      "overdue": 8148,
+      "distinctSubmissions": 198761,
+      "oldestUnaccounted": "2026-11-10T05:47:12.317Z",
+      "newestUnaccounted": "2026-11-26T11:08:06.946Z"
+    },
+    {
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "acceptedRows": 1190,
+      "landed": 0,
+      "reverted": 0,
+      "notIncluded": 1166,
+      "dupAccept": 0,
+      "inFlight": 0,
+      "needsReceipt": 0,
+      "noTargetBlock": 0,
+      "noObservedHead": 0,
+      "restartOrphan": 0,
+      "overdue": 24,
+      "distinctSubmissions": 1139,
+      "oldestUnaccounted": "2026-11-22T12:18:55.686Z",
+      "newestUnaccounted": "2026-12-02T11:11:28.147Z"
+    }
+  ],
+  "unresolvedRows": 8182,
+  "unresolvedRowsWithSessionEvidence": 2,
+  "unresolvedRowsWithoutSessionEvidence": 8180,
+  "sample": [
+    {
+      "tx": "0x0b747515626b33eb4a0371e5cb5d289469b99e95389151500519fc28d055b935",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:06:30.764Z",
+      "target": "26498966"
+    },
+    {
+      "tx": "0xef39d971375154b60b673a21ed4f1217f80ecba7e5cbcbc90be15a2c231f282c",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:06:30.765Z",
+      "target": "26498966"
+    },
+    {
+      "tx": "0x1602dc9cb33def644ce81c743a48c0a1fe79b722b3337721b7effb61a2fb6682",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:06:55.948Z",
+      "target": "26498968"
+    },
+    {
+      "tx": "0xcf0bcdfb98f48a1ba7e749a46321e37d90df4f3facd9a0e736bb09efc3eb83ed",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:06:55.950Z",
+      "target": "26498968"
+    },
+    {
+      "tx": "0xbffc1850c96c48da10fb6981d5463708282514ff24946cb37780424d9e4ca1c2",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:06:55.951Z",
+      "target": "26498968"
+    },
+    {
+      "tx": "0x17d534f5b0f0c43592dd4ccae4c98b2686e634121405a51cc5165e9a6a141840",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:06:55.955Z",
+      "target": "26498968"
+    },
+    {
+      "tx": "0xb5da90c6a5bff474acac4ca93c01b05042aa3765cc46158f5067c02d67122278",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:04.180Z",
+      "target": "26498969"
+    },
+    {
+      "tx": "0x3d876e26011ee785a6d3206ac15d0b5f91424a65ce0f544ad8da818f9138c8d1",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:04.185Z",
+      "target": "26498969"
+    },
+    {
+      "tx": "0x0fd0ac32d860f83a4e71f0d9642be201fa43b4f045026b96645fa510da5dd682",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:04.188Z",
+      "target": "26498969"
+    },
+    {
+      "tx": "0xb56c49a5f1ba8e80384528718b55c4288bbafbbaf1720d834195929e563ac48a",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:04.188Z",
+      "target": "26498969"
+    },
+    {
+      "tx": "0x7755c2a64937c3b8d72b4ed207c46153addcb56164ea5a579fb681149b36ab83",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:54.274Z",
+      "target": "26498973"
+    },
+    {
+      "tx": "0x779a629ad03150b1feb8e35370e1a881e12cfa902375155f619bf5e9ab504582",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:54.278Z",
+      "target": "26498973"
+    },
+    {
+      "tx": "0xa0bdf72eb3c1da1a5cda1df2a112926f8a090e8a993bbb761d9f181706875166",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:54.280Z",
+      "target": "26498973"
+    },
+    {
+      "tx": "0xc1227cd3a0f372538ae2cda2e978902c944449f7a61d2acd820f94186b679aa6",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:07:54.288Z",
+      "target": "26498973"
+    },
+    {
+      "tx": "0x2a991765b6db781c9a2f3fc5bc47a9b2a5a063b32611b09d84c24504f61ea20f",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:08:06.943Z",
+      "target": "26498974"
+    },
+    {
+      "tx": "0x1799f7a89fd7f2ac808ffec0fa952ff095debd6594d74b39e7575b7e664dcb89",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:08:06.945Z",
+      "target": "26498974"
+    },
+    {
+      "tx": "0xbc961ef08eceb457d4b8a8882a02cc6f67caed58b121d51aa1723e724e198db7",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:08:06.946Z",
+      "target": "26498974"
+    },
+    {
+      "tx": "0x5e8c22b702a1ed695610e9c64b3981770bfefcf0dbf2a4f9072785cfebfb8855",
+      "chain": "ethereum",
+      "lane": "backrun_blind",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-26T11:08:06.946Z",
+      "target": "26498974"
+    },
+    {
+      "tx": "0x372cbdef5351549794d8304980a96a7c10dfc066ac738b2a326a27b2e4d32a68",
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-30T01:17:35.290Z",
+      "target": "26524745"
+    },
+    {
+      "tx": "0xb9b3fbf6a336fe41544479219f8bb594920437ae3b423ba4fa7abdb6a61cb83b",
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-30T01:17:35.485Z",
+      "target": "26524745"
+    },
+    {
+      "tx": "0xe9bf3f09274089dbc87b650948efdfb4cb07cf08dbdb305e72774e2d1210b73d",
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-11-30T01:17:35.506Z",
+      "target": "26524745"
+    },
+    {
+      "tx": "0x9ca69eaf94b0d880f4f3b0c969c3160ec4869a19dece687cdf362f0ef778c08b",
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-12-01T00:48:30.608Z",
+      "target": "26531782"
+    },
+    {
+      "tx": "0x8e39a52e70f1ecc43faca75d9157f56f4c7f1bb3a83dac3222af51d0a3a647b6",
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-12-02T11:11:14.267Z",
+      "target": "26542051"
+    },
+    {
+      "tx": "0x8e39a52e70f1ecc43faca75d9157f56f4c7f1bb3a83dac3222af51d0a3a647b6",
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-12-02T11:11:14.371Z",
+      "target": "26542051"
+    },
+    {
+      "tx": "0x64bc98dfbf8aaca8a233cf3982f31f12cd4da156f98947ef2c6cd5d4ff07cc36",
+      "chain": "ethereum",
+      "lane": "backrun_priced",
+      "session": null,
+      "bucket": "unresolved_overdue",
+      "acceptedAt": "2026-12-02T11:11:28.147Z",
+      "target": "26542052"
+    }
+  ],
+  "limitation": "Journal classifications do not prove the reason for lifetime counter gaps. No historical counters were modified."
+}

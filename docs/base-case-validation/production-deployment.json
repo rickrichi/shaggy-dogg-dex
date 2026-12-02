@@ -1,0 +1,68 @@
+{
+  "chainId": 8453,
+  "deployer": "0xc1c3d6552231DB22A22Bdf513C0833024FF3f42B",
+  "contracts": {
+    "arb": {
+      "previous": "0xCfc5783c447fE29c3b6C9097130F985BB4Cf6e95",
+      "owner": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+      "operator": "0x804E445427A0B867278a838C2d81a93A3A3200Be",
+      "beneficiary": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+      "constructorArgs": [
+        "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+        "0x804E445427A0B867278a838C2d81a93A3A3200Be",
+        "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+        "0",
+        "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+        "0x4200000000000000000000000000000000000006",
+        [
+          "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "0x4200000000000000000000000000000000000006"
+        ]
+      ],
+      "creationHash": "0x1a144e9a404cc6d98294ca9edf3bca4d9ee7c53a188dede6ec2d17a1b5a1943f",
+      "expectedRuntimeHash": "0x9dfde0aa4a36b82ad69f3e5e933d5869bddcc6f9531f68b8306c7085dfca7ef0",
+      "deploymentGas": "5381101",
+      "gasLimit": "6457322",
+      "maxCostWei": "45201254000000",
+      "predictedAddress": "0x52fd2973b490a2C810E090967501f1EFFEA3eAe6",
+      "tx": "0x3184b6eb7a8ce4318dc2a4cc76704f6120ee5ec6b9a925f582aa1444dd171b9f",
+      "address": "0x52fd2973b490a2c810e090967501f1effea3eae6",
+      "block": "65109657",
+      "gasUsed": "5337572",
+      "executionAndL1FeeWei": "32128064818036",
+      "runtimeBytes": 23887,
+      "verified": true,
+      "guardVerified": true,
+      "verifiedAt": "2026-12-02T11:51:50.852Z"
+    },
+    "liquidation": {
+      "previous": "0xec44ff6fbd65e76a8b5cc27620fe3bce1f0b46f8",
+      "owner": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+      "operator": "0x804E445427A0B867278a838C2d81a93A3A3200Be",
+      "beneficiary": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+      "constructorArgs": [
+        "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+        "0x804E445427A0B867278a838C2d81a93A3A3200Be",
+        "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+        "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5",
+        "0xBA12222222228d8Ba445958a75a0704d566BF2C8",
+        "0x2626664c2603336E57B271c5C0b26F421741e481"
+      ],
+      "creationHash": "0x89ea8c6fd3463edfa7f2ad364d2618cd7bea169bc4f10a84fe0f643e5a4a2d74",
+      "expectedRuntimeHash": "0xbeb57bf39be680271d8524b163042ee330109d6633bef14989adb3ed71ff819f",
+      "deploymentGas": "1998423",
+      "gasLimit": "2398108",
+      "maxCostWei": "16791122954668",
+      "predictedAddress": "0x1167fDAf7FBC99D341D4B703BC339A6456B58338",
+      "tx": "0x6c20a4dec61c21779bbe753d8365653899c7145be8c9255bf4a807fa0c80ce8f",
+      "address": "0x1167fdaf7fbc99d341d4b703bc339a6456b58338",
+      "block": "65109668",
+      "gasUsed": "1981529",
+      "executionAndL1FeeWei": "11929277529386",
+      "runtimeBytes": 8587,
+      "verified": true,
+      "guardVerified": true,
+      "verifiedAt": "2026-12-02T11:51:52.844Z"
+    }
+  }
+}

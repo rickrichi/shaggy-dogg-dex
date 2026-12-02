@@ -1,0 +1,251 @@
+{
+  "checkedAt": "2026-12-02T12:07:44.897Z",
+  "results": [
+    {
+      "path": "/api/mev/authority/health",
+      "status": 503,
+      "body": {
+        "ok": false,
+        "healthy": 4,
+        "total": 12,
+        "unhealthy": [
+          "compound",
+          "morpho",
+          "euler",
+          "aave-arbitrum",
+          "aave-base",
+          "aave-optimism",
+          "aave-polygon",
+          "aave-avalanche"
+        ]
+      }
+    },
+    {
+      "path": "/api/mev/authority/summary",
+      "status": 200,
+      "body": {
+        "startedAt": "2026-12-02T12:06:27.088Z",
+        "healthy": 4,
+        "total": 12,
+        "instances": [
+          {
+            "name": "liquidator",
+            "state": "running",
+            "healthy": true,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": "2026-12-02T12:07:27.566Z"
+          },
+          {
+            "name": "arb-ethereum",
+            "state": "running",
+            "healthy": true,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": "2026-12-02T12:07:39.916Z"
+          },
+          {
+            "name": "arb-base",
+            "state": "running",
+            "healthy": true,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": "2026-12-02T12:07:32.523Z"
+          },
+          {
+            "name": "compound",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "morpho",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "euler",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "aave-arbitrum",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "aave-base",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "aave-optimism",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "aave-polygon",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "aave-avalanche",
+            "state": "running",
+            "healthy": false,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": null
+          },
+          {
+            "name": "spark",
+            "state": "running",
+            "healthy": true,
+            "lastError": null,
+            "restarts": 0,
+            "lastBlockAt": "2026-12-02T12:07:40.014Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/api/mev/arb/health",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "path": "/api/mev/arb/summary",
+      "status": 200,
+      "body": {
+        "startedAt": "2026-12-02T12:06:31.482Z",
+        "updatedAt": "2026-12-02T12:07:42.053Z",
+        "chains": [
+          {
+            "chain": "base",
+            "lastBlockAt": "2026-12-02T12:07:40.430Z",
+            "execution": {
+              "attempts": 30,
+              "accepted": 30,
+              "rejected": 0,
+              "notIncluded": 0,
+              "reverted": 27,
+              "landed": 3,
+              "realizedProfitQuote": 0.18773199999999998,
+              "realizedLossWei": "286263220888527",
+              "pending": 0,
+              "unresolved": 0
+            },
+            "risk": {
+              "paused": false,
+              "reason": null,
+              "utcDay": "2026-12-02",
+              "realizedLossWei": "81478894833644",
+              "dailyLossLimitWei": "0",
+              "consecutiveFailures": 0,
+              "maxConsecutiveFailures": 1000,
+              "lastFailureAt": "2026-12-02T03:40:30.233Z"
+            }
+          },
+          {
+            "chain": "ethereum",
+            "lastBlockAt": "2026-12-02T12:07:39.916Z",
+            "execution": {
+              "attempts": 162,
+              "accepted": 162,
+              "rejected": 0,
+              "notIncluded": 160,
+              "reverted": 0,
+              "landed": 0,
+              "realizedProfitQuote": 0,
+              "realizedLossWei": "0",
+              "pending": 0,
+              "unresolved": 2
+            },
+            "risk": {
+              "paused": false,
+              "reason": null,
+              "utcDay": "2026-12-02",
+              "realizedLossWei": "0",
+              "dailyLossLimitWei": "0",
+              "consecutiveFailures": 0,
+              "maxConsecutiveFailures": 1000,
+              "lastFailureAt": null
+            }
+          }
+        ],
+        "backrun": {
+          "connected": true,
+          "execution": {
+            "attempts": 246950,
+            "accepted": 245988,
+            "rejected": 962,
+            "notIncluded": 237814,
+            "reverted": 0,
+            "landed": 0,
+            "realizedProfitQuote": 0,
+            "realizedLossWei": "0",
+            "pending": 0,
+            "unresolved": 8174
+          },
+          "risk": {
+            "paused": false,
+            "reason": null,
+            "utcDay": "2026-12-02",
+            "realizedLossWei": "0",
+            "dailyLossLimitWei": "0",
+            "consecutiveFailures": 0,
+            "maxConsecutiveFailures": 1000,
+            "lastFailureAt": null
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/mev/aave-base/summary",
+      "status": 200,
+      "body": {
+        "mode": "live",
+        "startedAt": "2026-12-02T12:06:55.152Z",
+        "updatedAt": "2026-12-02T12:07:42.096Z",
+        "lastBlockAt": null,
+        "live": {
+          "executor": "0x1167fdaf7fbc99d341d4b703bc339a6456b58338",
+          "operator": "0x804E445427A0B867278a838C2d81a93A3A3200Be",
+          "attempts": 0,
+          "sent": 0,
+          "landed": 0,
+          "reverted": 0,
+          "skipped": 0,
+          "realizedLossWei": "0",
+          "realizedNetUsd": 0,
+          "realizedUsd": 0,
+          "revertCostWei": "0",
+          "paused": null,
+          "lastAttempt": null,
+          "recentTxs": []
+        }
+      }
+    }
+  ]
+}
