@@ -1,14 +1,8 @@
 // src/lib/analytics-ssr.ts
-// SSR helper to flush queued analytics events using a provided fetcher.
-import { flushAnalyticsQueueWith } from "./analytics";
+// SSR no-op helper retained for compatibility after retiring the `/api/analytics` backend queue.
 
-/**
- * Flush analytics events during SSR after rendering has completed.
- * Call this near the end of your request handler with a request-scoped fetch.
- */
 export async function flushAnalyticsForRequest(
-  fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = globalThis.fetch
+  _fetcher?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 ): Promise<void> {
-  if (typeof fetcher !== "function") return;
-  await flushAnalyticsQueueWith(fetcher);
+  // Analytics dispatches client-side to GA4 / Mixpanel only.
 }

@@ -1,20 +1,13 @@
 /**
  * useGasPrice Hook - Shaggy Dogg DEX
  *
- * React hook for fetching gas price estimates using the Vercel Edge Function
- *
- * Features:
- * - Multi-chain support (Ethereum, Base, Arbitrum, Optimism, Polygon, Sepolia)
- * - EIP-1559 support (baseFee + priorityFee)
- * - USD cost estimates for common operations
- * - Automatic polling with configurable interval
- * - CDN caching via Edge Function
- *
- * @example
- * const { prices, estimatedCosts, loading } = useGasPrice(1) // Ethereum mainnet
+ * Wagmi-backed gas estimate hook (replacing the legacy `/api/gas/:chainId` edge route).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useMemo } from "react";
+
+import { formatEther, formatGwei } from "viem";
+import { useEstimateFeesPerGas, useGasPrice as useWagmiGasPrice } from "wagmi";
 
 export interface GasPrice {
   maxFee: string; // in Gwei
@@ -37,8 +30,8 @@ export interface GasEstimate {
     standard: GasPrice;
     fast: GasPrice;
   };
-  baseFee?: string; // in Gwei (EIP-1559)
-  priorityFee?: string; // in Gwei
+  baseFee?: string;
+  priorityFee?: string;
   estimatedCosts?: {
     transfer: CostEstimate; // 21k gas
     swap: CostEstimate; // 150k gas
@@ -46,61 +39,24 @@ export interface GasEstimate {
 }
 
 export interface UseGasPriceOptions {
-  /**
-   * Auto-refresh interval in milliseconds
-   * Set to 0 to disable auto-refresh
-   * @default 10000 (10 seconds, matches Edge Function cache)
-   */
   refreshInterval?: number;
-
-  /**
-   * Enable auto-refresh
-   * @default true
-   */
   enabled?: boolean;
-
-  /**
-   * Gas speed preference
-   * @default 'standard'
-   */
   speed?: "slow" | "standard" | "fast";
 }
 
 export interface UseGasPriceReturn {
-  /** Full gas estimate data */
   data: GasEstimate | null;
-
-  /** Gas prices by speed */
   prices: GasEstimate["prices"] | null;
-
-  /** Selected gas price based on speed preference */
   selectedPrice: GasPrice | null;
-
-  /** Estimated costs for common operations */
   estimatedCosts: GasEstimate["estimatedCosts"] | null;
-
-  /** Base fee (EIP-1559) */
   baseFee: string | null;
-
-  /** Priority fee (EIP-1559) */
   priorityFee: string | null;
-
-  /** Loading state */
   loading: boolean;
-
-  /** Error state */
   error: Error | null;
-
-  /** Manually refresh gas prices */
   refresh: () => Promise<void>;
-
-  /** Last update timestamp */
   lastUpdate: number | null;
 }
 
-/**
- * Supported chain IDs
- */
 export const SUPPORTED_CHAINS = {
   1: "Ethereum",
   8453: "Base",
@@ -112,286 +68,174 @@ export const SUPPORTED_CHAINS = {
 
 export type SupportedChainId = keyof typeof SUPPORTED_CHAINS;
 
+function scaleWei(wei: bigint, bps: bigint): bigint {
+  return (wei * bps) / 10_000n;
+}
+
 /**
- * Fetch gas estimates from Vercel Edge Function
+ * Fetch gas estimates via wagmi RPC providers (no `/api/gas/:chainId` HTTP dependency).
  */
 export function useGasPrice(
   chainId: SupportedChainId,
   options: UseGasPriceOptions = {}
 ): UseGasPriceReturn {
-  const {
-    refreshInterval = 10000, // 10s (matches Edge Function cache)
-    enabled = true,
-    speed = "standard",
-  } = options;
-
-  const [data, setData] = useState<GasEstimate | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<Error | null>(null);
-  const [lastUpdate, setLastUpdate] = useState<number | null>(null);
-
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
-
-  /**
-   * Validate chain ID
-   */
+  const { refreshInterval = 10_000, enabled = true, speed = "standard" } = options;
   const isValidChain = chainId in SUPPORTED_CHAINS;
+  const refetchInterval = enabled && refreshInterval > 0 ? refreshInterval : false;
 
-  /**
-   * Fetch gas prices
-   */
-  const fetchGasPrice = useCallback(async (): Promise<void> => {
-    if (!isValidChain || !enabled) {
-      setLoading(false);
-      return;
+  const gasQuery = useWagmiGasPrice({
+    chainId,
+    query: { enabled: enabled && isValidChain, refetchInterval },
+  });
+
+  const feeQuery = useEstimateFeesPerGas({
+    chainId,
+    query: { enabled: enabled && isValidChain, refetchInterval },
+  });
+
+  const refresh = useCallback(async () => {
+    await Promise.allSettled([gasQuery.refetch(), feeQuery.refetch()]);
+  }, [gasQuery, feeQuery]);
+
+  return useMemo(() => {
+    if (!isValidChain) {
+      return {
+        data: null,
+        prices: null,
+        selectedPrice: null,
+        estimatedCosts: null,
+        baseFee: null,
+        priorityFee: null,
+        loading: false,
+        error: new Error(
+          `Unsupported chain ID: ${chainId}. Supported: ${Object.keys(SUPPORTED_CHAINS).join(", ")}`
+        ),
+        refresh,
+        lastUpdate: null,
+      };
     }
 
-    // Abort previous request
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
+    const baseGasWei = feeQuery.data?.maxFeePerGas ?? gasQuery.data;
+    const priorityWei = feeQuery.data?.maxPriorityFeePerGas ?? 0n;
+
+    if (baseGasWei === undefined) {
+      return {
+        data: null,
+        prices: null,
+        selectedPrice: null,
+        estimatedCosts: null,
+        baseFee: null,
+        priorityFee: null,
+        loading: gasQuery.isLoading || feeQuery.isLoading,
+        error: (gasQuery.error ?? feeQuery.error) as Error | null,
+        refresh,
+        lastUpdate: null,
+      };
     }
 
-    abortControllerRef.current = new AbortController();
-    setLoading(true);
-    setError(null);
+    const slowWei = scaleWei(baseGasWei, 9_000n);
+    const standardWei = baseGasWei;
+    const fastWei = scaleWei(baseGasWei, 11_500n);
+    const prioGwei = priorityWei > 0n ? formatGwei(priorityWei) : undefined;
 
-    try {
-      const url = `/api/gas/${chainId}`;
+    const makeTier = (wei: bigint): GasPrice => ({
+      maxFee: formatGwei(wei),
+      ...(prioGwei ? { maxPriorityFee: prioGwei } : {}),
+      gasPrice: formatGwei(wei),
+    });
 
-      const response = await fetch(url, {
-        signal: abortControllerRef.current.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`API error: ${response.status} ${response.statusText}`);
-      }
-
-      const gasData: GasEstimate = await response.json();
-
-      setData(gasData);
-      setLastUpdate(Date.now());
-      setError(null);
-    } catch (err) {
-      // Don't set error for aborted requests
-      if (err instanceof Error && err.name === "AbortError") {
-        return;
-      }
-
-      const error = err instanceof Error ? err : new Error("Failed to fetch gas prices");
-      setError(error);
-      console.error("[useGasPrice] Error:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, [chainId, enabled, isValidChain]);
-
-  /**
-   * Initial fetch on mount and when dependencies change
-   */
-  useEffect(() => {
-    if (!enabled || !isValidChain) {
-      setLoading(false);
-      if (!isValidChain) {
-        setError(
-          new Error(
-            `Unsupported chain ID: ${chainId}. Supported: ${Object.keys(SUPPORTED_CHAINS).join(", ")}`
-          )
-        );
-      }
-      return;
-    }
-
-    fetchGasPrice();
-
-    return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
+    const prices = {
+      slow: makeTier(slowWei),
+      standard: makeTier(standardWei),
+      fast: makeTier(fastWei),
     };
-  }, [fetchGasPrice, enabled, isValidChain, chainId]);
 
-  /**
-   * Auto-refresh interval
-   */
-  useEffect(() => {
-    if (!enabled || refreshInterval <= 0 || !isValidChain) {
-      return;
-    }
-
-    // Clear existing interval
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-    }
-
-    // Set up new interval
-    intervalRef.current = setInterval(() => {
-      fetchGasPrice();
-    }, refreshInterval);
-
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
+    const chosenWei = speed === "slow" ? slowWei : speed === "fast" ? fastWei : standardWei;
+    const estimatedCosts = {
+      transfer: { eth: formatEther(chosenWei * 21_000n), usd: "—" },
+      swap: { eth: formatEther(chosenWei * 150_000n), usd: "—" },
     };
-  }, [fetchGasPrice, refreshInterval, enabled, isValidChain]);
 
-  // Get selected price based on speed preference
-  const selectedPrice = data?.prices[speed] ?? null;
+    const updatedAt = Math.max(gasQuery.dataUpdatedAt || 0, feeQuery.dataUpdatedAt || 0) || Date.now();
+    const estimate: GasEstimate = {
+      chainId,
+      chainName: SUPPORTED_CHAINS[chainId],
+      timestamp: updatedAt,
+      prices,
+      ...(prioGwei ? { priorityFee: prioGwei } : {}),
+      estimatedCosts,
+    };
 
-  return {
-    data,
-    prices: data?.prices ?? null,
-    selectedPrice,
-    estimatedCosts: data?.estimatedCosts ?? null,
-    baseFee: data?.baseFee ?? null,
-    priorityFee: data?.priorityFee ?? null,
-    loading,
-    error,
-    refresh: fetchGasPrice,
-    lastUpdate,
-  };
+    return {
+      data: estimate,
+      prices,
+      selectedPrice: prices[speed],
+      estimatedCosts,
+      baseFee: formatGwei(standardWei),
+      priorityFee: prioGwei ?? null,
+      loading: false,
+      error: null,
+      refresh,
+      lastUpdate: updatedAt,
+    };
+  }, [
+    chainId,
+    isValidChain,
+    speed,
+    gasQuery.data,
+    gasQuery.isLoading,
+    gasQuery.error,
+    gasQuery.dataUpdatedAt,
+    feeQuery.data,
+    feeQuery.isLoading,
+    feeQuery.error,
+    feeQuery.dataUpdatedAt,
+    refresh,
+  ]);
 }
 
-/**
- * Hook for formatting gas prices
- */
 export function useFormattedGasPrice(
   chainId: SupportedChainId,
   speed: "slow" | "standard" | "fast" = "standard"
 ) {
   const { selectedPrice, estimatedCosts, loading, error } = useGasPrice(chainId, { speed });
 
-  const formatted = {
-    /** Gas price in Gwei */
+  return {
     gwei: selectedPrice?.maxFee ?? selectedPrice?.gasPrice ?? null,
-
-    /** Transfer cost in ETH */
     transferEth: estimatedCosts?.transfer.eth ?? null,
-
-    /** Transfer cost in USD */
     transferUsd: estimatedCosts?.transfer.usd ?? null,
-
-    /** Swap cost in ETH */
     swapEth: estimatedCosts?.swap.eth ?? null,
-
-    /** Swap cost in USD */
     swapUsd: estimatedCosts?.swap.usd ?? null,
-
-    /** Human-readable gas price */
     display: selectedPrice ? `${selectedPrice.maxFee ?? selectedPrice.gasPrice} Gwei` : null,
-
     loading,
     error,
   };
-
-  return formatted;
 }
 
-/**
- * Hook for comparing gas prices across multiple chains
- */
 export function useMultiChainGasPrices(
   chainIds: SupportedChainId[],
   options: UseGasPriceOptions = {}
 ): Record<number, UseGasPriceReturn> {
-  const { refreshInterval = 10000, enabled = true, speed = "standard" } = options;
+  const eth = useGasPrice(1, { ...options, enabled: (options.enabled ?? true) && chainIds.includes(1) });
+  const base = useGasPrice(8453, { ...options, enabled: (options.enabled ?? true) && chainIds.includes(8453) });
+  const arb = useGasPrice(42161, { ...options, enabled: (options.enabled ?? true) && chainIds.includes(42161) });
+  const op = useGasPrice(10, { ...options, enabled: (options.enabled ?? true) && chainIds.includes(10) });
+  const poly = useGasPrice(137, { ...options, enabled: (options.enabled ?? true) && chainIds.includes(137) });
+  const sep = useGasPrice(11155111, { ...options, enabled: (options.enabled ?? true) && chainIds.includes(11155111) });
 
-  const [prices, setPrices] = useState<Record<number, UseGasPriceReturn>>({});
-
-  useEffect(() => {
-    if (!enabled || chainIds.length === 0) {
-      return;
-    }
-
-    const fetchGasPrice = async (chainId: number): Promise<UseGasPriceReturn> => {
-      const url = `/api/gas/${chainId}?speed=${speed}`;
-      const response = await fetch(url);
-
-      if (!response.ok) {
-        throw new Error(`API error: ${response.status}`);
-      }
-
-      const data: GasEstimate = await response.json();
-
-      return {
-        data,
-        prices: data.prices,
-        selectedPrice: data.prices[speed],
-        estimatedCosts: data.estimatedCosts ?? null,
-        baseFee: data.baseFee ?? null,
-        priorityFee: data.priorityFee ?? null,
-        loading: false,
-        error: null,
-        refresh: async () => {},
-        lastUpdate: Date.now(),
-      };
+  return useMemo(() => {
+    const all: Record<number, UseGasPriceReturn> = {
+      1: eth,
+      8453: base,
+      42161: arb,
+      10: op,
+      137: poly,
+      11155111: sep,
     };
-
-    const fetchAllGasPrices = async () => {
-      const results: Record<number, UseGasPriceReturn> = {};
-
-      await Promise.allSettled(
-        chainIds.map(async (chainId) => {
-          try {
-            const base = await fetchGasPrice(chainId);
-            results[chainId] = {
-              ...base,
-              refresh: async () => {
-                try {
-                  const refreshed = await fetchGasPrice(chainId);
-                  setPrices((prev) => ({ ...prev, [chainId]: refreshed }));
-                } catch (err) {
-                  const error =
-                    err instanceof Error ? err : new Error("Failed to fetch gas prices");
-                  setPrices((prev) => ({
-                    ...prev,
-                    [chainId]: {
-                      data: null,
-                      prices: null,
-                      selectedPrice: null,
-                      estimatedCosts: null,
-                      baseFee: null,
-                      priorityFee: null,
-                      loading: false,
-                      error,
-                      refresh: async () => {},
-                      lastUpdate: null,
-                    },
-                  }));
-                }
-              },
-            };
-          } catch (err) {
-            const error = err instanceof Error ? err : new Error("Failed to fetch gas prices");
-            results[chainId] = {
-              data: null,
-              prices: null,
-              selectedPrice: null,
-              estimatedCosts: null,
-              baseFee: null,
-              priorityFee: null,
-              loading: false,
-              error,
-              refresh: async () => {},
-              lastUpdate: null,
-            };
-          }
-        })
-      );
-
-      setPrices(results);
-    };
-
-    fetchAllGasPrices();
-
-    if (refreshInterval > 0) {
-      const interval = setInterval(fetchAllGasPrices, refreshInterval);
-      return () => clearInterval(interval);
+    const filtered: Record<number, UseGasPriceReturn> = {};
+    for (const id of chainIds) {
+      if (all[id]) filtered[id] = all[id];
     }
-
-    return undefined;
-  }, [chainIds, speed, refreshInterval, enabled]);
-
-  return prices;
+    return filtered;
+  }, [chainIds, eth, base, arb, op, poly, sep]);
 }

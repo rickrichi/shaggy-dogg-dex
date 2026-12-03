@@ -100,7 +100,7 @@ export async function verifyAdminLogin(
 }
 
 const LOGIN_MESSAGES: Record<LoginFailure, string> = {
-  disabled: 'Admin sign-in is disabled: set ADMIN_WALLETS in server/.env',
+  disabled: 'Admin sign-in is currently unavailable for this deployment',
   malformed: 'Sign-in message is malformed',
   wrong_domain: 'Sign-in message was not created for this app',
   expired: 'Sign-in message expired; try again',
@@ -179,17 +179,26 @@ export function mountAdminRoutes(app: Hono, opts: AdminRouteOptions) {
     return c.json({ ok: true })
   })
 
+  app.get('/api/admin/session', (c) => {
+    c.header('Cache-Control', 'no-store')
+    const token = getCookie(c, ADMIN_COOKIE)
+    const session = token ? store.getSession(token) : null
+    if (!session || !opts.admins.includes(session.address)) {
+      return c.json({ authenticated: false })
+    }
+    return c.json({
+      authenticated: true,
+      address: session.address,
+      expiresAt: session.expiresAt,
+    })
+  })
+
   // Everything below requires a signed-in admin wallet.
   const admin = app as unknown as Hono<AdminEnv>
-  for (const path of ['/api/admin/session', '/api/admin/settings', '/api/admin/chains', '/api/admin/featured-tokens', '/api/admin/token-lists']) {
+  for (const path of ['/api/admin/settings', '/api/admin/chains', '/api/admin/featured-tokens', '/api/admin/token-lists']) {
     admin.use(path, requireAdmin)
     admin.use(`${path}/*`, requireAdmin)
   }
-
-  admin.get('/api/admin/session', (c) => {
-    const token = getCookie(c, ADMIN_COOKIE) ?? ''
-    return c.json({ address: c.get('adminAddress'), expiresAt: store.getSession(token)?.expiresAt ?? null })
-  })
 
   admin.get('/api/admin/settings', (c) => c.json(store.getSettings()))
   admin.put('/api/admin/settings', zValidator('json', SettingsInput), (c) =>

@@ -196,11 +196,14 @@ export function PairMatrix100({ onSelectPair, krakenBalances, snapshot }: PairMa
       venueIndex.get(`${exchange}:${symbol}`) ??
       (exchange === "binance" ? venueIndex.get(`binanceus:${symbol}`) : undefined);
     if (!venue) return "Unverified";
-    if (venue.status !== "live") return venue.status;
-    const age = (venue.ageMs ?? Infinity) + Math.max(0, now - (snapshot?.ts ?? 0));
-    if (age > 5000) return "Stale";
+    if (venue.status === "error") return "Reconnecting";
+    if (venue.status !== "live" && venue.status !== "stale") return venue.status;
     if (venue.bid == null || venue.ask == null) return "Awaiting book";
-    return `Bid ${venue.bid.toLocaleString(undefined, { maximumSignificantDigits: 8 })} / Ask ${venue.ask.toLocaleString(undefined, { maximumSignificantDigits: 8 })}`;
+    const bookText = `Bid ${venue.bid.toLocaleString(undefined, { maximumSignificantDigits: 8 })} / Ask ${venue.ask.toLocaleString(undefined, { maximumSignificantDigits: 8 })}`;
+    const age = (venue.ageMs ?? Infinity) + Math.max(0, now - (snapshot?.ts ?? now));
+    if (venue.status === "live" && age <= 15_000) return bookText;
+    if (!venue.error && age <= 120_000) return `${bookText} · Quiet (socket live)`;
+    return "Stale";
   };
 
   return (

@@ -91,7 +91,7 @@ export default function Admin() {
       const { nonce, enabled } = await fetchAdminNonce();
       if (!enabled) {
         throw new Error(
-          "Admin sign-in is disabled: set ADMIN_WALLETS in server/.env and restart the API server."
+          "Admin sign-in is currently unavailable for this deployment."
         );
       }
       const message = createSiweMessage({
