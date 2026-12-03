@@ -18,8 +18,12 @@ paths:
 - Use the existing Viem amount conversion and chain-aware configuration.
   Keep token amounts in integer base units for transactions. Preserve wallet
   chain checks, quote expiry, allowance handling, and slippage protections.
-- Limit orders in `src/components/swap/LimitOrderCard.tsx` are preview-only.
-  Do not present previews or proposed protocol economics as executed or live.
+- Limit orders (`src/components/swap/LimitOrderCard.tsx`, `src/lib/limit/cow.ts`)
+  are signed CoW Protocol orders on Base and Ethereum; CoW solvers fill them.
+  The DEX holds no funds and runs no keeper. Keep the exact-amount approval to
+  CoW's vault relayer, the rounded-up minimum buy amount, and the on-chain
+  checked settlement/relayer addresses. Do not present previews or proposed
+  protocol economics as executed or live.
 - Keep Hono API calls on the existing `/api` routing. Arbitrage uses the
   separate endpoint configuration in `src/config/crypto-arb.ts`.
 - Vite can return `ok: true` with `devFallback: true` when Hono is offline.

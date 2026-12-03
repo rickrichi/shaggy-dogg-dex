@@ -97,12 +97,6 @@ export interface UserProperties {
   readonly [key: string]: string | number | boolean | undefined;
 }
 
-interface AnalyticsBackendPayload {
-  readonly event: string;
-  readonly properties: EventProperties;
-  readonly timestamp: number;
-}
-
 interface AnalyticsPrivacyConfig {
   readonly respectDnt: boolean;
   readonly requireConsent: boolean;
@@ -111,84 +105,8 @@ interface AnalyticsPrivacyConfig {
 }
 
 interface AnalyticsEnvConfig {
-  readonly backendEnabled: boolean;
   readonly gaEnabled: boolean;
   readonly mixpanelEnabled: boolean;
-}
-
-class IsomorphicAnalyticsClient {
-  private queue: AnalyticsBackendPayload[] = [];
-  private readonly endpoint: string;
-  private readonly debugMode: boolean;
-  private readonly maxQueueSize: number;
-
-  constructor(endpoint = "/api/analytics", debugMode = false, maxQueueSize = 500) {
-    this.endpoint = endpoint;
-    this.debugMode = debugMode;
-    this.maxQueueSize = maxQueueSize;
-  }
-
-  async send(payload: AnalyticsBackendPayload): Promise<void> {
-    if (!this._canSend()) {
-      this._enqueue(payload);
-      return;
-    }
-
-    try {
-      await fetch(this.endpoint, this._buildRequest(payload));
-    } catch (error) {
-      this._enqueue(payload);
-      if (this.debugMode) {
-        console.error("[Analytics] Backend send error, queued for retry:", error);
-      }
-    }
-  }
-
-  async flushWithFetcher(
-    fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-  ): Promise<void> {
-    if (!this.queue.length) return;
-
-    const queued = this.drainQueue();
-    for (const payload of queued) {
-      try {
-        await fetcher(this.endpoint, this._buildRequest(payload));
-      } catch (error) {
-        this._enqueue(payload);
-        if (this.debugMode) {
-          console.error("[Analytics] Backend flush error, re-queued:", error);
-        }
-      }
-    }
-  }
-
-  drainQueue(): AnalyticsBackendPayload[] {
-    const queued = [...this.queue];
-    this.queue.length = 0;
-    return queued;
-  }
-
-  private _canSend(): boolean {
-    return typeof fetch !== "undefined";
-  }
-
-  private _buildRequest(payload: AnalyticsBackendPayload): RequestInit {
-    return {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    };
-  }
-
-  private _enqueue(payload: AnalyticsBackendPayload): void {
-    if (this.queue.length >= this.maxQueueSize) {
-      this.queue.shift();
-      if (this.debugMode) {
-        console.warn("[Analytics] Backend queue at capacity; dropped oldest payload.");
-      }
-    }
-    this.queue.push(payload);
-  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -200,14 +118,12 @@ class AnalyticsService {
   private debugMode: boolean;
   private sessionId: string;
   private userProperties: UserProperties = {};
-  private backendClient: IsomorphicAnalyticsClient;
   private privacyConfig: AnalyticsPrivacyConfig;
   private envConfig: AnalyticsEnvConfig;
   private consentGranted: boolean;
 
   constructor() {
     const analyticsEnabledEnv = import.meta.env.VITE_ANALYTICS_ENABLED;
-    const maxQueueSize = Number.parseInt(import.meta.env.VITE_ANALYTICS_MAX_QUEUE ?? "500", 10);
     this.enabled =
       analyticsEnabledEnv === "true" ||
       (analyticsEnabledEnv !== "false" && import.meta.env.PROD) ||
@@ -221,16 +137,10 @@ class AnalyticsService {
       redactReferrer: import.meta.env.VITE_ANALYTICS_REDACT_REFERRER === "true",
     };
     this.envConfig = {
-      backendEnabled: import.meta.env.VITE_ANALYTICS_BACKEND_ENABLED !== "false",
       gaEnabled: import.meta.env.VITE_ANALYTICS_GA_ENABLED !== "false",
       mixpanelEnabled: import.meta.env.VITE_ANALYTICS_MIXPANEL_ENABLED !== "false",
     };
     this.consentGranted = !this.privacyConfig.requireConsent;
-    this.backendClient = new IsomorphicAnalyticsClient(
-      "/api/analytics",
-      this.debugMode,
-      Number.isNaN(maxQueueSize) ? 500 : maxQueueSize
-    );
 
     if (this.debugMode) {
       console.log("[Analytics] Initialized in debug mode");
@@ -270,9 +180,6 @@ class AnalyticsService {
 
     // Mixpanel
     this._sendToMixpanel(event, enrichedProperties);
-
-    // Custom Backend
-    this._sendToBackend(event, enrichedProperties);
   }
 
   /**
@@ -392,15 +299,6 @@ class AnalyticsService {
     }
   }
 
-  private _sendToBackend(event: string, properties: EventProperties): void {
-    if (!this.envConfig.backendEnabled) return;
-    void this.backendClient.send({
-      event,
-      properties,
-      timestamp: Date.now(),
-    });
-  }
-
   private _generateSessionId(): string {
     if (typeof crypto !== "undefined") {
       if (typeof crypto.randomUUID === "function") {
@@ -485,22 +383,6 @@ class AnalyticsService {
   }
 
   /**
-   * Expose queued backend events for SSR environments to flush later.
-   */
-  drainQueuedBackendEvents(): AnalyticsBackendPayload[] {
-    return this.backendClient.drainQueue();
-  }
-
-  /**
-   * Flush queued backend events with a provided fetch implementation (e.g., from SSR runtime).
-   */
-  async flushBackendQueue(
-    fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-  ): Promise<void> {
-    await this.backendClient.flushWithFetcher(fetcher);
-  }
-
-  /**
    * Update user consent state (e.g., after cookie banner interaction).
    */
   setConsent(granted: boolean): void {
@@ -513,15 +395,6 @@ class AnalyticsService {
 // ══════════════════════════════════════════════════════════════════════════════
 
 export const analytics = new AnalyticsService();
-
-/**
- * SSR helper to flush queued backend events with a provided fetch implementation.
- */
-export async function flushAnalyticsQueueWith(
-  fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-): Promise<void> {
-  await analytics.flushBackendQueue(fetcher);
-}
 
 /**
  * Track page views automatically on route changes

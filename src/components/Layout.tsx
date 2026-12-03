@@ -4,10 +4,12 @@ import { Link, useLocation } from "react-router-dom";
 import {
   Activity,
   ArrowLeftRight,
+  Bot,
   CandlestickChart,
   ChevronDown,
   Droplets,
   Fuel,
+  Layers,
   LineChart,
   Menu,
   PieChart,
@@ -49,6 +51,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { name: "Swap", href: "/swap", icon: ArrowLeftRight },
       { name: "Liquidity", href: "/liquidity", icon: Droplets },
+      { name: "Uniswap v4", href: "/v4", icon: Layers },
       { name: "Stake", href: "/stake", icon: ShieldCheck },
     ],
   },
@@ -60,6 +63,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { name: "Market Data", href: "/market-data", icon: LineChart },
       { name: "Arbitrage", href: "/arbitrage/matrix", icon: Zap },
       { name: "Live Desk", href: "/arbitrage/live-desk", icon: Radio },
+      { name: "MEV Bots", href: "/mev", icon: Bot },
     ],
   },
   {
@@ -87,16 +91,17 @@ const PRIMARY = ["Swap", "Liquidity", "Stake", "Markets", "Portfolio"];
 const NavButton = ({ item, active }: { item: NavItem; active: boolean }) => {
   const Icon = item.icon;
   return (
-    <Link to={item.href}>
-      <Button
-        variant={active ? "default" : "ghost"}
-        size="sm"
-        className={active ? "bg-gradient-to-r from-purple-600 to-pink-600 text-white" : "hover:bg-purple-100"}
-      >
+    <Button
+      asChild
+      variant={active ? "default" : "ghost"}
+      size="sm"
+      className={active ? "bg-gradient-to-r from-purple-600 to-pink-600 text-white" : "hover:bg-purple-100"}
+    >
+      <Link to={item.href}>
         <Icon className="mr-2 size-4" />
         {item.name}
-      </Button>
-    </Link>
+      </Link>
+    </Button>
   );
 };
 

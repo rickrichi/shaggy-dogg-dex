@@ -1,9 +1,9 @@
 // src/wagmi.ts
-import { createConfig, http } from "wagmi";
+import { createConfig, fallback, http } from "wagmi";
 import { arbitrum, base, mainnet, optimism, polygon, sepolia } from "wagmi/chains";
 import { coinbaseWallet, injected, metaMask, walletConnect } from "wagmi/connectors";
 
-import { createBaseReadTransport } from "@/lib/base-rpc";
+import { createBaseReadTransport, goldenFleasRelayTransport } from "@/lib/base-rpc";
 
 import type { Config } from "wagmi";
 
@@ -54,8 +54,14 @@ const PUBLIC_FALLBACK: Record<string, string | undefined> = {
   base: "https://mainnet.base.org",
   arbitrum: "https://arb1.arbitrum.io/rpc",
   optimism: "https://mainnet.optimism.io",
-  polygon: "https://polygon-rpc.com",
+  polygon: "https://polygon.drpc.org", // polygon-rpc.com now refuses keyless requests
   sepolia: undefined, // default wagmi
+};
+
+// wagmi network name -> Golden-Fleas relay route (Base has its own transport in base-rpc.ts).
+const RELAYED_NETWORKS: Record<string, "ethereum" | "polygon" | undefined> = {
+  mainnet: "ethereum",
+  polygon: "polygon",
 };
 
 const buildAlchemyUrl = (network: string) =>
@@ -75,9 +81,19 @@ const createTransport = (network: string) => {
   const fallbackUrl = PUBLIC_FALLBACK[network];
 
   // Prefer Alchemy if available, else explicit public RPC, else default
-  if (alchemy) return http(alchemy, common);
-  if (fallbackUrl) return http(fallbackUrl, common);
-  return http(undefined, common);
+  const direct = alchemy
+    ? http(alchemy, common)
+    : fallbackUrl
+      ? http(fallbackUrl, common)
+      : http(undefined, common);
+
+  // Ethereum and Polygon reads go through the Golden-Fleas relay first, falling back to the direct endpoint.
+  const relayName = RELAYED_NETWORKS[network];
+  if (relayName) {
+    const relay = goldenFleasRelayTransport(relayName);
+    if (relay.length) return fallback([...relay, direct], { retryCount: 1 });
+  }
+  return direct;
 };
 
 // ---------- CONNECTORS ----------
@@ -98,12 +114,16 @@ const connectors = [
     ? [
         walletConnect({
           projectId: WALLETCONNECT_PROJECT_ID,
-          showQrModal: true,
+          showQrModal: false,
           metadata: {
             name: APP_NAME,
             description: `${APP_NAME} - Decentralized Exchange`,
-            url: typeof window !== "undefined" ? window.location.origin : "http://localhost:5173",
-            icons: [],
+            url: typeof window !== "undefined" ? window.location.origin : "https://dex.lumsian.com",
+            icons: [
+              typeof window !== "undefined"
+                ? `${window.location.origin}/amutt-logo-256.png`
+                : "https://dex.lumsian.com/amutt-logo-256.png",
+            ],
           },
         }),
       ]

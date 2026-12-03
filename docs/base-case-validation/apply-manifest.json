@@ -1,0 +1,134 @@
+﻿[
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "src\\arb\\backrun.ts",
+        "originalSha256":  "CD8C3934151D7D176668225A5060069F12CDB08E59D328991B3195AE4E48685A",
+        "replacementSha256":  "DD3D190EB6F4C3E26139CF05D87F34092AE57004F1A7326A1314B247B42B8E05"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "src\\arb\\executor.ts",
+        "originalSha256":  "F7C5713BB49BFA58CC3CBD99BF07B426B7286956AD06BF17E957CF58175740E7",
+        "replacementSha256":  "F917548DCBAD5AEA5170AC242C34D0E4F9A553026474DC46A2A3707F9C8453BA"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "src\\arb\\main.ts",
+        "originalSha256":  "0438B546C1C96652B7299A4992121321A26F6D8E0FCC6589630001A4B9BEE4FE",
+        "replacementSha256":  "F0BEF8D9BB4932E5C6973B4AFCDB5834A111811630910F09F4FADD00A4AB3F68"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "src\\arb\\routeEconomics.ts",
+        "originalSha256":  "D3FE852C040349A6B5B2A1A0A80185CE05C3DAD91FC3C2B35BCEAECB78D12026",
+        "replacementSha256":  "D2E32D5E3571AD39A4EE2980D9E6BC14F1EC11917689B11F04310F86EA39A0DB"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "src\\arb\\scan.ts",
+        "originalSha256":  "0D5E5F9EF489CF8C1420D86567B8809DD79E47212882D3602E47A8D6283A6C56",
+        "replacementSha256":  "7ACC2E95EBF8E4644D1228398BA75E471B32E907E993CA03E27826FB30CEF658"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "src\\arb\\scanner.ts",
+        "originalSha256":  "CA418DB79EE93E4DA355246ED923D086D978A12B7CEA453C1D11B4E8E2652F7B",
+        "replacementSha256":  "3AB27E73405664BD92BC7754AE9691FB61859B6404BBE9108D2277638BAC1FD5"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "src\\arb\\submission.ts",
+        "originalSha256":  "9D540423B75CA499300050348692369E79347218E983D4D5BBECC840D26EB9EE",
+        "replacementSha256":  "5EBC20AFAD53BAFED5D0851CE15DBED99212830CC077C5B0F8726A9F9D166C00"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "scripts\\arb-receipt-costs.ts",
+        "originalSha256":  null,
+        "replacementSha256":  "FF387C2A4A8C89E85BC9602A58F5562F20609F21A6B10C053AB6E44B759164E9"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "scripts\\reconcile-unaccounted.ts",
+        "originalSha256":  "D691CAA53FA977F5313E73E5B449B9BC0C8FF297011F5A0E5A1F325FE9729D59",
+        "replacementSha256":  "83973379DE7BDBCB5E10538FE49246B3252DF4E259E3A2C101DCD0839FCA545F"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "scripts\\verify-arb-v6-replacement.ts",
+        "originalSha256":  null,
+        "replacementSha256":  "AF79EB0A1CEA216344D0B2FD8210867BE4517AEC92A3C7E40A3C0226BA86B82D"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "test\\arb-guard.test.ts",
+        "originalSha256":  "920F0634F4D55AFEA9B272F3B0B9BB1E9ABABDE70E7F0AA2FB73FAC3D96F1557",
+        "replacementSha256":  "7E38B588E835E79C92CF914D9E66EAB46DCC353AC4974AA779B5AE0292B4E1A1"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "test\\arb-submission.test.ts",
+        "originalSha256":  "FCC61FF0303C364663A950725196E1EBD72DE1D43F6BB3D709D40D446529B8FA",
+        "replacementSha256":  "4292B6E39B0045366588A17AB6E748AABF24C9A0C5C5EC270E297D5F7F644C8F"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "test\\guarded-final-plan.test.ts",
+        "originalSha256":  null,
+        "replacementSha256":  "F6B51F96B9FD3B8AA7AB3FD2F1015AABE28D5F9C7CA1ACFB33368FE22D21A398"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "test\\reconcile-unaccounted.test.ts",
+        "originalSha256":  "50688C31DA22872FB1E42A5F769FD9CA0A0B76A76F88F764265E2F4CF576A865",
+        "replacementSha256":  "9A6BBDFA6FCA907667C73CCE3E66029E424BEF248676A5894B3F0491C7C78ACB"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "contracts\\src\\ArbExecutorV6.sol",
+        "originalSha256":  "292856E2A6F8F98F59200936CC6081F86281BBC07BF4D33CF155715B2F0CE4AC",
+        "replacementSha256":  "23CEB2F42380EDB5E888C491C7B7E6C190316746DE4B1CC2873DECAAA039C17D"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "contracts\\test\\ArbExecutorV6Guard.t.sol",
+        "originalSha256":  "4839B5680D12A4630280077A6A1F116074EFEB14E704C9B197AF7F8DCE8DBFD5",
+        "replacementSha256":  "F58F8E5EC880E1150FE77D367D58088BEA1853F140FC65A90C15A137057E6D07"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "contracts\\test\\ArbExecutorV6Math.t.sol",
+        "originalSha256":  null,
+        "replacementSha256":  "6A7BF23668364EFAE73AFDE0E1D9136E28735AD151DD85EC5FB1617019BB75F3"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "artifacts\\ArbExecutorV6.json",
+        "originalSha256":  "FBDA67BD6C983A1A4DBF7D3255F3B878D41EB7E22F0B92B87B6731A66027B6EC",
+        "replacementSha256":  "27D521F531794CA630444FC96E87556DF98D9C5BC89BC476575234A41E8EB1FE"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "package.json",
+        "originalSha256":  "025700D9F4A6A465D6B0C0F30B7A70D6EAF2EBD4219AC76DEF6A46918EDE764F",
+        "replacementSha256":  "BFE59AD27A91EF5AE91BA44163ABFA1D9DE6D067DAB016EA4981395101FDA06D"
+    },
+    {
+        "repo":  "aave-mev",
+        "relativePath":  "deploy\\gce\\pack.sh",
+        "originalSha256":  "B66F4377D57A2EAC6D0511215C64924CE39E87375D722C66AF6A012F8A965FAD",
+        "replacementSha256":  "9BBEEA6E231C89574D42B1D8298D3EBA90A6B2D6360BE3F57F6020EBD6DB931B"
+    },
+    {
+        "repo":  "aave-base-mev",
+        "relativePath":  "src\\live.ts",
+        "originalSha256":  "2444C5E8DC82C034410F0F313E7B78FB2902EA2C792D6F1FB120813D8DF8D746",
+        "replacementSha256":  "793318C33426BABAACD154569C3FE1C0897F955E5CB4483C43189B824ED849EA"
+    },
+    {
+        "repo":  "aave-base-mev",
+        "relativePath":  "test\\liquidation-guard-live.test.ts",
+        "originalSha256":  null,
+        "replacementSha256":  "C5918D71BF6B5E4D464CA59DF240FCFBFABC0F94DE9A030E394288084861B95A"
+    }
+]

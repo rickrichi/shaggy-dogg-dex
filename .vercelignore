@@ -13,6 +13,7 @@ shaggyimages/
 shaggy-dogg-sol_files/
 
 # Not part of the web build
+node_modules/
 contracts/
 deploy/
 deployments/
@@ -44,3 +45,9 @@ node_modules.corrupt-*/
 *.log
 *.tsbuildinfo
 .env.example.orig
+
+# Local browser-automation profiles and QA output (untracked; cookies, screenshots)
+.browser-profile/
+dogfood-output/
+test-results/
+.tmp/

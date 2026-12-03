@@ -1,0 +1,49 @@
+{
+  "mathFuzzCases": 20000,
+  "liquidationFoundryTestsPassed": 20,
+  "liquidationVitestPassed": 20,
+  "archives": [
+    {
+      "bytes": 185591,
+      "sha256": "CBBC761B81AC0509F8A5075708B6BF43352C8F932F3181FAF1D667BDE1CF7893",
+      "file": "D:\\shaggy-dogg-dex\\.tmp\\base-case-fixes\\release\\aave-base-mev-guarded.tar.gz"
+    },
+    {
+      "bytes": 3737081,
+      "sha256": "FD72B66C3F91055A276FC1E06ECFA7BADDBCFD7C63371E8205074F8340892069",
+      "file": "D:\\shaggy-dogg-dex\\.tmp\\base-case-fixes\\release\\aave-mev-fixed-v6.tar.gz"
+    },
+    {
+      "sha256": "BFE8237CAA0E44DAC876BFDDBD48FEE6D0FD5A9A20333806B228AF30FF75CA5F",
+      "bytes": 290030,
+      "file": "D:\\shaggy-dogg-dex\\.tmp\\base-case-fixes\\release\\mev-authority-guarded.tar.gz"
+    }
+  ],
+  "imageId": "sha256:9b87550962c2baaa36bf5d9f5fe58a1796a755f274cfb48f38f816b0719af9cb",
+  "image": "aave-mev:fixed-v6-ready",
+  "broadcast": true,
+  "productionRollout": true,
+  "checkedAt": "2026-12-02T12:14:12.435Z",
+  "status": "deployed and verified; all 12 production instances healthy",
+  "v6FoundryTestsPassed": 15,
+  "productionSavingsMeasured": false,
+  "arbVitestSkipped": 8,
+  "arbVitestPassed": 490,
+  "typechecks": "passed in both bot repositories",
+  "productionImage": "aave-mev:mev-authority-59e4fe51c0",
+  "productionExecutors": {
+    "liquidation": "0x1167fdaf7fbc99d341d4b703bc339a6456b58338",
+    "arb": "0x52fd2973b490a2c810e090967501f1effea3eae6"
+  },
+  "sourceCommits": {
+    "liquidation": "a2262bab692fee5948ff1d8bfbcf1f54c94c5dd5",
+    "authority": "f9ce6d113971a6bb06fa5d73034b019ce087a953",
+    "arb": "938cf05ef9f5f9d91046db14da9f02e01be54295"
+  },
+  "authorityVitestPassed": 61,
+  "rollbackCommand": "sudo bash /var/lib/mev-releases/before-guards-938cf05-584a5f6/rollback.sh",
+  "productionBundleHashesVerified": true,
+  "productionProjectedRpcVerified": true,
+  "productionHealthyInstances": 12,
+  "productionTotalInstances": 12
+}

@@ -1,0 +1,24 @@
+{
+  "checkedAt": "2026-12-02T11:37:55.759Z",
+  "chainId": 8453,
+  "existing": "0xCfc5783c447fE29c3b6C9097130F985BB4Cf6e95",
+  "owner": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+  "operator": "0x804E445427A0B867278a838C2d81a93A3A3200Be",
+  "beneficiary": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+  "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+  "weth": "0x4200000000000000000000000000000000000006",
+  "maxBribeWei": "0",
+  "quotes": [
+    "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "0x4200000000000000000000000000000000000006"
+  ],
+  "artifactCreationHash": "0x1a144e9a404cc6d98294ca9edf3bca4d9ee7c53a188dede6ec2d17a1b5a1943f",
+  "artifactRuntimeHash": "0x02b3df6fd433e50bc9494cfebfa018debb7ccbc2e57e2fe1d18823b6f1babff8",
+  "runtimeBytes": 23887,
+  "deploymentGas": "5381101",
+  "maxFeePerGas": "7000000",
+  "estimatedMaxDeploymentCostWei": "37667707000000",
+  "expiredGuardSimulation": "passed",
+  "hardFailGuardSimulation": "passed",
+  "broadcast": false
+}

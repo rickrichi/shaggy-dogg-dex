@@ -58,7 +58,7 @@ export const LAUNCHPAD_ARCHETYPES: ArchetypeDefinition[] = [
       "Adds single-sided token staking with a configurable lock and unstake fee. Four on-chain tier signals are created for compatible integrations; this staking-only package does not itself apply discounts or pay staking rewards.",
     architectureDetails:
       "Deploys FixedSupplyToken.sol + FeeDiscountStaking.sol with your initial lock, unstake fee, and four tier signals. The recipient wallet controls the staking administrator and tier administrator roles.",
-    protocolsReferenced: ["Shaggy Mutt VIP Staking", "Uniswap V2 Fee Tier"],
+    protocolsReferenced: ["Shaggy Mutt VIP Staking"],
     contractsDeployed: ["FixedSupplyToken.sol", "FeeDiscountStaking.sol"],
     riskContagionModel: "Sovereign",
     riskDescription:
@@ -87,8 +87,8 @@ export const LAUNCHPAD_ARCHETYPES: ArchetypeDefinition[] = [
     description:
       "The complete 5-contract Shaggy Dogg DeFi suite: Token + Staking + Aave Vault + Compound Vault + Aave Flash Loan Arbitrage Router. Staking your token lowers the fee in both vaults. The supply goes to your wallet, minus any share you seed as liquidity.",
     architectureDetails:
-      "Deploys FixedSupplyToken + FeeDiscountStaking + an Aave v3 USDC vault and a Compound v3 USDC vault, both with immutable Base USDC, Aave v3 Pool, aUSDC and USDC Comet addresses and both discounted by the same staking tiers, + AtomicFlashArbitrageRouter. Every admin role goes to your wallet; the deployer keeps none.",
-    protocolsReferenced: ["Aave v3", "Compound v3", "Uniswap V2"],
+      "Deploys FixedSupplyToken + FeeDiscountStaking + an Aave v3 USDC vault and a Compound v3 USDC vault, both with immutable Base USDC, Aave v3 Pool, aUSDC and USDC Comet addresses and both discounted by the same staking tiers, + AtomicFlashArbitrageRouter, which borrows from Aave v3 and trades through Uniswap V2-compatible routers, Aerodrome, or custom swap steps. Every admin role goes to your wallet; the deployer keeps none.",
+    protocolsReferenced: ["Aave v3", "Compound v3", "Uniswap V2", "Aerodrome"],
     contractsDeployed: [
       "FixedSupplyToken.sol",
       "FeeDiscountStaking.sol",

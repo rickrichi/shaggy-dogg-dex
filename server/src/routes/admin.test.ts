@@ -115,9 +115,18 @@ describe('admin wallet sign-in', () => {
 
   it('logs out by deleting the server-side session', async () => {
     const { app } = setup()
+    const before = await app.request('/api/admin/session')
+    expect(before.status).toBe(200)
+    expect(await before.json()).toEqual({ authenticated: false })
+
     const { cookie } = await signIn(app)
+    const active = await app.request('/api/admin/session', { headers: { Cookie: cookie! } })
+    expect(active.status).toBe(200)
+    expect(await active.json()).toMatchObject({ authenticated: true, address: admin.address.toLowerCase() })
+
     await app.request('/api/admin/logout', post({}, cookie))
     expect((await app.request('/api/admin/settings', { headers: { Cookie: cookie! } })).status).toBe(401)
+    expect(await (await app.request('/api/admin/session', { headers: { Cookie: cookie! } })).json()).toEqual({ authenticated: false })
   })
 })
 

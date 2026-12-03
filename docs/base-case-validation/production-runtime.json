@@ -1,0 +1,46 @@
+[
+  {
+    "checkedAt": "2026-12-02T12:12:01.406Z"
+  },
+  {
+    "authorityAaveModule": "./main-LFAVYGUR.js",
+    "projectedParentPinned": true,
+    "moduleSha256": "2ddfeeb156b2d3a501c62b8952b2009367d7e6e31ed4b5afb2c24e1a21764c94",
+    "arbBundleSha256": "3929a25e79657adea338f29647d5a1156b3a99d7e5db0d2bfaed0688b058ba27"
+  },
+  {
+    "arbExecutor": "0x52fd2973b490a2c810e090967501f1effea3eae6",
+    "arbGuardBlocks": "8",
+    "liquidationExecutor": "0x1167fdaf7fbc99d341d4b703bc339a6456b58338",
+    "liquidationGuardBlocks": "8"
+  },
+  {
+    "journal": "arb-base",
+    "lastRowType": "start",
+    "lastSession": "2026-12-02T12:06:31.482Z"
+  },
+  {
+    "journal": "arb-ethereum",
+    "lastRowType": "tier2_size_diff",
+    "lastSession": "2026-12-02T12:06:31.482Z"
+  },
+  {
+    "journal": "arb-backrun",
+    "lastRowType": "tier2_backrun_size_diff",
+    "lastSession": "2026-12-02T12:06:31.482Z"
+  },
+  {
+    "baseRisk": {
+      "day": "2026-12-02",
+      "lossWei": "81478894833644",
+      "failures": 0,
+      "pausedReason": null,
+      "lastFailure": "2026-12-02T03:40:30.233Z"
+    }
+  },
+  {
+    "projectedRpcSupported": true,
+    "gasUsed": "0x725c",
+    "returnData": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  }
+]

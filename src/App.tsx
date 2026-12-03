@@ -21,6 +21,8 @@ import type { JSX, ReactNode } from "react";
 const Home = lazy(() => import("./pages/Home"));
 const Swap = lazy(() => import("./pages/Swap"));
 const Liquidity = lazy(() => import("./pages/Liquidity"));
+const UniswapV4 = lazy(() => import("./pages/UniswapV4"));
+const MevBot = lazy(() => import("./pages/MevBot"));
 const BaseDex = lazy(() => import("./pages/BaseDex"));
 const DexSetup = lazy(() => import("./pages/DexSetup"));
 const Portfolio = lazy(() => import("./pages/Portfolio"));
@@ -221,8 +223,11 @@ export const AppRoutes = (): JSX.Element => (
         <Route path="/swap/compare" element={<Swap />} />
         <Route path="/swap" element={<Swap />} />
         <Route path="/liquidity" element={<Liquidity />} />
+        <Route path="/v4" element={<UniswapV4 />} />
+        <Route path="/mev" element={<MevBot />} />
         <Route path="/dex/setup" element={<DexSetup />} />
         <Route path="/legacy/liquidity" element={<Liquidity />} />
+        <Route path="/dex" element={<BaseDex key="swap" />} />
         <Route path="/own-dex" element={<BaseDex key="swap" />} />
         <Route path="/stake" element={<Stake />} />
         <Route path="/stake/dexes" element={<DexStaking />} />

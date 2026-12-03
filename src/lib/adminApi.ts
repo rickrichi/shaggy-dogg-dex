@@ -61,7 +61,10 @@ async function adminFetch<T>(
 /** Current admin session, or null when signed out. */
 export async function fetchAdminSession(): Promise<AdminSession | null> {
   try {
-    return AdminSessionSchema.parse(await adminFetch("/session"));
+    const raw = await adminFetch<{ authenticated?: boolean; address?: string; expiresAt?: number | null }>("/session");
+    if (raw && raw.authenticated === false) return null;
+    if (!raw || !raw.address) return null;
+    return AdminSessionSchema.parse(raw);
   } catch (error) {
     if (error instanceof AdminApiError && error.status === 401) return null;
     throw error;

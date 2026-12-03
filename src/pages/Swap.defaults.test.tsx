@@ -18,9 +18,13 @@ vi.mock("wagmi", async () => {
     useAccount: vi.fn(),
     useBlockNumber: vi.fn(() => ({ data: undefined })),
     useGasPrice: vi.fn(() => ({ data: undefined })),
+    usePublicClient: vi.fn(() => undefined),
     useSwitchChain: vi.fn(() => ({ isPending: false, switchChain: vi.fn() })),
   };
 });
+vi.mock("@/lib/api/prices", () => ({
+  fetchPrices: vi.fn(() => new Promise(() => {})),
+}));
 vi.mock("@/hooks/useSwap", () => ({
   useSwap: vi.fn((sellToken: unknown, buyToken: unknown) => ({ state: { sellToken, buyToken } })),
 }));
@@ -66,12 +70,22 @@ describe("Swap page defaults", () => {
     expect(pairs[0]?.[0]).not.toBe(pairs[0]?.[1]);
   });
 
-  it("shows one active mode and a disabled limit preview", () => {
+  it("preserves native ETH as the buy token when ?output=ETH is present", () => {
+    const pairs = openSwap(
+      8453,
+      "/swap?input=0xC17227AAa33C54634B6cE7AD0bf33A156563c179&output=ETH"
+    );
+    expect(pairs[0]).toEqual(["MRWD", "ETH"]);
+  });
+
+  it("opens on Swap with Limit as an enabled second mode", () => {
     openSwap(8453);
     const swapTab = screen.getByRole("tab", { name: "Swap" });
     expect(swapTab).toHaveAttribute("aria-selected", "true");
     expect(document.getElementById(swapTab.getAttribute("aria-controls")!)).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Limit orders coming soon" })).toBeDisabled();
+    const limitTab = screen.getByRole("tab", { name: "Limit" });
+    expect(limitTab).toBeEnabled();
+    expect(limitTab).toHaveAttribute("aria-selected", "false");
     expect(screen.queryByRole("tab", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Sell" })).not.toBeInTheDocument();
   });

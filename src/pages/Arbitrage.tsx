@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
+import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
@@ -68,13 +69,16 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AERODROME_ROUTER_ABI, ERC20_ABI } from "@/config/abis";
 import { UNISWAP_V3_QUOTER_V2_BASE, UNISWAP_V3_ROUTER_BASE } from "@/config/contracts";
+import { ARB_PRIVATE_API } from "@/config/crypto-arb";
 import { BASE_MAINNET_TOKENS } from "@/config/tokens";
 import { TRIANGULAR_CANDIDATES } from "@/config/triangular-candidates";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
 import {
   AiArbitrageBotEngine,
+  type ArbitrageSessionStats,
   type BotConfig,
   type MarketSnapshot,
+  recordArbitrageSubmission,
 } from "@/lib/amm/ai-arbitrage-bot";
 import {
   type BotQuoteVenues,
@@ -83,20 +87,23 @@ import {
   rankMidAssetCandidates,
   v3TriangularSwapCall,
 } from "@/lib/amm/bot-market-snapshot";
+import { liveFlashPreview, routeLabel } from "@/lib/amm/flash-preview";
 import {
   atomicSpreadSteps,
   bestV3Cycle,
+  feeCheckedFlashArgs,
+  type FlashArbitrageArgs,
   flashPremium,
   flashTriangleTokens,
-  quoteAtomicSpread,
+  liveAtomicSpread,
   readAavePremiumBps,
-  SPREAD_LEG2_BUFFER_BPS,
-  type SwapStep,
   v3ExactInputStep,
 } from "@/lib/amm/flash-routes";
 import {
+  baseProfitBudget,
+  bufferedGasFee as buffered,
   exactCallFeeWei,
-  GAS_SAFETY_BUFFER,
+  feeCheckedCall,
   liveEthUsd,
   MEASURED_GAS_UNITS,
   screeningGasUsd,
@@ -119,7 +126,7 @@ const BASE_AERODROME_FACTORY: Address =
 const BASE_AAVE_POOL: Address =
   (import.meta.env.VITE_AAVE_POOL_ADDRESS as Address) ||
   "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5";
-const DEFAULT_AAVE_BORROWER: Address = "0x936a3D52c3037848879F3641dfBc9132aAe51bDF";
+const DEFAULT_AAVE_BORROWER: Address = "0xa5b50037a8d2fda22805f750252268adaeb36480";
 const DEPLOYED_ATOMIC_ROUTER: Address =
   (import.meta.env.VITE_ATOMIC_ROUTER_ADDRESS as Address) ||
   "0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd";
@@ -259,15 +266,16 @@ const PAGE_META = {
   },
   live: {
     id: "live",
-    name: "Kraken ↔ Alpaca Live Desk",
+    name: ARB_PRIVATE_API ? "Kraken ↔ Alpaca Live Desk" : "Live Market Desk",
     shortLabel: "Live Desk",
-    badge: "LIVE Accounts",
+    badge: ARB_PRIVATE_API ? "Exchange accounts" : "Read-only",
     badgeBg: "border-rose-300 bg-rose-100 text-rose-800",
     gradient: "from-rose-600 via-red-600 to-orange-500",
     icon: Radio,
-    category: "Live Cross-Venue Execution",
-    subtitle:
-      "Live Kraken and Alpaca balances, account-tier fees, quote age and depth, expected net proceeds, and broker-reported fills, partial fills and remaining exposure.",
+    category: ARB_PRIVATE_API ? "Live Cross-Venue Execution" : "Public market data",
+    subtitle: ARB_PRIVATE_API
+      ? "Live Kraken and Alpaca balances, account-tier fees, quote age and depth, expected net proceeds, and broker-reported fills, partial fills and remaining exposure."
+      : "Compare BTC and ETH exchange quotes. For ETH, compare USDC-to-WETH routes on Base.",
     documentTitle: "🔴 Live Desk | Shaggy Dogg Arbitrage",
   },
   console: {
@@ -299,9 +307,6 @@ const BOT_QUOTE_VENUES: BotQuoteVenues = {
 // Base reads (quotes, and simulation when the wallet client is unavailable) independent of the wallet.
 const BASE_QUOTE_CLIENT = createPublicClient({ chain: base, transport: createBaseReadTransport() });
 const BASE_ETH_TOKEN = BASE_MAINNET_TOKENS.find((t) => t.kind === "native");
-// Profit must clear the exact fee by GAS_SAFETY_BUFFER (in percent for bigint maths).
-const GAS_BUFFER_PCT = BigInt(Math.round(GAS_SAFETY_BUFFER * 100));
-const buffered = (feeWei: bigint) => (feeWei * GAS_BUFFER_PCT) / 100n;
 const maxBig = (a: bigint, b: bigint) => (a > b ? a : b);
 const BASE_USDC_TOKEN = BASE_MAINNET_TOKENS.find(
   (t) => t.address.toLowerCase() === BASE_ASSETS.USDC.address.toLowerCase()
@@ -358,14 +363,15 @@ export default function Arbitrage() {
   const { writeContractAsync } = useWriteContract();
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
-  const { data: blockNumber } = useBlockNumber({ watch: true });
+  const { data: blockNumber } = useBlockNumber({ chainId: BASE_CHAIN_ID, watch: true });
   const { data: gasPriceData } = useGasPrice({
     chainId: BASE_CHAIN_ID,
     query: { refetchInterval: 10_000 },
   });
 
   const isBaseNetwork = chainId === BASE_CHAIN_ID;
-  const gasPriceGwei = gasPriceData ? Number((Number(gasPriceData) / 1e9).toFixed(4)) : 0.005;
+  const gasPriceGwei =
+    gasPriceData !== undefined ? Number((Number(gasPriceData) / 1e9).toFixed(4)) : 0.005;
 
   // ── Global Execution Mode (Live Unrestricted vs Sandbox) ──────────────────
   const [isLiveMode, setIsLiveMode] = useState<boolean>(true);
@@ -387,7 +393,7 @@ export default function Arbitrage() {
 
   // Resolve canonical symbol from route param (e.g. "ETH-USDC" -> "ETH/USDC") or fallback to search param or default "ETH/USD"
   const rawSymbol = routeSymbol || searchParams.get("symbol");
-  const cleanSymbol = rawSymbol ? decodeURIComponent(rawSymbol).replace("-", "/") : "ETH/USD";
+  const cleanSymbol = rawSymbol ? rawSymbol.replace("-", "/").toUpperCase() : "ETH/USD";
 
   const [activeArbitrageTab, setActiveArbitrageTab] = useState<string>(canonicalTab);
   const [selectedMatrixSymbol, setSelectedMatrixSymbol] = useState<string>(cleanSymbol);
@@ -401,8 +407,11 @@ export default function Arbitrage() {
       location.pathname === "/launchpad/arbitrage/"
     ) {
       navigate("/launchpad/arbitrage/matrix", { replace: true });
+    } else if (routeTab && !TAB_ALIASES[routeTab.toLowerCase()]) {
+      // Unknown tab: send it to the matrix URL instead of rendering the matrix under a bogus path.
+      navigate(`${basePath}/matrix`, { replace: true });
     }
-  }, [location.pathname, navigate]);
+  }, [location.pathname, navigate, routeTab, basePath]);
 
   // Keep state synced when route param changes (e.g. Back/Forward button)
   useEffect(() => {
@@ -463,6 +472,7 @@ export default function Arbitrage() {
 
   // Sync document.title
   useEffect(() => {
+    if (activeArbitrageTab === "live") return; // Layout owns the pair-specific desk title.
     const meta = ARBITRAGE_PAGE_META[activeArbitrageTab] || ARBITRAGE_PAGE_META.matrix;
     if (activeArbitrageTab === "cedefi") {
       document.title = `🌐 CeDeFi: ${selectedMatrixSymbol} | Shaggy Dogg Arbitrage`;
@@ -563,7 +573,6 @@ export default function Arbitrage() {
 
       try {
         const amountIn = parseEther(triInitialWeth.toString());
-        const slippageFactor = 1 - triSlippageBps / 10_000;
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
 
         // Trade exactly a quoted Uniswap V3 path at this size: the bot's quote if it was taken at
@@ -584,8 +593,8 @@ export default function Arbitrage() {
           return;
         }
         const route = quote.triangularPath;
-        const quotedOut = parseEther(quote.triangularTerminalWeth.toFixed(18));
-        const targetWei = parseEther((minNetProfitTarget / quote.wethUsdcPrice).toFixed(18));
+        const quotedOut = quote.triangularTerminalWei;
+        const targetWei = baseProfitBudget("WETH", minNetProfitTarget, quote.wethUsdcPrice).target;
         const gasPriceWei = await BASE_QUOTE_CLIENT.getGasPrice();
         const screenFeeWei = buffered(MEASURED_GAS_UNITS.triangular * gasPriceWei);
         // Never accept less than the input + profit target + gas: a slippage-only minimum can sit
@@ -602,16 +611,30 @@ export default function Arbitrage() {
           });
           return;
         }
-        const slippageMin = parseEther((quote.triangularTerminalWeth * slippageFactor).toFixed(18));
-        const minAmountOut = maxBig(slippageMin, floorWei);
-        const call = v3TriangularSwapCall(
-          BOT_QUOTE_VENUES.uniswapV3Router,
-          route,
-          amountIn,
-          minAmountOut,
-          address,
-          deadline
-        );
+        const slippageMin = (quotedOut * BigInt(10_000 - triSlippageBps)) / 10_000n;
+        const call = await feeCheckedCall(
+          (minimumOut) =>
+            v3TriangularSwapCall(
+              BOT_QUOTE_VENUES.uniswapV3Router,
+              route,
+              amountIn,
+              minimumOut,
+              address,
+              deadline
+            ),
+          (candidate) => exactCallFeeWei(BASE_QUOTE_CLIENT, address, candidate),
+          maxBig(slippageMin, floorWei),
+          amountIn + targetWei,
+          quotedOut
+        ).catch(() => null);
+        if (!call) {
+          addTerminalLog(
+            "warn",
+            `[HELD] Could not verify that the quoted return covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
+          );
+          toast.error("Could not verify profit after network fees", { id: toastId });
+          return;
+        }
 
         // Pre-Flight Simulation (eth_call): required; the simulated request is what gets signed.
         let request;
@@ -632,20 +655,6 @@ export default function Arbitrage() {
           toast.error("Pre-Flight Simulation Reverted", {
             id: toastId,
             description: `On-chain simulation reverted: ${revertReason}. Wallet protected from failed gas fee.`,
-          });
-          return;
-        }
-
-        // Exact fee (L2 execution + L1 data) for this transaction must leave the target intact.
-        const feeWei = await exactCallFeeWei(BASE_QUOTE_CLIENT, address, call).catch(() => null);
-        if (feeWei === null || quotedOut - amountIn - targetWei < buffered(feeWei)) {
-          addTerminalLog(
-            "warn",
-            `🛡️ [HELD] Real network fee ${feeWei === null ? "could not be estimated" : `${formatUnits(feeWei, 18)} ETH`}; quoted profit does not cover the $${minNetProfitTarget} target plus fee. Nothing sent.`
-          );
-          toast.error("Not profitable after real gas", {
-            id: toastId,
-            description: "Nothing was sent.",
           });
           return;
         }
@@ -694,6 +703,7 @@ export default function Arbitrage() {
             })
             .catch(() => {});
         }
+        return hash;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Live execution failed";
         const isUserReject =
@@ -717,6 +727,7 @@ export default function Arbitrage() {
         isAutoDispatchingRef.current = false;
         lastDispatchTimeRef.current = Date.now();
       }
+      return;
     },
     [
       isConnected,
@@ -1024,25 +1035,35 @@ export default function Arbitrage() {
     );
   }, [customBorrowerAddress]);
 
-  const flashArbResult = useMemo(() => {
-    try {
-      return ShaggyDoggQuantAiEngine.calculateAaveFlashArbitrage({
-        borrowAsset: flashBorrowAsset,
-        borrowAmount: flashBorrowAmount,
-        flashPremiumBps: 5,
-        sdStakedTier: flashVipTier,
-        triangularRoute: {
-          wethUsdcPrice: 3450.0,
-          usdcMidRate: 1.0025,
-          midWethRate: 1 / 3442.0,
-          basePoolFeeBps: 30,
-        },
-        gasCostUsd: 0.15,
-      });
-    } catch {
-      return null;
-    }
-  }, [flashBorrowAsset, flashBorrowAmount, flashVipTier]);
+  // Live economics: the same route and Aave premium "Dispatch Live Aave Flash Loan" would use.
+  const flashPreview = useQuery({
+    queryKey: ["flash-preview", flashBorrowAsset, flashBorrowAmount],
+    refetchInterval: 20_000,
+    queryFn: async () => {
+      const assetConfig = BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS];
+      if (!assetConfig || (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH")) {
+        return { kind: "held", reason: "Flash routes borrow USDC or WETH only." } as const;
+      }
+      const principal =
+        flashBorrowAmount > 0 ? parseUnits(flashBorrowAmount.toString(), assetConfig.decimals) : 0n;
+      const [preview, block] = await Promise.all([
+        liveFlashPreview(
+          BASE_QUOTE_CLIENT,
+          BOT_QUOTE_VENUES,
+          BASE_AAVE_POOL,
+          flashBorrowAsset,
+          principal
+        ),
+        BASE_QUOTE_CLIENT.getBlockNumber(),
+      ]);
+      return {
+        ...preview,
+        asset: flashBorrowAsset as "USDC" | "WETH",
+        decimals: assetConfig.decimals,
+        block,
+      };
+    },
+  });
 
   const handleDeployAtomicRouter = useCallback(async () => {
     if (!walletClient || !address) {
@@ -1130,7 +1151,7 @@ export default function Arbitrage() {
 
       // Atomic router: price the cycle live on Uniswap V3 and run it as one generic step. The router
       // reverts unless it ends with principal + Aave premium + minNetProfit.
-      let genericArgs: readonly [Address, bigint, bigint, Address, SwapStep[]] | null = null;
+      let genericArgs: FlashArbitrageArgs | null = null;
       if (isAtomicRouter) {
         if (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH") {
           addTerminalLog(
@@ -1186,46 +1207,33 @@ export default function Arbitrage() {
           BOT_QUOTE_VENUES.weth,
           BOT_QUOTE_VENUES.usdc
         );
-        // Fees are paid in ETH; express them (and the USD target) in the borrowed asset.
-        const toAsset = (wei: bigint) =>
-          flashBorrowAsset === "WETH"
-            ? wei
-            : (wei * BigInt(Math.round((ethUsd ?? 0) * 1e6))) / 10n ** 18n;
-        const targetAsset =
-          flashBorrowAsset === "WETH"
-            ? parseEther((minNetProfitTarget / (ethUsd ?? Infinity)).toFixed(18))
-            : parseUnits(minNetProfitTarget.toFixed(6), 6);
         const router = customBorrowerAddress as Address;
-        const argsFor = (minNet: bigint) =>
-          [
-            assetConfig.address as Address,
-            borrowAmountBigInt,
-            minNet,
-            address,
-            [
+        if (ethUsd) {
+          genericArgs = await feeCheckedFlashArgs(
+            { asset: assetConfig.address, principal: borrowAmountBigInt, owed, edge, recipient: address },
+            baseProfitBudget(flashBorrowAsset, minNetProfitTarget, ethUsd),
+            (minimumOutput) => [
               v3ExactInputStep(
                 BOT_QUOTE_VENUES.uniswapV3Router,
                 cycle.tokens,
                 cycle.fees,
                 borrowAmountBigInt,
-                owed + minNet,
+                minimumOutput,
                 router
               ),
             ],
-          ] as const;
-        const provisional = (edge * 70n) / 100n; // keep at least 70% of the quoted edge
-        const feeWei = ethUsd
-          ? await exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
+            (args) => exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
               address: router,
               abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
               functionName: "executeGenericArbitrage",
-              args: argsFor(provisional),
-            }).catch(() => null)
-          : null;
-        if (feeWei === null || edge < targetAsset + buffered(toAsset(feeWei))) {
+              args,
+            })
+          ).catch(() => null);
+        }
+        if (!genericArgs) {
           addTerminalLog(
             "warn",
-            `🛡️ [HELD] Cycle edge ${fmt(edge)} ${flashBorrowAsset} after Aave's fee does not cover the $${minNetProfitTarget} target plus ${feeWei === null ? "gas (route would revert or no ETH price)" : `gas ${fmt(toAsset(feeWei))} ${flashBorrowAsset}`}. Nothing sent.`
+            `[HELD] Could not verify that the cycle edge of ${fmt(edge)} ${flashBorrowAsset} after Aave's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
           );
           toast.error("Not profitable after target and gas", {
             id: toastId,
@@ -1235,10 +1243,6 @@ export default function Arbitrage() {
           isAutoDispatchingRef.current = false;
           return;
         }
-        // The router itself must refuse anything that would net less than target + gas.
-        genericArgs = argsFor(
-          maxBig(provisional, targetAsset + toAsset(feeWei))
-        ) as unknown as readonly [Address, bigint, bigint, Address, SwapStep[]];
         addTerminalLog(
           "info",
           `📈 [V3 CYCLE] ${cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(borrowAmountBigInt)} (Aave fee ${premiumBps} bps).`
@@ -1325,7 +1329,7 @@ export default function Arbitrage() {
         });
       }
 
-      toast.success("Aave v3 Flash Loan Executed on Base!", {
+      toast.success("Aave v3 flash loan submitted on Base", {
         id: toastId,
         description: `Tx: ${hash.substring(0, 10)}...${hash.substring(hash.length - 8)}`,
       });
@@ -1356,7 +1360,7 @@ export default function Arbitrage() {
               )
             );
             if (receipt.status === "success") {
-              toast.success("Flash Arbitrage Settled & Profit Captured!", {
+              toast.success("Flash loan confirmed on Base", {
                 description: `Block: ${receipt.blockNumber.toString()}`,
               });
             } else {
@@ -1365,6 +1369,7 @@ export default function Arbitrage() {
           })
           .catch(() => {});
       }
+      return hash;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Flash loan execution failed";
       const isUserReject =
@@ -1388,6 +1393,7 @@ export default function Arbitrage() {
       isAutoDispatchingRef.current = false;
       lastDispatchTimeRef.current = Date.now();
     }
+    return;
   }, [
     isConnected,
     address,
@@ -1397,7 +1403,7 @@ export default function Arbitrage() {
     flashBorrowAmount,
     flashBorrowAsset,
     isAtomicRouter,
-    flashArbResult,
+    minNetProfitTarget,
     writeContractAsync,
     publicClient,
     addTerminalLog,
@@ -1467,19 +1473,12 @@ export default function Arbitrage() {
       const toastId = toast.loading("Pricing atomic Uniswap V3 / Aerodrome spread...");
       try {
         const amount = parseEther(units.toString());
-        const [quote, premiumBps] = await Promise.all([
-          quoteAtomicSpread(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES, amount),
-          readAavePremiumBps(BASE_QUOTE_CLIENT, BASE_AAVE_POOL),
-        ]);
-        const owed = amount + flashPremium(amount, premiumBps);
-        // Leg 2 spends slightly less USDC than leg 1 returns; scale its quoted output the same way.
-        const expectedOut = quote
-          ? (quote.wethOut * (10_000n - SPREAD_LEG2_BUFFER_BPS)) / 10_000n
-          : 0n;
-        if (!quote || expectedOut <= owed) {
+        const quote = await liveAtomicSpread(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES, BASE_AAVE_POOL, amount);
+        const owed = amount + (quote?.premium ?? 0n);
+        if (!quote || quote.wethOut <= owed) {
           addTerminalLog(
             "warn",
-            `🛡️ [HELD] Atomic spread returns ${quote ? formatUnits(expectedOut, 18) : "nothing"} WETH; Aave needs ${formatUnits(owed, 18)}. Nothing sent.`
+            quote ? `[HELD] Atomic spread returns ${formatUnits(quote.wethOut, 18)} WETH. Aave needs ${formatUnits(owed, 18)} WETH.` : "[HELD] No current atomic spread quote."
           );
           toast.error("No profitable two-sided spread right now", {
             id: toastId,
@@ -1487,30 +1486,25 @@ export default function Arbitrage() {
           });
           return;
         }
-        const edge = expectedOut - owed;
+        const edge = quote.wethOut - owed;
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
         const router = customBorrowerAddress as Address;
         const ethUsd = Number(formatUnits(quote.usdcMid, 6)) / units;
-        const targetWei = parseEther((minNetProfitTarget / ethUsd).toFixed(18));
-        const argsFor = (minNet: bigint) =>
-          [
-            BASE_ASSETS.WETH.address as Address,
-            amount,
-            minNet,
-            address,
-            atomicSpreadSteps(BOT_QUOTE_VENUES, quote, amount, owed + minNet, router, deadline),
-          ] as const;
-        const provisional = (edge * 70n) / 100n;
-        const feeWei = await exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
-          address: router,
-          abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
-          functionName: "executeGenericArbitrage",
-          args: argsFor(provisional),
-        }).catch(() => null);
-        if (feeWei === null || edge < targetWei + buffered(feeWei)) {
+        const args = await feeCheckedFlashArgs(
+          { asset: BASE_ASSETS.WETH.address, principal: amount, owed, edge, recipient: address },
+          baseProfitBudget("WETH", minNetProfitTarget, ethUsd),
+          (minimumOutput) => atomicSpreadSteps(BOT_QUOTE_VENUES, quote, amount, minimumOutput, router, deadline),
+          (candidate) => exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
+            address: router,
+            abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
+            functionName: "executeGenericArbitrage",
+            args: candidate,
+          })
+        ).catch(() => null);
+        if (!args) {
           addTerminalLog(
             "warn",
-            `🛡️ [HELD] Spread edge ${formatUnits(edge, 18)} WETH after Aave's fee does not cover the $${minNetProfitTarget} target plus ${feeWei === null ? "gas (route would revert)" : `gas ${formatUnits(feeWei, 18)} ETH`}. Nothing sent.`
+            `[HELD] Could not verify that the spread edge of ${formatUnits(edge, 18)} WETH after Aave's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
           );
           toast.error("Not profitable after target and gas", {
             id: toastId,
@@ -1518,7 +1512,6 @@ export default function Arbitrage() {
           });
           return;
         }
-        const args = argsFor(maxBig(provisional, targetWei + feeWei));
 
         let request;
         try {
@@ -1557,6 +1550,7 @@ export default function Arbitrage() {
           },
           ...prev,
         ]);
+        return hash;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Atomic spread failed";
         if (msg.toLowerCase().includes("rejected") || (err as { code?: number })?.code === 4001) {
@@ -1573,6 +1567,7 @@ export default function Arbitrage() {
         isAutoDispatchingRef.current = false;
         lastDispatchTimeRef.current = Date.now();
       }
+      return;
     },
     [
       isConnected,
@@ -1587,16 +1582,11 @@ export default function Arbitrage() {
     ]
   );
 
-  const [botStats, setBotStats] = useState<{
-    scansCount: number;
-    opportunitiesDetected: number;
-    tradesDispatched: number;
-    totalProfitUsd: number;
-  }>({
+  const [botStats, setBotStats] = useState<ArbitrageSessionStats>({
     scansCount: 0,
     opportunitiesDetected: 0,
-    tradesDispatched: 0,
-    totalProfitUsd: 0,
+    submittedTransactions: 0,
+    projectedProfitUsd: 0,
   });
 
   const botParamsRef = useRef({
@@ -1613,6 +1603,7 @@ export default function Arbitrage() {
     flashBorrowAmount,
     flashBorrowAsset,
     flashVipTier,
+    flashPreview,
     gasPriceGwei,
     autoSubmitTrades,
     isConnected,
@@ -1641,6 +1632,7 @@ export default function Arbitrage() {
       flashBorrowAmount,
       flashBorrowAsset,
       flashVipTier,
+      flashPreview,
       gasPriceGwei,
       autoSubmitTrades,
       isConnected,
@@ -1678,11 +1670,17 @@ export default function Arbitrage() {
 
       const currentBlock = params.blockNumber ? params.blockNumber.toString() : "pending";
       // Live on-chain quotes at the trade size, from the routers the live handlers use.
-      const live = await fetchLiveBotQuotes(
-        BASE_QUOTE_CLIENT,
-        BOT_QUOTE_VENUES,
-        params.triInitialWeth
-      );
+      const [live, crossDexQuote] = await Promise.all([
+        fetchLiveBotQuotes(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES, params.triInitialWeth),
+        params.strategyCrossDex && Number.isFinite(params.triInitialWeth) && params.triInitialWeth > 0
+          ? liveAtomicSpread(
+              BASE_QUOTE_CLIENT,
+              BOT_QUOTE_VENUES,
+              BASE_AAVE_POOL,
+              parseEther(params.triInitialWeth.toString())
+            ).catch(() => null)
+          : null,
+      ]);
       if (cancelled) return;
 
       if (!live) {
@@ -1701,11 +1699,13 @@ export default function Arbitrage() {
             flashLoan: params.strategyFlashLoan,
           },
           tradeCapitalEth: params.triInitialWeth,
-          flashBorrowUsdc: params.flashBorrowAmount,
+          flashBorrowUsdc: params.flashBorrowAsset === "USDC" ? params.flashBorrowAmount : 0,
+          flashRouter: params.customBorrowerAddress,
           vipTier: params.flashVipTier,
         };
 
         const gasPriceWei = BigInt(Math.round(params.gasPriceGwei * 1e9));
+        const preview = params.flashPreview.data;
         const marketSnapshot: MarketSnapshot = {
           wethUsdcPrice: live.wethUsdcPrice,
           usdcMidRate: live.usdcMidRate,
@@ -1716,6 +1716,18 @@ export default function Arbitrage() {
           aerodromeFeeRate: live.aerodromeFeeRate,
           uniswapFeeRate: live.uniswapFeeRate,
           triangularFeesIncluded: true,
+          crossDexQuote,
+          flashQuote:
+            preview?.kind === "route" &&
+            !params.flashPreview.isError &&
+            Date.now() - params.flashPreview.dataUpdatedAt < 30_000
+              ? {
+                  asset: preview.asset,
+                  principal: preview.principal,
+                  amountOut: preview.cycle.amountOut,
+                  premium: preview.premium,
+                }
+              : null,
           gasCostUsd: {
             triangular: screeningGasUsd(
               MEASURED_GAS_UNITS.triangular,
@@ -1750,7 +1762,7 @@ export default function Arbitrage() {
           if (evalResult.breakdown) {
             addTerminalLog(
               "info",
-              `📊 [P&L TELEMETRY] Gross: $${evalResult.breakdown.grossProfitUsd.toFixed(2)} | Aave Fee (-0.05%): -$${evalResult.breakdown.flashLoanFeeUsd.toFixed(2)} | Gas: -$${evalResult.breakdown.estimatedGasUsd.toFixed(2)} | Hurdle Floor: $${evalResult.breakdown.minProfitFloorUsd.toFixed(2)}`
+              `📊 [P&L TELEMETRY] Gross: $${evalResult.breakdown.grossProfitUsd.toFixed(2)} | Aave fee: -$${evalResult.breakdown.flashLoanFeeUsd.toFixed(2)} | Gas: -$${evalResult.breakdown.estimatedGasUsd.toFixed(2)} | Hurdle Floor: $${evalResult.breakdown.minProfitFloorUsd.toFixed(2)}`
             );
           }
           setBotStats((prev) => ({
@@ -1777,48 +1789,29 @@ export default function Arbitrage() {
               return;
             }
 
-            if (evalResult.strategy === "FLASH_LOAN") {
-              if (!params.isAtomicRouter) {
-                addTerminalLog(
-                  "warn",
-                  `⚠️ [HELD] Flash loan signal (+${evalResult.projectedNetProfitUsd.toFixed(2)} USD). Deploy AtomicFlashArbitrageRouter in '3. Flash Loans' tab to enable autonomous execution.`
-                );
-                return;
-              }
-
+            if (evalResult.strategy === "FLASH_LOAN" && !params.isAtomicRouter) {
               addTerminalLog(
-                "info",
-                `🚀 [AUTO-DISPATCH] Pre-flight simulation initiated for ${evalResult.strategy} (+${evalResult.projectedNetProfitUsd.toFixed(2)} USD)...`
+                "warn",
+                `⚠️ [HELD] Flash loan signal (+${evalResult.projectedNetProfitUsd.toFixed(2)} USD). Deploy AtomicFlashArbitrageRouter in '3. Flash Loans' tab to enable autonomous execution.`
               );
-              setBotStats((prev) => ({
-                ...prev,
-                tradesDispatched: prev.tradesDispatched + 1,
-                totalProfitUsd: Number(
-                  (prev.totalProfitUsd + evalResult.projectedNetProfitUsd).toFixed(2)
-                ),
-              }));
-              params.handleExecuteLiveFlashLoan();
               return;
             }
 
             addTerminalLog(
               "info",
-              `🚀 [AUTO-DISPATCH] Submitting atomic transaction on Base Mainnet for ${evalResult.strategy}...`
+              `[AUTO-DISPATCH] Checking ${evalResult.strategy} for wallet submission on Base.`
             );
-            setBotStats((prev) => ({
-              ...prev,
-              tradesDispatched: prev.tradesDispatched + 1,
-              totalProfitUsd: Number(
-                (prev.totalProfitUsd + evalResult.projectedNetProfitUsd).toFixed(2)
-              ),
-            }));
-
-            // Trigger execution based on strategy
+            let submitted: Address | undefined;
             if (evalResult.strategy === "TRIANGULAR") {
-              params.handleExecuteLiveTriangular(live);
+              submitted = await params.handleExecuteLiveTriangular(live);
             } else if (evalResult.strategy === "CROSS_DEX") {
-              params.handleExecuteAtomicSpread(live.tradeWeth);
+              submitted = await params.handleExecuteAtomicSpread(live.tradeWeth);
+            } else if (evalResult.strategy === "FLASH_LOAN") {
+              submitted = await params.handleExecuteLiveFlashLoan();
             }
+            setBotStats((prev) =>
+              recordArbitrageSubmission(prev, submitted, evalResult.projectedNetProfitUsd)
+            );
           } else if (!params.autoSubmitTrades) {
             addTerminalLog(
               "warn",
@@ -2066,7 +2059,7 @@ export default function Arbitrage() {
                 : currentMeta.name}
             </h1>
 
-            {isBotRunning ? (
+            {activeArbitrageTab === "live" ? null : isBotRunning ? (
               <Badge className="flex items-center gap-1.5 border-emerald-500 bg-emerald-600 px-3 py-1 font-black text-white shadow-sm shadow-emerald-200">
                 <span className="size-2 animate-ping rounded-full bg-white" />
                 🤖 AI AUTO-PILOT ACTIVE
@@ -2074,7 +2067,7 @@ export default function Arbitrage() {
             ) : isLiveMode ? (
               <Badge className="flex items-center gap-1.5 border-rose-500 bg-rose-600 px-3 py-1 font-black text-white shadow-sm shadow-rose-200">
                 <span className="size-2 animate-ping rounded-full bg-white" />
-                {activeArbitrageTab === "live" || activeArbitrageTab === "cedefi"
+                {activeArbitrageTab === "cedefi"
                   ? "EXCHANGE DESK · CONFIRMED ORDERS"
                   : "LIVE MAINNET"}
               </Badge>
@@ -2095,44 +2088,46 @@ export default function Arbitrage() {
         </div>
 
         {/* Global Controls & Mode Toggle */}
-        <div className="flex flex-wrap items-center gap-2">
-          {activeArbitrageTab === "cedefi" && (
-            <Button
-              size="sm"
-              onClick={handleBackToMatrix}
-              className="border-2 border-emerald-400 bg-emerald-600 font-black text-white shadow-sm hover:bg-emerald-700"
-            >
-              <ArrowLeft className="mr-1.5 size-4" /> 📊 Return to 100 Pairs
-            </Button>
-          )}
+        {activeArbitrageTab !== "live" && (
+          <div className="flex flex-wrap items-center gap-2">
+            {activeArbitrageTab === "cedefi" && (
+              <Button
+                size="sm"
+                onClick={handleBackToMatrix}
+                className="border-2 border-emerald-400 bg-emerald-600 font-black text-white shadow-sm hover:bg-emerald-700"
+              >
+                <ArrowLeft className="mr-1.5 size-4" /> 📊 Return to 100 Pairs
+              </Button>
+            )}
 
-          <Button
-            variant={isLiveMode ? "default" : "outline"}
-            size="sm"
-            onClick={() => setIsLiveMode(!isLiveMode)}
-            className={
-              isLiveMode
-                ? "border-rose-600 bg-rose-600 font-bold text-white hover:bg-rose-700"
-                : "border-slate-300 font-bold text-slate-700"
-            }
-          >
-            {isLiveMode ? "⚡ Mode: Live Mainnet" : "🧪 Mode: Sandbox Simulation"}
-          </Button>
-
-          <a
-            href={`https://basescan.org/address/${customBorrowerAddress}`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
             <Button
-              variant="outline"
+              variant={isLiveMode ? "default" : "outline"}
               size="sm"
-              className="border-slate-300 text-slate-700 hover:bg-slate-50"
+              onClick={() => setIsLiveMode(!isLiveMode)}
+              className={
+                isLiveMode
+                  ? "border-rose-600 bg-rose-600 font-bold text-white hover:bg-rose-700"
+                  : "border-slate-300 font-bold text-slate-700"
+              }
             >
-              Borrower Contract <ExternalLink className="ml-1.5 size-3.5" />
+              {isLiveMode ? "⚡ Mode: Live Mainnet" : "🧪 Mode: Sandbox Simulation"}
             </Button>
-          </a>
-        </div>
+
+            <a
+              href={`https://basescan.org/address/${customBorrowerAddress}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-slate-300 text-slate-700 hover:bg-slate-50"
+              >
+                Borrower Contract <ExternalLink className="ml-1.5 size-3.5" />
+              </Button>
+            </a>
+          </div>
+        )}
       </div>
 
       {/* Network & Live Wallet Status Banner */}
@@ -2163,7 +2158,9 @@ export default function Arbitrage() {
 
             <div className="flex items-center gap-1.5">
               <span className="font-semibold text-slate-700">Network:</span>
-              {isBaseNetwork ? (
+              {!isConnected ? (
+                <span>Wallet disconnected</span>
+              ) : isBaseNetwork ? (
                 <Badge className="border-blue-300 bg-blue-100 font-bold text-blue-900">
                   🔵 Base (8453)
                 </Badge>
@@ -2177,12 +2174,14 @@ export default function Arbitrage() {
             <div className="flex items-center gap-1.5">
               <Cpu className="size-3.5 text-purple-600" />
               <span className="font-semibold text-slate-700">Base Gas:</span>
-              <span className="font-mono font-bold text-purple-900">{gasPriceGwei} Gwei</span>
+              <span className="font-mono font-bold text-purple-900">
+                {gasPriceData === undefined ? "Unavailable" : `${gasPriceGwei} Gwei`}
+              </span>
             </div>
 
             {blockNumber && (
               <div className="hidden items-center gap-1.5 sm:flex">
-                <span className="font-semibold text-slate-700">Block:</span>
+                <span className="font-semibold text-slate-700">Base block:</span>
                 <span className="font-mono text-slate-600">#{blockNumber.toString()}</span>
               </div>
             )}
@@ -2203,7 +2202,7 @@ export default function Arbitrage() {
 
       {/* Main Execution Tabs - Auto-Pilot Prominently Featured */}
       <Tabs value={activeArbitrageTab} onValueChange={handleTabChange} className="space-y-6">
-        <TabsList className="grid w-full grid-cols-1 border border-purple-100 bg-white/70 p-1 shadow-sm sm:grid-cols-8">
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 border border-purple-100 bg-white/70 p-1 shadow-sm sm:grid-cols-4 xl:grid-cols-8">
           <TabsTrigger
             value="matrix"
             className="flex items-center gap-2 font-bold text-emerald-800 data-[state=active]:bg-emerald-600 data-[state=active]:text-white"
@@ -2318,17 +2317,17 @@ export default function Arbitrage() {
             <Card className="border-amber-200 bg-amber-50/30 shadow-sm">
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <CardTitle className="text-xs font-semibold text-amber-800">
-                  Projected Edge of Dispatched Signals
+                  Projected Edge of Submitted Transactions
                 </CardTitle>
                 <Flame className="size-4 text-amber-600" />
               </CardHeader>
               <CardContent>
                 <div className="text-xl font-black text-amber-700">
-                  +${botStats.totalProfitUsd.toFixed(2)} USD
+                  +${botStats.projectedProfitUsd.toFixed(2)} USD
                 </div>
                 <p className="mt-1 text-[11px] text-amber-800/80">
-                  {botStats.tradesDispatched} signals sent to your wallet for confirmation.
-                  Projections from live quotes, not settled profit.
+                  {botStats.submittedTransactions} transactions submitted by the wallet.
+                  Projections use the quotes available during screening.
                 </p>
                 <div className="mt-2 flex items-center justify-between rounded bg-amber-100/60 px-2 py-0.5 text-[10px] font-medium text-amber-900">
                   <span>Real Settled P&L:</span>
@@ -2410,7 +2409,7 @@ export default function Arbitrage() {
                 <span>
                   <strong>Anti-Loss Guard:</strong> every dispatch is simulated on-chain first and
                   carries a minimum output. Session projections (+$
-                  {botStats.totalProfitUsd.toFixed(2)} USD) are estimates, not settled profit.
+                  {botStats.projectedProfitUsd.toFixed(2)} USD) are estimates, not settled profit.
                 </span>
               </div>
               <div className="shrink-0 font-mono text-slate-400">
@@ -2421,7 +2420,7 @@ export default function Arbitrage() {
                   rel="noreferrer"
                   className="text-slate-300 underline"
                 >
-                  0x7031...186b ↗
+                  0xdF77...78Fd ↗
                 </a>
               </div>
             </div>
@@ -2822,7 +2821,13 @@ export default function Arbitrage() {
 
         {/* ── TAB: KRAKEN ↔ ALPACA LIVE DESK ── */}
         <TabsContent value="live" className="space-y-6">
-          <LiveDeskTab symbol={selectedMatrixSymbol} onSelectSymbol={setSelectedMatrixSymbol} />
+          <LiveDeskTab
+            symbol={cleanSymbol}
+            snapshot={cefiStream.snapshot}
+            onSelectSymbol={(symbol) =>
+              navigate(`${basePath}/live-desk/${symbol.replace("/", "-")}`)
+            }
+          />
         </TabsContent>
 
         {/* ── TAB 1: TRIANGULAR ARBITRAGE SOLVER ── */}
@@ -3273,41 +3278,17 @@ export default function Arbitrage() {
               <Card className="flex h-full flex-col justify-between border-amber-100 bg-gradient-to-br from-white to-amber-50/30 shadow-sm">
                 <CardHeader>
                   <CardTitle className="text-lg text-gray-900">Flash Loan Economics</CardTitle>
-                  <CardDescription>Capital required: $0 upfront collateral</CardDescription>
+                  <CardDescription>
+                    Live Uniswap V3 quotes on Base for the route Dispatch would take. Capital
+                    required: $0 upfront collateral.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {flashArbResult && (
-                    <div className="space-y-2 rounded-xl border border-amber-100 bg-white p-4 text-xs">
-                      <div className="flex justify-between text-gray-500">
-                        <span>Principal Borrowed:</span>
-                        <span className="font-mono font-bold text-gray-900">
-                          {flashArbResult.borrowAmount.toLocaleString()} {flashBorrowAsset}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-gray-500">
-                        <span>Aave Flash Fee (0.05%):</span>
-                        <span className="font-mono text-amber-700">
-                          ${flashArbResult.flashLoanPremium.toFixed(2)} USD
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-gray-500">
-                        <span>Effective Pool Fee:</span>
-                        <span className="font-mono text-slate-700">
-                          {(flashArbResult.effectivePoolFeeBps / 100).toFixed(2)}% (VIP Discounted)
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between border-t pt-2 text-sm">
-                        <span className="font-bold text-gray-900">Net Arbitrage Yield:</span>
-                        <span
-                          className={`font-mono text-lg font-black ${
-                            flashArbResult.isProfitable ? "text-emerald-600" : "text-rose-600"
-                          }`}
-                        >
-                          +${flashArbResult.netProfitUsd.toFixed(2)} USD
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                  <FlashPreviewBox
+                    query={flashPreview}
+                    asset={flashBorrowAsset}
+                    venues={BOT_QUOTE_VENUES}
+                  />
 
                   <div className="space-y-2 pt-2">
                     <Button
@@ -3421,6 +3402,99 @@ export default function Arbitrage() {
           </Card>
         </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+type FlashPreviewData =
+  | (Awaited<ReturnType<typeof liveFlashPreview>> & { decimals: number; block: bigint })
+  | { kind: "held"; reason: string };
+
+/** The live "Flash Loan Economics" box: principal, Aave's fee, the route and its result before gas. */
+function FlashPreviewBox({
+  query,
+  asset,
+  venues,
+}: {
+  query: { data?: FlashPreviewData | undefined; isPending: boolean; isError: boolean; isFetching: boolean };
+  asset: string;
+  venues: BotQuoteVenues;
+}) {
+  if (query.isPending) {
+    return (
+      <p className="rounded-xl border border-amber-100 bg-white p-4 text-xs text-gray-500">
+        Quoting the live route on Base…
+      </p>
+    );
+  }
+  if (query.isError || !query.data) {
+    return (
+      <p role="alert" className="rounded-xl border border-rose-100 bg-white p-4 text-xs text-rose-600">
+        Could not read live quotes. Dispatch re-checks before sending anything.
+      </p>
+    );
+  }
+  const d = query.data;
+  if (d.kind === "held") {
+    return (
+      <p role="status" className="rounded-xl border border-amber-100 bg-white p-4 text-xs text-gray-600">
+        {d.reason} Dispatch would send nothing.
+      </p>
+    );
+  }
+  const fmt = (v: bigint) => {
+    const n = Number(formatUnits(v < 0n ? -v : v, "decimals" in d ? d.decimals : 18));
+    return `${v < 0n ? "-" : ""}${n.toLocaleString("en-US", { maximumFractionDigits: asset === "WETH" ? 8 : 4 })}`;
+  };
+  const profitable = d.edge > 0n;
+  const pct = Number((d.edge * 1_000_000n) / d.principal) / 10_000;
+  return (
+    <div className="space-y-2 rounded-xl border border-amber-100 bg-white p-4 text-xs">
+      <div className="flex justify-between text-gray-500">
+        <span>Principal Borrowed:</span>
+        <span className="font-mono font-bold text-gray-900">
+          {fmt(d.principal)} {asset}
+        </span>
+      </div>
+      <div className="flex justify-between text-gray-500">
+        <span>Aave Flash Fee ({(d.premiumBps / 100).toFixed(2)}%, live):</span>
+        <span className="font-mono text-amber-700">
+          {fmt(d.premium)} {asset}
+        </span>
+      </div>
+      <div className="flex justify-between gap-3 text-gray-500">
+        <span>Best Route:</span>
+        <span className="text-right font-mono text-slate-700">
+          {routeLabel(d.cycle.tokens, venues)}
+          <br />
+          fees {d.cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")}
+        </span>
+      </div>
+      <div className="flex justify-between text-gray-500">
+        <span>Route Returns:</span>
+        <span className="font-mono text-slate-700">
+          {fmt(d.cycle.amountOut)} {asset}
+        </span>
+      </div>
+      <div className="flex items-center justify-between border-t pt-2 text-sm">
+        <span className="font-bold text-gray-900">Net Before Gas:</span>
+        <span
+          className={`font-mono text-lg font-black ${profitable ? "text-emerald-600" : "text-rose-600"}`}
+        >
+          {profitable ? "+" : ""}
+          {fmt(d.edge)} {asset} ({pct >= 0 ? "+" : ""}
+          {pct.toFixed(3)}%)
+        </span>
+      </div>
+      <p className={profitable ? "text-emerald-700" : "text-rose-700"}>
+        {profitable
+          ? "Positive before gas. Dispatch still subtracts gas and your minimum-profit target before sending."
+          : "Not profitable: Dispatch would send nothing."}
+      </p>
+      <p className="text-[11px] text-gray-400">
+        Block #{d.block.toString()}
+        {query.isFetching ? " · refreshing…" : " · refreshes every 20 s"}
+      </p>
     </div>
   );
 }

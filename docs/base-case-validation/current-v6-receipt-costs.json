@@ -1,0 +1,9 @@
+{
+  "checkedAt": "2026-12-02T11:36:09.599Z",
+  "executor": "0xCfc5783c447fE29c3b6C9097130F985BB4Cf6e95",
+  "fromBlock": "65103955",
+  "toBlock": "65104955",
+  "receiptCount": 0,
+  "rows": [],
+  "limitation": "Event scan covers landed/skipped calls. Reverted calls emit no logs and require journal transaction hashes. Fees include execution and reported L1 fee; no savings claim is made."
+}

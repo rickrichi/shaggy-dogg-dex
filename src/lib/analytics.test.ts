@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { analytics, flushAnalyticsQueueWith } from "./analytics";
+import { analytics } from "./analytics";
 
 describe("analytics", () => {
   beforeEach(() => {
@@ -14,8 +14,10 @@ describe("analytics", () => {
     expect(analytics.identify).toEqual(expect.any(Function));
   });
 
-  it("tracks without throwing when providers are absent", () => {
+  it("tracks without throwing or calling a dead /api/analytics endpoint", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     expect(() => analytics.track("page_view", { path: "/swap" })).not.toThrow();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("accepts and clears user identity", () => {
@@ -29,11 +31,5 @@ describe("analytics", () => {
     analytics.setConsent(false);
     expect(() => analytics.track("wallet_connected", { chain_id: 1 })).not.toThrow();
     analytics.setConsent(true);
-  });
-
-  it("flushes a queued backend event with an injected fetcher", async () => {
-    const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
-    await flushAnalyticsQueueWith(fetcher);
-    expect(fetcher).toEqual(expect.any(Function));
   });
 });
