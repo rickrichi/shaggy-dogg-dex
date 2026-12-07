@@ -30,6 +30,8 @@ const pageNames: Record<string, string> = {
   "/portfolio": "Portfolio",
   "/activity": "Activity",
   "/admin": "Admin",
+  "/agents": "Build with Agents",
+  "/agents/assistant": "DEX Agent Workspace",
 };
 
 const arbitrageNames: Record<string, string> = {
@@ -48,6 +50,7 @@ export function getPageTitle(pathname: string): string {
   const path = pathname.toLowerCase().replace(/\/+$/, "") || "/";
   const arbitrage = path.match(/^\/(?:launchpad\/)?arbitrage(?:\/([^/]+))?(?:\/([^/]+))?$/);
   let name = pageNames[path] || "Page Not Found";
+  if (path.startsWith("/agents/review/")) name = "Review Agent Transaction";
   if (arbitrage) {
     name = arbitrageNames[arbitrage[1] || "matrix"] || "Arbitrage";
     if (arbitrage[2]) name += ` · ${arbitrage[2].toUpperCase()}`;

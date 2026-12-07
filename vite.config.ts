@@ -277,6 +277,15 @@ export default defineConfig(({ mode }) => {
 
       // ── Proxy Configuration ─────────────────────────────────────────────
       proxy: {
+        '/api/agents': {
+          target: 'http://localhost:8790',
+          changeOrigin: true,
+          timeout: 180000,
+        },
+        '/.well-known/oauth-protected-resource': {
+          target: 'http://localhost:8790',
+          changeOrigin: true,
+        },
         // cryptostream live exchange gateway (../cryptostream, port 8080): REST + WebSocket
         '/cryptostream': {
           target: 'http://localhost:8080',

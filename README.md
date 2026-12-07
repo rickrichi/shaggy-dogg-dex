@@ -69,6 +69,8 @@ regenerate `public/whitepaper.html` and `public/whitepaper.md`.
 
 ## Quick Start
 
+The Lumsian agent integration adds `/agents` (documentation), `/agents/assistant`, and wallet review at `/agents/review/:planId`. See [the implementation and deployment guide](docs/AGENT_PLATFORM.md) for Console grants/OAuth, the independent DEX service, local MCP, plugin, CLI, model configuration, and rollout checks. Build the agent service separately with `npm run agents:build`.
+
 1. Install dependencies: `npm install`
 2. Copy `.env.example` to `.env` and configure RPC and service variables
 3. Start the backend API: `npm run api:dev` (Hono server on port `8788`)

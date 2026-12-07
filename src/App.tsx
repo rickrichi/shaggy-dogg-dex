@@ -38,6 +38,9 @@ const Arbitrage = lazy(() => import("./pages/Arbitrage"));
 const MarketData = lazy(() => import("./pages/MarketData"));
 const Markets = lazy(() => import("./pages/Markets"));
 const NotFound = lazy(() => import("./pages/NotFound"));
+const Agents = lazy(() => import("./pages/Agents"));
+const AgentAssistant = lazy(() => import("./pages/AgentAssistant"));
+const AgentReview = lazy(() => import("./pages/AgentReview"));
 
 // Optional (dev only): React Query Devtools
 const ReactQueryDevtools = import.meta.env.DEV
@@ -251,6 +254,9 @@ export const AppRoutes = (): JSX.Element => (
         <Route path="/portfolio" element={<Portfolio />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/agents" element={<Agents />} />
+        <Route path="/agents/assistant" element={<AgentAssistant />} />
+        <Route path="/agents/review/:planId" element={<AgentReview />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
 

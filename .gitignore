@@ -101,3 +101,5 @@ reports/
 
 .vercel
 .env*
+!agents/.env.example
+data/agents.sqlite*

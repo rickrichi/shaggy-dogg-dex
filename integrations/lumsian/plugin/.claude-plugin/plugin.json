@@ -1,0 +1,6 @@
+{
+  "name": "lumsian-dex",
+  "version": "1.0.0",
+  "description": "Query Lumsian DEX and prepare Base swaps for connected-wallet review.",
+  "author": { "name": "Lumsian" }
+}
