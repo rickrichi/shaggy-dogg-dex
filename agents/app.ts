@@ -38,9 +38,11 @@ export function createAgentApp(service: DexCapabilities) {
     return;
   });
   app.onError((error, c) => {
-    const status = error instanceof AgentError ? error.status : error instanceof z.ZodError ? 400 : 503;
+    // Malformed JSON bodies (SyntaxError from c.req.json) are client errors, not outages.
+    const invalid = error instanceof z.ZodError || error instanceof SyntaxError;
+    const status = error instanceof AgentError ? error.status : invalid ? 400 : 503;
     if (status === 401 || status === 403) c.header('WWW-Authenticate', `Bearer resource_metadata="${config.AGENTS_PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/api/agents/mcp"${status === 403 ? ', error="insufficient_scope"' : ''}`);
-    return c.newResponse(json({ error: error instanceof AgentError ? error.message : error instanceof z.ZodError ? 'Invalid tool arguments or review request' : 'Capability temporarily unavailable' }), status as 400, { 'content-type': 'application/json' });
+    return c.newResponse(json({ error: error instanceof AgentError ? error.message : invalid ? 'Invalid tool arguments or review request' : 'Capability temporarily unavailable' }), status as 400, { 'content-type': 'application/json' });
   });
   const definitions = Object.entries(toolDefinitions).map(([name, d]) => ({ name, scope: d.scope, description: d.description, inputSchema: z.toJSONSchema(d.schema, { io: 'input' }) }));
   app.get('/api/agents/capabilities', c => c.json({ chainId: 8453, tools: definitions, execution: 'wallet-review', coverage: 'Registered Base tokens; no indexed portfolio discovery, delegated execution or billing', interfaceFeeBps: 25, assistant: { configured: publicProviders(config).length > 0, providers: publicProviders(config) } }));

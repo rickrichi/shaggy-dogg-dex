@@ -167,6 +167,11 @@ describe('DEX capability and wallet boundaries', () => {
     for (const k of ['AGENTS_OPENAI_API_KEY', 'AGENTS_OPENAI_MODEL', 'AGENTS_GEMINI_API_KEY', 'AGENTS_GEMINI_MODEL'] as const) delete f.service.config[k];
     await expect(runAssistant(f.service, credential, { messages: [{ role: 'user', content: 'hi' }] }, model)).rejects.toMatchObject({ status: 503 });
   });
+  it('answers malformed JSON with 400, not a service outage', async () => {
+    const f = fixture();
+    const res = await f.app.request('http://localhost:8790/api/agents/tools/get_token', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` }, body: '{\\"token\\":' });
+    expect(res.status).toBe(400);
+  });
   it('treats blank provider lines in the env file as not configured', () => {
     const parsed = configSchema.parse({ AGENTS_INTROSPECTION_SECRET: 's'.repeat(32), GOLDEN_FLEAS_API_KEY: 'gf_live_test_only_credential', AGENTS_ANTHROPIC_API_KEY: '', AGENTS_ANTHROPIC_MODEL: '', AGENTS_OPENAI_API_KEY: ' ', AGENTS_OPENAI_MODEL: 'openai-test-model', AGENTS_GEMINI_API_KEY: '', AGENTS_MODEL_URL: '' });
     expect(parsed.AGENTS_ANTHROPIC_API_KEY).toBeUndefined();
