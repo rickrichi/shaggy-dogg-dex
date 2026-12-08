@@ -18,6 +18,10 @@ export function createAgentApp(service: DexCapabilities) {
   const config = service.config;
   const allowedOrigins = config.AGENTS_ALLOWED_ORIGINS.split(',').map(o => o.trim());
   const allowedHosts = new Set([new URL(config.AGENTS_PUBLIC_ORIGIN).host, new URL(config.AGENTS_REVIEW_ORIGIN).host, new URL(config.AGENTS_MCP_RESOURCE).host]);
+  // RFC 9728: protected-resource metadata lives on the resource's own origin, so clients that
+  // connected to the public MCP URL are not sent to the backend's internal hostname.
+  const resource = new URL(config.AGENTS_MCP_RESOURCE);
+  const resourceMetadataUrl = `${resource.origin}/.well-known/oauth-protected-resource${resource.pathname}`;
   const rate = new Map<string, { count: number; expires: number }>();
   app.use('*', secureHeaders());
   app.use('*', bodyLimit({ maxSize: 65536 }));
@@ -41,7 +45,7 @@ export function createAgentApp(service: DexCapabilities) {
     // Malformed JSON bodies (SyntaxError from c.req.json) are client errors, not outages.
     const invalid = error instanceof z.ZodError || error instanceof SyntaxError;
     const status = error instanceof AgentError ? error.status : invalid ? 400 : 503;
-    if (status === 401 || status === 403) c.header('WWW-Authenticate', `Bearer resource_metadata="${config.AGENTS_PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/api/agents/mcp"${status === 403 ? ', error="insufficient_scope"' : ''}`);
+    if (status === 401 || status === 403) c.header('WWW-Authenticate', `Bearer resource_metadata="${resourceMetadataUrl}"${status === 403 ? ', error="insufficient_scope"' : ''}`);
     return c.newResponse(json({ error: error instanceof AgentError ? error.message : invalid ? 'Invalid tool arguments or review request' : 'Capability temporarily unavailable' }), status as 400, { 'content-type': 'application/json' });
   });
   const definitions = Object.entries(toolDefinitions).map(([name, d]) => ({ name, scope: d.scope, description: d.description, inputSchema: z.toJSONSchema(d.schema, { io: 'input' }) }));

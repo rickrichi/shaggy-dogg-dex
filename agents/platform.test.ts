@@ -11,6 +11,7 @@ import { createAgentApp } from './app.js';
 import { runAssistant } from './assistant.js';
 import { DexCapabilities } from './capabilities.js';
 import { configSchema } from './config.js';
+import { AgentError } from './contracts.js';
 import { PlanStore } from './plans.js';
 
 import type { Hex,PublicClient } from 'viem';
@@ -166,6 +167,13 @@ describe('DEX capability and wallet boundaries', () => {
     await expect(runAssistant(f.service, credential, { provider: 'claude', messages: [{ role: 'user', content: 'hi' }] }, model)).rejects.toMatchObject({ status: 400 });
     for (const k of ['AGENTS_OPENAI_API_KEY', 'AGENTS_OPENAI_MODEL', 'AGENTS_GEMINI_API_KEY', 'AGENTS_GEMINI_MODEL'] as const) delete f.service.config[k];
     await expect(runAssistant(f.service, credential, { messages: [{ role: 'user', content: 'hi' }] }, model)).rejects.toMatchObject({ status: 503 });
+  });
+  it('points unauthenticated clients at metadata on the public MCP origin', async () => {
+    const f = fixture();
+    f.access.check.mockRejectedValueOnce(new AgentError('A Console agent connection credential is required', 401));
+    const res = await f.app.request('http://localhost:8790/api/agents/tools/get_token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"token":"USDC"}' });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${new URL(config.AGENTS_MCP_RESOURCE).origin}/.well-known/oauth-protected-resource/api/agents/mcp"`);
   });
   it('answers malformed JSON with 400, not a service outage', async () => {
     const f = fixture();
