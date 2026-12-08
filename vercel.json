@@ -59,11 +59,15 @@
   "rewrites": [
     {
       "source": "/.well-known/oauth-protected-resource",
-      "destination": "/api/agents/metadata"
+      "destination": "/api/agents-relay?__path=metadata"
     },
     {
       "source": "/.well-known/oauth-protected-resource/api/agents/mcp",
-      "destination": "/api/agents/metadata"
+      "destination": "/api/agents-relay?__path=metadata"
+    },
+    {
+      "source": "/api/agents/:path*",
+      "destination": "/api/agents-relay?__path=:path*"
     },
     {
       "source": "/arbitrage/live-desk/:pair",
