@@ -602,12 +602,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
+/** The Tier 2 authority switch is one global setting; every place that changes it signs the same way. */
+function useTier2Control(onApplied?: () => void) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<string | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
-  if (!t?.enabled) return null;
-  const rate = `${(t.agreementRate * 100).toFixed(1)}%`;
   const setAuthority = async (enabled: boolean) => {
     setPending("Authorizing…");
     setControlError(null);
@@ -651,6 +650,7 @@ function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Tier 2 control failed.");
       await queryClient.invalidateQueries({ queryKey: ["mev-arb-summary"] });
+      onApplied?.();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Tier 2 control failed.";
       setControlError(
@@ -664,6 +664,86 @@ function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
       setPending(null);
     }
   };
+  return { pending, controlError, setAuthority };
+}
+
+/** Tier 2 change requested by an agent's prepare_mev_tier2 link (/mev?tier2=on|off). */
+export function requestedTier2(search: string): boolean | null {
+  const value = new URLSearchParams(search).get("tier2");
+  return value === "on" ? true : value === "off" ? false : null;
+}
+
+function clearTier2Request() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("tier2");
+  window.history.replaceState(window.history.state, "", url);
+}
+
+export function Tier2RequestBanner({
+  chains,
+}: {
+  chains: Array<{ tier2?: Tier2TelemetrySummary }>;
+}) {
+  const [requested, setRequested] = useState(() => requestedTier2(window.location.search));
+  const dismiss = () => {
+    clearTier2Request();
+    setRequested(null);
+  };
+  const { pending, controlError, setAuthority } = useTier2Control(dismiss);
+  const telemetry = chains.flatMap((c) => (c.tier2?.enabled ? [c.tier2] : []));
+  if (requested === null || !telemetry.length) return null;
+  const current = telemetry.some((t) => t.authorityEnabled);
+  const blocked = requested && !current && !telemetry.some((t) => t.eligible);
+  const label = requested ? "ON" : "OFF";
+  return (
+    <Card className="border-amber-400 bg-amber-50 dark:bg-amber-950/30">
+      <CardContent className="space-y-2 p-4 text-sm">
+        <div className="font-semibold">
+          Change prepared by an AI agent: turn Tier 2 execution authority {label}
+        </div>
+        {requested === current ? (
+          <p>Tier 2 authority is already {label}. Nothing to change.</p>
+        ) : (
+          <p>
+            Nothing has changed yet. It applies only when the executor-owner wallet, connected with
+            the Connect button, signs. Check that you asked for this before signing.
+          </p>
+        )}
+        {blocked ? (
+          <p className="text-destructive">
+            Tier 2 is still in burn-in (not eligible), so it cannot be turned on yet.
+          </p>
+        ) : null}
+        {controlError ? <p className="text-destructive">{controlError}</p> : null}
+        <div className="flex gap-2">
+          {requested !== current ? (
+            <button
+              type="button"
+              className="rounded-md bg-foreground px-3 py-1.5 text-background disabled:opacity-50"
+              disabled={pending !== null || blocked}
+              onClick={() => void setAuthority(requested)}
+            >
+              {pending ?? `Sign and turn ${label}`}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="rounded-md border px-3 py-1.5"
+            disabled={pending !== null}
+            onClick={dismiss}
+          >
+            Dismiss
+          </button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
+  const { pending, controlError, setAuthority } = useTier2Control();
+  if (!t?.enabled) return null;
+  const rate = `${(t.agreementRate * 100).toFixed(1)}%`;
   return (
     <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-2">
@@ -765,8 +845,9 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             Shadow net-threshold sensitivity ({c.thresholdSensitivity.samples} priced routes):{" "}
             {Object.entries(c.thresholdSensitivity.thresholds)
-              .map(([threshold, value]) =>
-                `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`,
+              .map(
+                ([threshold, value]) =>
+                  `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`
               )
               .join(" · ")}
           </div>
@@ -884,7 +965,14 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
                       {r.amountIn.toPrecision(4)} {r.quote}
                     </td>
                     <td className="pr-3 tabular-nums">{fmtSigned(r.profitQuote, r.quote)}</td>
-                    <td className="pr-3 tabular-nums">{fmtSigned(r.netEth, "ETH")}{c.chain === "base" && r.shortfallEth !== undefined && r.shortfallEth > 0 && <div className="text-xs text-muted-foreground">{r.shortfallEth.toPrecision(3)} ETH below floor</div>}</td>
+                    <td className="pr-3 tabular-nums">
+                      {fmtSigned(r.netEth, "ETH")}
+                      {c.chain === "base" && r.shortfallEth !== undefined && r.shortfallEth > 0 && (
+                        <div className="text-xs text-muted-foreground">
+                          {r.shortfallEth.toPrecision(3)} ETH below floor
+                        </div>
+                      )}
+                    </td>
                     <td>
                       {r.decision === "send" ? (
                         <Badge className="bg-emerald-600">worth sending</Badge>
@@ -1048,23 +1136,21 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
           ) · {t.simulated} simulated · {t.profitableBeforeGas} profitable before gas ·{" "}
           <strong>{t.worthSending} cleared the simulated floor (includes post-trade replay)</strong>
           {t.blindWorthSending !== undefined ? ` (${t.blindWorthSending} blind)` : ""}
-          {b.mode === "live"
-            ? ` · ${acceptedBundles(t)} · ${t.landed} landed`
-            : ""}
+          {b.mode === "live" ? ` · ${acceptedBundles(t)} · ${t.landed} landed` : ""}
         </div>
         {b.sessionTotals ? (
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             Current session: {b.sessionTotals.simulated} simulated · {b.sessionTotals.worthSending}{" "}
-            cleared the simulated floor (includes replay) · {acceptedBundles(b.sessionTotals)} · {b.sessionTotals.landed}{" "}
-            landed. Lifetime: {t.simulated} simulated · {acceptedBundles(t)} · {t.landed}{" "}
-            landed.
+            cleared the simulated floor (includes replay) · {acceptedBundles(b.sessionTotals)} ·{" "}
+            {b.sessionTotals.landed} landed. Lifetime: {t.simulated} simulated ·{" "}
+            {acceptedBundles(t)} · {t.landed} landed.
           </div>
         ) : null}
         {b.execution ? (
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             {b.sessionExecution ? "Current-session" : "Lifetime"} submission audit:{" "}
-            {(b.sessionExecution ?? b.execution).attempts}{" "}
-            attempts → {(b.sessionExecution ?? b.execution).accepted} relay accepted →{" "}
+            {(b.sessionExecution ?? b.execution).attempts} attempts →{" "}
+            {(b.sessionExecution ?? b.execution).accepted} relay accepted →{" "}
             <strong>{(b.sessionExecution ?? b.execution).landed} landed</strong> ·{" "}
             {(b.sessionExecution ?? b.execution).rejected} rejected ·{" "}
             {(b.sessionExecution ?? b.execution).notIncluded} not included ·{" "}
@@ -1095,8 +1181,9 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             Shadow net-threshold sensitivity ({b.thresholdSensitivity.samples} priced routes):{" "}
             {Object.entries(b.thresholdSensitivity.thresholds)
-              .map(([threshold, value]) =>
-                `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`,
+              .map(
+                ([threshold, value]) =>
+                  `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`
               )
               .join(" · ")}
           </div>
@@ -1220,14 +1307,52 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
         {b.opportunities?.length ? (
           <section aria-label="Priced backrun outcomes" className="space-y-2">
             <h4 className="font-semibold">Why did this backrun land or miss?</h4>
-            <div className="overflow-x-auto"><table className="w-full text-left text-xs">
-              <thead><tr><th>Opportunity</th><th>Route</th><th>Estimated net</th><th>Gas / builder bid</th><th>Target block</th><th>Outcome</th></tr></thead>
-              <tbody>{b.opportunities.map(r => <tr key={r.opportunityId} className="border-t">
-                <td className="pr-3">{r.opportunityId}</td><td>{r.pair} · {r.buy} → {r.sell}</td>
-                <td>{fmtSigned(r.netEth, "ETH")}</td><td>{fmtSigned(r.gasEth, "ETH")} / {fmtSigned(r.bribeEth, "ETH")}</td>
-                <td>{r.targetBlock ?? "—"}</td><td>{r.outcome ?? "Unknown"}{r.auditOutcome && <div>{r.auditOutcome.split("_").join(" ")}</div>}{r.auditDiagnosis && r.auditDiagnosis !== r.auditOutcome && <div className="text-muted-foreground">Diagnosis: {diagnosisLabel(r.auditDiagnosis)}</div>}{r.receiptProfitQuote !== undefined && <div>Executor profit {r.receiptProfitQuote} {r.receiptQuote}</div>}{r.receiptGasWei && <div>Gas paid {fmtSigned(Number(r.receiptGasWei) / 1e18, "ETH")}</div>}</td>
-              </tr>)}</tbody>
-            </table></div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th>Opportunity</th>
+                    <th>Route</th>
+                    <th>Estimated net</th>
+                    <th>Gas / builder bid</th>
+                    <th>Target block</th>
+                    <th>Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.opportunities.map((r) => (
+                    <tr key={r.opportunityId} className="border-t">
+                      <td className="pr-3">{r.opportunityId}</td>
+                      <td>
+                        {r.pair} · {r.buy} → {r.sell}
+                      </td>
+                      <td>{fmtSigned(r.netEth, "ETH")}</td>
+                      <td>
+                        {fmtSigned(r.gasEth, "ETH")} / {fmtSigned(r.bribeEth, "ETH")}
+                      </td>
+                      <td>{r.targetBlock ?? "—"}</td>
+                      <td>
+                        {r.outcome ?? "Unknown"}
+                        {r.auditOutcome && <div>{r.auditOutcome.split("_").join(" ")}</div>}
+                        {r.auditDiagnosis && r.auditDiagnosis !== r.auditOutcome && (
+                          <div className="text-muted-foreground">
+                            Diagnosis: {diagnosisLabel(r.auditDiagnosis)}
+                          </div>
+                        )}
+                        {r.receiptProfitQuote !== undefined && (
+                          <div>
+                            Executor profit {r.receiptProfitQuote} {r.receiptQuote}
+                          </div>
+                        )}
+                        {r.receiptGasWei && (
+                          <div>Gas paid {fmtSigned(Number(r.receiptGasWei) / 1e18, "ETH")}</div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         ) : null}
         {b.recent.length ? (
@@ -1458,6 +1583,7 @@ export default function MevArb({ now }: { now: number }) {
         at many sizes, then subtracts gas. Only trades that clear the minimum after gas are ever
         sent.
       </p>
+      {q.data ? <Tier2RequestBanner chains={q.data.chains} /> : null}
       <ArbExecutorDeployCard />
       {q.isError ? (
         <Card className="border-destructive">
@@ -1476,10 +1602,7 @@ export default function MevArb({ now }: { now: number }) {
           {q.data.insights ? <EthereumLossCard insights={q.data.insights} /> : null}
           <OperatorGasCard chains={q.data.chains} />
           {q.data.routeReport ? (
-            <RouteRolloutCard
-              lifetime={q.data.routeReport}
-              session={q.data.sessionRouteReport}
-            />
+            <RouteRolloutCard lifetime={q.data.routeReport} session={q.data.sessionRouteReport} />
           ) : null}
           {q.data.chains.map((c) => (
             <ChainCard key={c.chain} c={c} now={now} />

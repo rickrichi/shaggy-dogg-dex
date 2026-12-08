@@ -7,7 +7,7 @@ This guide accompanies `/agents`, `/agents/assistant`, and `/agents/review/:plan
 Anyone arriving at `https://dex.lumsian.com/agents` or `/agents/assistant` sees a **What you need** panel at the top of both pages. It is informational and blocks nothing. A visitor needs:
 
 1. **A Lumsian Console account** at <https://console.lumsian.com>, with a project.
-2. **An agent connection credential.** In Console → Agent connections (<https://console.lumsian.com/agents>), create a connection for the Lumsian DEX resource on Base and grant only the scopes needed: `chain:read` (tokens, transactions), `portfolio:read` (balances), `dex:quote` (quotes) and `dex:prepare` (unsigned swap plans). The `lag_…` credential is shown once; the page keeps it in memory only.
+2. **An agent connection credential.** In Console → Agent connections (<https://console.lumsian.com/agents>), create a connection for the Lumsian DEX resource on Base and grant only the scopes needed: `chain:read` (tokens, transactions), `portfolio:read` (balances, staking and LP positions), `dex:quote` (quotes, USD prices) and `dex:prepare` (unsigned swap plans and limit orders). The operator's MEV bots add `mev:read` (bot status, arbitrage execution reports) and `mev:control` (prepare a Tier 2 change for the executor-owner wallet to sign). The `lag_…` credential is shown once; the page keeps it in memory only.
 3. **A Base wallet, only to trade.** Lookups, balances and quotes need no wallet. A prepared swap is signed by the designated wallet on Base mainnet (chain 8453) on the review page and needs ETH on Base for gas. No page or model ever asks for a private key or seed phrase.
 4. **Nothing extra for AI conversation.** The visitor picks Claude, ChatGPT or Gemini from the models the operator has enabled (section 6); the panel lists the ones currently available, or says when none are. Visitors may instead connect their own AI client to the hosted MCP endpoint `https://dex.lumsian.com/api/agents/mcp` (section 4).
 
@@ -43,7 +43,7 @@ Set `AGENT_ISSUER_URL=https://console.lumsian.com`. Configure `AGENT_RESOURCES_J
   {
     "audience": "https://dex.lumsian.com/api/agents/mcp",
     "label": "Lumsian DEX",
-    "scopes": ["chain:read", "portfolio:read", "dex:quote", "dex:prepare"],
+    "scopes": ["chain:read", "portfolio:read", "dex:quote", "dex:prepare", "mev:read", "mev:control"],
     "networks": [8453],
     "introspectionSecret": "REPLACE_WITH_A_NEW_RANDOM_SERVER_SECRET"
   }
@@ -137,6 +137,24 @@ claude --plugin-dir ./integrations/lumsian/plugin
 
 It bundles hosted MCP configuration, portfolio/quote/prepare commands, and `skills/lumsian-dex/SKILL.md`. The same skill folder can be copied into another agent's supported skill directory. The package is local source; it has not been published to a package registry or marketplace. Its hosted connection works after the services/configuration above are deployed.
 
+## Tools
+
+| Tool | Scope | What it does |
+| --- | --- | --- |
+| `get_token` | `chain:read` | Resolves a registered Base token. |
+| `get_transaction` | `chain:read` | Status, fee paid, decoded `ArbSkipped` guard exits, and for an on-chain revert a replay on the previous block (succeeds = lost race inside the block; reverts = the trade was not executable, with its reason). |
+| `get_portfolio` | `portfolio:read` | Native and registered ERC-20 balances. |
+| `get_positions` | `portfolio:read` | Staking contracts, MRWD Pro staking locks and unlock dates, yield vaults, Uniswap V3 positions in the wallet, MRWD staker or LP timelock with token amounts at the current price, and pending MRWD rewards. |
+| `get_swap_quotes` | `dex:quote` | Venue comparison including the 25 bps interface fee. |
+| `get_prices` | `dex:quote` | USD (USDC) prices from small live probe quotes (through WETH when a token has no USDC pool); with amounts, mark value and what selling the whole amount returns now. |
+| `prepare_swap` | `dex:prepare` | Unsigned swap plan and review link. |
+| `prepare_limit_order` | `dex:prepare` | Unsigned CoW Protocol limit order and review link (`/agents/review-order/<id>`). |
+| `get_mev_status` | `mev:read` | Bot health overview or one bot's summary, newest entries first, with staleness. |
+| `get_arb_execution` | `mev:read` | Arbitrage execution per part (Base, Ethereum, backrun): attempts, reverts, landings, losses in ETH, guardrails, operator gas, daily P&L, submissions; `diagnose: true` checks up to ten Base submissions on-chain. |
+| `prepare_mev_tier2` | `mev:control` | Prepares a Tier 2 authority change as a `/mev?tier2=on|off` link; only the executor-owner wallet's signature on that page applies it. |
+
+The service never applies a change on its own: swaps, limit orders and Tier 2 changes all end in a page where the owner's wallet signs. MEV tools read the same public summaries as `/mev` (`AGENTS_MEV_URL`, default `https://dex.lumsian.com/api/mev`).
+
 ## 5. Review and sign a prepared swap
 
 `prepare_swap` returns an opaque plan ID, unsigned calls and review URL. Plans expire after ten minutes and quotes after thirty seconds. The designated wallet is the recipient. The service never accepts model-supplied calldata or arbitrary spender/router addresses; calls are constructed from the shared DEX registry and routing logic.
@@ -144,6 +162,10 @@ It bundles hosted MCP configuration, portfolio/quote/prepare commands, and `skil
 On the review page, connect the designated wallet and switch to Base. Inspect input, minimum received, venue, slippage, interface fee, spender, transaction targets and calldata. A signed, short-lived one-use challenge authorizes review/receipt registration; it does not sign a transfer. The service verifies the signature, re-quotes the same venue, checks the minimum, and simulates the next call. Approvals are exact-amount; a nonzero insufficient allowance is reset first. Each call requires a separate explicit wallet action. A failed next-call simulation prevents sending.
 
 After a successful onchain receipt, the service verifies sender, target, calldata, value, status and block timestamp against the plan, then advances its journal. It does not trust a transaction hash as proof of success. After an approval the next call must be validated again. A nonsecret pending hash is retained in session storage so a receipt-recording failure/reload does not automatically resend. Already-mined matching receipts may be recorded after plan expiry; expired plans cannot initiate a new validation. Keep the submitted hash for manual recovery if browser storage is cleared. Initial review signatures support EOA wallets; contract-account signature validation is not yet implemented.
+
+### Limit orders
+
+`prepare_limit_order` builds the same CoW order as the swap page's limit card: sell an ERC-20 (WETH, not ETH) for at least the limit price, 25 bps partner fee, open for 1–720 hours. The review page asks for exact-amount approvals to CoW's vault relayer as transactions (validated and receipt-checked like swaps), then one EIP-712 order signature, which the browser submits to CoW. The service records the order only when its UID equals the EIP-712 digest of the prepared order plus owner and expiry, and CoW's API returns it, so a different order cannot be recorded against the plan. The review window is one hour; the signed order stays open on CoW until its own expiry.
 
 ## 6. Configure the in-app AI
 

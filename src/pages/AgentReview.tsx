@@ -194,7 +194,16 @@ export default function AgentReview() {
         </p>
       )}
       {!plan && !error && <p role="status">Loading transaction plan…</p>}
-      {plan && (
+      {plan?.kind === "limit_order" && (
+        <p role="status" className="text-sm">
+          This plan is a limit order.{" "}
+          <Link className="text-purple-700 underline" to={`/agents/review-order/${plan.id}`}>
+            Review it on the limit-order page
+          </Link>
+          .
+        </p>
+      )}
+      {plan && plan.kind !== "limit_order" && (
         <div className="space-y-5">
           <section className="rounded-xl border border-purple-100 bg-white p-6 shadow-sm">
             <div className="mb-5 flex items-center justify-between gap-4">

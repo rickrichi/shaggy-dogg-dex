@@ -15,6 +15,7 @@ import { AgentError } from './contracts.js';
 import { PlanStore } from './plans.js';
 
 import type { Hex,PublicClient } from 'viem';
+import type { LimitOrderPlan, SwapPlan } from './plans.js';
 
 const owner = privateKeyToAccount(generatePrivateKey());
 const stranger = privateKeyToAccount(generatePrivateKey());
@@ -59,7 +60,7 @@ describe('DEX capability and wallet boundaries', () => {
   it('uses existing fee router and actual shared routing; prevents arbitrary venues, tokens and slippage', async () => {
     const f = fixture();
     const prepared = await f.service.tool('prepare_swap', swap, credential) as { id: string };
-    const plan = f.store.get(prepared.id);
+    const plan = f.store.get(prepared.id) as SwapPlan;
     expect(plan.summary.interfaceFeeAmount).toBe('25000000000000');
     expect(plan.summary.netSellAmount).toBe('9975000000000000');
     expect(plan.calls.at(-1)?.to).toBe(swapFeeRouterFor(8453));
@@ -179,6 +180,112 @@ describe('DEX capability and wallet boundaries', () => {
     const f = fixture();
     const res = await f.app.request('http://localhost:8790/api/agents/tools/get_token', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` }, body: '{\\"token\\":' });
     expect(res.status).toBe(400);
+  });
+  it('prices tokens from small probe quotes and reports mark and sale values separately', async () => {
+    const f = fixture();
+    // Every V3 venue quotes 100 USDC (1e8) whatever the amount: the 0.001 ETH probe is already
+    // over $1, so the unit price is 100 / 0.001 = 100000, and selling 2 ETH still returns only 100.
+    const out = await f.service.tool('get_prices', { tokens: [{ token: 'ETH', amount: '2000000000000000000' }, { token: 'USDC', amount: '5000000' }] }, credential) as { prices: Array<Record<string, unknown>>; totalMarkValueUsd: string; totalSaleValueUsd: string; unpriced: string[] };
+    expect(f.access.check).toHaveBeenCalledWith(credential, { scope: 'dex:quote', action: 'get_prices', consume: true });
+    expect(out.prices[0]).toMatchObject({ unitPriceUsd: '100000', markValueUsd: '200000', saleValueUsd: '100' });
+    expect(out.prices[1]).toMatchObject({ unitPriceUsd: '1', markValueUsd: '5', saleValueUsd: '5' });
+    expect(out).toMatchObject({ totalMarkValueUsd: '200005', totalSaleValueUsd: '105', unpriced: [] });
+    expect(out.prices[0]).not.toHaveProperty('markE18');
+    await expect(f.service.tool('get_prices', { tokens: [] }, credential)).rejects.toThrow();
+  });
+  it('reports staking and LP positions under portfolio:read and flags failed reads as incomplete', async () => {
+    const f = fixture();
+    f.client.multicall.mockImplementation(async ({ contracts }: { contracts: Array<{ functionName: string }> }) => contracts.map(() => ({ status: 'failure' })) as never);
+    const out = await f.service.tool('get_positions', { wallet: owner.address }, credential) as { staking: unknown[]; liquidity: unknown[]; proStaking: unknown; complete: boolean };
+    expect(f.access.check).toHaveBeenCalledWith(credential, { scope: 'portfolio:read', action: 'get_positions', consume: true });
+    expect(out).toMatchObject({ staking: [], liquidity: [], proStaking: null, complete: false });
+  });
+  it('reads MEV status under mev:read, newest entries first, without needing the Base RPC', async () => {
+    const f = fixture();
+    const recent = Array.from({ length: 12 }, (_, i) => ({ t: `2026-12-0${(i % 9) + 1}T00:00:0${i % 10}Z`, block: String(i) }));
+    const hostFetch = vi.fn(async () => new Response(JSON.stringify({ updatedAt: new Date().toISOString(), healthy: 12, total: 12, recent })));
+    vi.stubGlobal('fetch', hostFetch);
+    try {
+      const out = await f.service.tool('get_mev_status', {}, credential) as { bot: string; stale: boolean; summary: { healthy: number; recent: unknown[] } };
+      expect(f.access.check).toHaveBeenCalledWith(credential, { scope: 'mev:read', action: 'get_mev_status', consume: true });
+      expect(hostFetch).toHaveBeenCalledWith('https://dex.lumsian.com/api/mev/authority/summary', expect.objectContaining({ redirect: 'error' }));
+      expect(f.client.getChainId).not.toHaveBeenCalled();
+      expect(out).toMatchObject({ bot: 'overview', stale: false, summary: { healthy: 12 } });
+      expect(out.summary.recent).toHaveLength(6);
+      expect(out.summary.recent[0]).toMatchObject({ t: '2026-12-09T00:00:08Z' });
+      expect(out.summary.recent[5]).toBe('… 7 more older entries omitted');
+      await expect(f.service.tool('get_mev_status', { bot: 'not-a-bot' }, credential)).rejects.toThrow();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('prepares a CoW limit order and records only the exact signed order CoW accepted', async () => {
+    const f = fixture();
+    const big = 10n ** 30n;
+    f.client.readContract.mockImplementation((async ({ functionName }: { functionName: string }) => (functionName === 'allowance' || functionName === 'balanceOf' ? big : 0n)) as never);
+    await expect(f.service.tool('prepare_limit_order', { wallet: owner.address, sellToken: 'ETH', buyToken: 'USDC', sellAmount: '1000', limitPrice: '2000' }, credential)).rejects.toThrow(/WETH/);
+    const prepared = await f.service.tool('prepare_limit_order', { wallet: owner.address, sellToken: 'WETH', buyToken: 'USDC', sellAmount: '1000000000000000000', limitPrice: '2000.5', expiryHours: 48 }, credential) as { id: string; kind: string; calls: unknown[]; reviewUrl: string; order: { buyAmount: string; receiver: string } };
+    expect(f.access.check).toHaveBeenCalledWith(credential, { scope: 'dex:prepare', action: 'prepare_limit_order', consume: true });
+    expect(prepared).toMatchObject({ kind: 'limit_order', calls: [], order: { buyAmount: '2000500000', receiver: owner.address } });
+    expect(prepared.reviewUrl).toMatch(/\/agents\/review-order\//);
+    const sign = async () => { const { message } = f.store.challenge(f.store.get(prepared.id), owner.address, 'http://localhost:5173'); return { wallet: owner.address, message, signature: await owner.signMessage({ message }) }; };
+    await f.service.validate(prepared.id, await sign());
+    const plan = f.store.get(prepared.id) as LimitOrderPlan;
+    const uid = f.service.orderUid(plan);
+    expect(uid).toHaveLength(2 + 112);
+    expect(uid.endsWith(plan.order.validTo.toString(16).padStart(8, '0'))).toBe(true);
+    const cow = vi.fn(async () => new Response('{}', { status: 200 }));
+    await expect(f.service.recordOrder(prepared.id, { ...(await sign()), orderUid: `0x${'1'.repeat(112)}` }, cow)).rejects.toThrow('Order does not match the approved plan');
+    expect(cow).not.toHaveBeenCalled();
+    await expect(f.service.recordOrder(prepared.id, { ...(await sign()), orderUid: uid }, vi.fn(async () => new Response('', { status: 404 })))).rejects.toThrow('not accepted');
+    const recorded = await f.service.recordOrder(prepared.id, { ...(await sign()), orderUid: uid }, cow) as { status: string; orderUid: string; cowOrderUrl: string };
+    expect(cow).toHaveBeenCalledWith(`https://api.cow.fi/base/api/v1/orders/${uid}`, expect.anything());
+    expect(recorded).toMatchObject({ status: 'submitted', orderUid: uid });
+    expect(recorded.cowOrderUrl).toContain(uid);
+  });
+  it('reports arbitrage execution and diagnoses Base submissions the executor guard skipped', async () => {
+    const f = fixture();
+    const tx = `0x${'a'.repeat(64)}` as Hex;
+    const summary = { updatedAt: new Date().toISOString(), chains: [{ chain: 'base', mode: 'live', lastBlockAt: new Date().toISOString(),
+      execution: { attempts: 118, reverted: 115, landed: 3, notIncluded: 0, realizedLossWei: '779256364949044' },
+      risk: { paused: false, dailyLossLimitWei: '0', realizedLossWei: '0', consecutiveFailures: 0, maxConsecutiveFailures: 1000 },
+      submissions: [{ t: '2026-12-07T15:35:54Z', block: '100', tx, status: 'reverted', pair: 'WETH/USDC' }] }] };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(summary)));
+    f.client.getTransaction.mockResolvedValue({ from: owner.address, to: owner.address, value: 0n, input: '0x', gas: 400000n } as never);
+    f.client.getTransactionReceipt.mockResolvedValue({ status: 'success', blockNumber: 111n, transactionIndex: 84, gasUsed: 31000n, effectiveGasPrice: 10n,
+      logs: [{ address: '0x52fd2973b490a2c810e090967501f1effea3eae6', topics: ['0x9cc71d794f23c2c14975cbf69fb36d5e2c347cd8a8eab5f190a88ed44259686c', `0x${'0'.repeat(24)}833589fcd6edb6e08f4c7c32d4f71b54bda02913`, `0x${'0'.repeat(63)}1`], data: `0x${(111).toString(16).padStart(64, '0')}` }] } as never);
+    try {
+      const out = await f.service.tool('get_arb_execution', { part: 'base', diagnose: true }, credential) as unknown as { parts: { base: { lifetime: Record<string, unknown>; guardrails: Record<string, unknown> } }; baseDiagnosis: { outcomes: Record<string, number>; transactions: Array<Record<string, unknown>> } };
+      expect(f.access.check).toHaveBeenCalledWith(credential, { scope: 'mev:read', action: 'get_arb_execution', consume: true });
+      expect(out.parts.base.lifetime).toMatchObject({ revertRate: '97.5%', realizedLossEth: '0.000779256364949044' });
+      expect(out.parts.base.guardrails).toMatchObject({ dailyLossLimit: 'disabled (0 = no daily loss limit)', consecutiveFailureLimit: '0 of 1000' });
+      expect(out.baseDiagnosis.outcomes).toEqual({ 'skipped: Expired': 1 });
+      expect(out.baseDiagnosis.transactions[0]).toMatchObject({ botStatus: 'reverted', onChain: 'success', blocksLate: 11, feePaidEth: '0.00000000000031' });
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('replays an on-chain revert on the previous block to tell a lost race from a bad trade', async () => {
+    const f = fixture();
+    f.client.getTransaction.mockResolvedValue({ from: owner.address, to: owner.address, value: 0n, input: '0x1234', gas: 300000n } as never);
+    f.client.getTransactionReceipt.mockResolvedValue({ status: 'reverted', blockNumber: 50n, transactionIndex: 3, gasUsed: 90000n, effectiveGasPrice: 1n, logs: [] } as never);
+    f.client.call.mockResolvedValueOnce({ data: '0x' });
+    const raced = await f.service.tool('get_transaction', { hash: `0x${'b'.repeat(64)}` }, credential) as { revertDiagnosis: Record<string, unknown> };
+    expect(raced.revertDiagnosis).toMatchObject({ replayedAtBlock: 49n, replay: 'succeeded' });
+    expect(f.client.call).toHaveBeenLastCalledWith(expect.objectContaining({ blockNumber: 49n, data: '0x1234' }));
+    f.client.call.mockRejectedValueOnce(Object.assign(new Error('execution reverted'), { cause: { reason: 'Too little received' } }));
+    const bad = await f.service.tool('get_transaction', { hash: `0x${'b'.repeat(64)}` }, credential) as { revertDiagnosis: Record<string, unknown> };
+    expect(bad.revertDiagnosis).toMatchObject({ replay: 'reverted', reason: 'Too little received' });
+  });
+  it('prepares a Tier 2 change as a signing link and never calls the control endpoint', async () => {
+    const f = fixture();
+    const hostFetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ chains: [{ chain: 'base', tier2: { enabled: true, authorityEnabled: false, eligible: false, reason: 'burn-in', agreementRate: 0.5, samples: 10 } }] }));
+    vi.stubGlobal('fetch', hostFetch);
+    try {
+      const out = await f.service.tool('prepare_mev_tier2', { enabled: true }, credential) as Record<string, unknown>;
+      expect(f.access.check).toHaveBeenCalledWith(credential, { scope: 'mev:control', action: 'prepare_mev_tier2', consume: true });
+      expect(hostFetch).toHaveBeenCalledTimes(1);
+      expect(hostFetch.mock.calls[0]![0]).toBe('https://dex.lumsian.com/api/mev/arb/summary');
+      expect(hostFetch.mock.calls[0]![1]).not.toHaveProperty('method');
+      expect(out).toMatchObject({ currentlyEnabled: false, alreadyInRequestedState: false, reviewUrl: 'http://localhost:5173/mev?tier2=on' });
+      expect(out.warning).toMatch(/burn-in/);
+    } finally { vi.unstubAllGlobals(); }
   });
   it('returns assistant replies whose tool results contain bigint values', async () => {
     const f = fixture();

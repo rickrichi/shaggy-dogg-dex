@@ -129,9 +129,11 @@ export default function Agents() {
                 <tbody>
                   {[
                     ["chain:read", "Token and transaction lookups"],
-                    ["portfolio:read", "Supported token balances"],
-                    ["dex:quote", "Venue comparison"],
-                    ["dex:prepare", "Unsigned swap plans"],
+                    ["portfolio:read", "Token balances, staking and LP positions"],
+                    ["dex:quote", "Venue comparison and USD prices"],
+                    ["dex:prepare", "Unsigned swap plans and limit orders"],
+                    ["mev:read", "MEV bot status and arbitrage execution reports"],
+                    ["mev:control", "Prepare a Tier 2 change for the owner wallet to sign"],
                   ].map(([scope, desc]) => (
                     <tr key={scope} className="border-t border-purple-100">
                       <td className="p-3 font-mono text-xs">{scope}</td>
@@ -316,7 +318,14 @@ export default function Agents() {
                   {
                     audience: "https://dex.lumsian.com/api/agents/mcp",
                     label: "Lumsian DEX",
-                    scopes: ["chain:read", "portfolio:read", "dex:quote", "dex:prepare"],
+                    scopes: [
+                      "chain:read",
+                      "portfolio:read",
+                      "dex:quote",
+                      "dex:prepare",
+                      "mev:read",
+                      "mev:control",
+                    ],
                     networks: [8453],
                     introspectionSecret: "<generated secret of at least 32 characters>",
                   },

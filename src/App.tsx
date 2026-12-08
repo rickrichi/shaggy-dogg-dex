@@ -41,6 +41,7 @@ const NotFound = lazy(() => import("./pages/NotFound"));
 const Agents = lazy(() => import("./pages/Agents"));
 const AgentAssistant = lazy(() => import("./pages/AgentAssistant"));
 const AgentReview = lazy(() => import("./pages/AgentReview"));
+const AgentOrderReview = lazy(() => import("./pages/AgentOrderReview"));
 
 // Optional (dev only): React Query Devtools
 const ReactQueryDevtools = import.meta.env.DEV
@@ -257,6 +258,7 @@ export const AppRoutes = (): JSX.Element => (
         <Route path="/agents" element={<Agents />} />
         <Route path="/agents/assistant" element={<AgentAssistant />} />
         <Route path="/agents/review/:planId" element={<AgentReview />} />
+        <Route path="/agents/review-order/:planId" element={<AgentOrderReview />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
 
@@ -315,7 +317,10 @@ const App = (): JSX.Element => {
 
         {/* Keep diagnostics in page flow so they cannot cover wallet or deployment actions. */}
         {import.meta.env.DEV && (
-          <aside aria-label="API diagnostics" className="mx-auto max-w-7xl px-4 pb-4 sm:px-6 lg:px-8">
+          <aside
+            aria-label="API diagnostics"
+            className="mx-auto max-w-7xl px-4 pb-4 sm:px-6 lg:px-8"
+          >
             <ApiDiagnostic />
           </aside>
         )}

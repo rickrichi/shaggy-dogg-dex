@@ -72,6 +72,7 @@ export function createAgentApp(service: DexCapabilities) {
   });
   app.post('/api/agents/plans/:id/validate', async c => c.body(json(await service.validate(c.req.param('id'), reviewSchema.parse(await c.req.json()))), 200, { 'content-type': 'application/json' }));
   app.post('/api/agents/plans/:id/receipt', async c => c.body(json(await service.receipt(c.req.param('id'), reviewSchema.extend({ hash: z.custom<`0x${string}`>(v => typeof v === 'string' && /^0x[0-9a-fA-F]{64}$/.test(v)) }).parse(await c.req.json()))), 200, { 'content-type': 'application/json' }));
+  app.post('/api/agents/plans/:id/order', async c => c.body(json(await service.recordOrder(c.req.param('id'), reviewSchema.extend({ orderUid: z.custom<`0x${string}`>(v => typeof v === 'string' && /^0x[0-9a-fA-F]{112}$/.test(v)) }).parse(await c.req.json()))), 200, { 'content-type': 'application/json' }));
   app.post('/api/agents/mcp', async c => {
     const token = credential(c.req.header('authorization'));
     const grant = await service.access.check(token);

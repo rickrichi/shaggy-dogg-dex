@@ -16,6 +16,8 @@ export const configSchema = z.object({
   AGENTS_INTROSPECTION_SECRET: z.string().min(32),
   GOLDEN_FLEAS_API_KEY: z.string().min(20),
   GOLDEN_FLEAS_RPC_BASE: endpoint.default('https://rpc.lumsian.com/api/v1'),
+  // Public MEV summaries (the /mev page's source) for get_mev_status.
+  AGENTS_MEV_URL: endpoint.default('https://dex.lumsian.com/api/mev'),
   AGENTS_DB_PATH: z.string().default('data/agents.sqlite'),
   AGENTS_ALLOWED_ORIGINS: z.string().default('http://localhost:5173,http://localhost:8790'),
   // Natural-language assistant providers. Each is offered when its server-only key (and model) is set.

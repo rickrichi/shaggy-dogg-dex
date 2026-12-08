@@ -55,8 +55,8 @@ export function AgentRequirements({ providers }: AgentRequirementsProps) {
           </a>
           , create a connection for the Lumsian DEX on Base and grant the scopes you need:{" "}
           <code>chain:read</code>, <code>portfolio:read</code>, <code>dex:quote</code> and, to
-          prepare swaps, <code>dex:prepare</code>. Copy the <code>lag_…</code> credential; it is
-          shown only once.
+          prepare swaps and limit orders, <code>dex:prepare</code>. Copy the <code>lag_…</code>{" "}
+          credential; it is shown only once.
         </li>
         <li>
           <strong>A Base wallet, only to trade.</strong> Looking up tokens, balances and quotes

@@ -7,6 +7,7 @@ export interface AgentToken {
 }
 export interface AgentPlan {
   id: string;
+  kind?: "swap" | "limit_order";
   wallet: Address;
   chainId: number;
   expiresAt: string;
@@ -27,6 +28,62 @@ export interface AgentPlan {
   calls: Array<{ to: Address; data: Hex; value: string; kind: "approval" | "swap" }>;
   simulation: { ok: boolean; reason?: string };
   transactionHashes: Hex[];
+}
+/** A CoW Protocol limit order prepared by an agent: approvals, then one EIP-712 order signature. */
+export interface AgentOrderPlan {
+  id: string;
+  kind: "limit_order";
+  wallet: Address;
+  chainId: number;
+  expiresAt: string;
+  status: "prepared" | "submitted";
+  summary: {
+    sellToken: AgentToken;
+    buyToken: AgentToken;
+    sellAmount: string;
+    minimumBuyAmount: string;
+    limitPrice: string;
+    marketAmountOut: string | null;
+    validTo: number;
+    partnerFeeBps: number;
+    spender: Address;
+    settlement: Address;
+  };
+  order: {
+    sellToken: Address;
+    buyToken: Address;
+    receiver: Address;
+    sellAmount: string;
+    buyAmount: string;
+    validTo: number;
+    appData: Hex;
+    feeAmount: string;
+    kind: "sell";
+    partiallyFillable: boolean;
+    sellTokenBalance: "erc20";
+    buyTokenBalance: "erc20";
+  };
+  orderUid?: Hex;
+  calls: Array<{ to: Address; data: Hex; value: string; kind: "approval" | "swap" }>;
+  simulation: { ok: boolean; reason?: string };
+  transactionHashes: Hex[];
+}
+
+/** Like reviewBlocker, but the last step of an order plan is a signature, not a call. */
+export function orderBlocker(
+  plan: AgentOrderPlan,
+  wallet: string | undefined,
+  chainId: number,
+  now = Date.now()
+): string | null {
+  if (!wallet) return "Connect the wallet named in this plan.";
+  if (wallet.toLowerCase() !== plan.wallet.toLowerCase())
+    return "This plan belongs to another wallet.";
+  if (chainId !== plan.chainId) return "Switch to Base to review this order.";
+  if (plan.status === "submitted") return "This order has been submitted.";
+  if (!Number.isFinite(Date.parse(plan.expiresAt)) || Date.parse(plan.expiresAt) <= now)
+    return "This plan has expired. Ask the agent to prepare a new order.";
+  return null;
 }
 export interface AgentCapability {
   name: string;
