@@ -162,7 +162,13 @@ and each venue's price impact is measured against that venue's own factory and p
 liquidity at an off-market tick can return a numerically valid quote without reverting. When at least
 **three** independent venues return positive quotes for a trade, the router computes the cross-venue
 median of each venue's best output and excludes any venue whose best quote deviates from that median
-by more than **35% (`MAX_QUOTE_DEVIATION_BPS = 3,500`)** before selecting or displaying routes.
+by more than **35% (`MAX_QUOTE_DEVIATION_BPS = 3,500`)** before selecting or displaying routes. When
+that check excludes a venue, the same routes are re-quoted at the same block with a probe of 1/1000 of
+the amount, so trade size is not mistaken for mispricing: on a large trade, thin venues return little
+and a deep venue at the market price would otherwise look like the outlier. The venue is then
+excluded only if its probe price deviates more than 35% from the median probe price, or its trade-size
+output pays more than 35% above that median price. If the probe call fails, fewer than three venues
+answer it, or its median output is under 10,000 base units, the trade-size decision stands.
 
 By default (**Best price (automatic)**), the highest quoted output among admitted candidates is
 selected. Users can also select a specific venue from the **Route** selector or the **Quotes for your
