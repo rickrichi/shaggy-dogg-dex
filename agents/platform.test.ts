@@ -167,6 +167,13 @@ describe('DEX capability and wallet boundaries', () => {
     for (const k of ['AGENTS_OPENAI_API_KEY', 'AGENTS_OPENAI_MODEL', 'AGENTS_GEMINI_API_KEY', 'AGENTS_GEMINI_MODEL'] as const) delete f.service.config[k];
     await expect(runAssistant(f.service, credential, { messages: [{ role: 'user', content: 'hi' }] }, model)).rejects.toMatchObject({ status: 503 });
   });
+  it('treats blank provider lines in the env file as not configured', () => {
+    const parsed = configSchema.parse({ AGENTS_INTROSPECTION_SECRET: 's'.repeat(32), GOLDEN_FLEAS_API_KEY: 'gf_live_test_only_credential', AGENTS_ANTHROPIC_API_KEY: '', AGENTS_ANTHROPIC_MODEL: '', AGENTS_OPENAI_API_KEY: ' ', AGENTS_OPENAI_MODEL: 'openai-test-model', AGENTS_GEMINI_API_KEY: '', AGENTS_MODEL_URL: '' });
+    expect(parsed.AGENTS_ANTHROPIC_API_KEY).toBeUndefined();
+    expect(parsed.AGENTS_ANTHROPIC_MODEL).toBe('claude-opus-5-5');
+    expect(parsed.AGENTS_OPENAI_API_KEY).toBeUndefined();
+    expect(parsed.AGENTS_MODEL_URL).toBeUndefined();
+  });
   it('lists configured providers without exposing keys', async () => {
     const f = fixture();
     Object.assign(f.service.config, { AGENTS_ANTHROPIC_API_KEY: 'secret-a', AGENTS_GEMINI_API_KEY: 'secret-g', AGENTS_GEMINI_MODEL: 'gemini-test-model' });
