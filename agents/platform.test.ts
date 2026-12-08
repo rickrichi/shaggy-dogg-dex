@@ -180,6 +180,27 @@ describe('DEX capability and wallet boundaries', () => {
     const res = await f.app.request('http://localhost:8790/api/agents/tools/get_token', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` }, body: '{\\"token\\":' });
     expect(res.status).toBe(400);
   });
+  it('returns assistant replies whose tool results contain bigint values', async () => {
+    const f = fixture();
+    Object.assign(f.service.config, { AGENTS_OPENAI_API_KEY: 'openai-test-key', AGENTS_OPENAI_MODEL: 'openai-test-model' });
+    const replies = [
+      { choices: [{ message: { content: null, tool_calls: [{ id: 'call-1', function: { name: 'get_portfolio', arguments: JSON.stringify({ wallet: owner.address }) } }] } }] },
+      { choices: [{ message: { content: 'You hold 1 ETH.' } }] },
+    ];
+    const modelFetch = vi.fn(async () => Response.json(replies.shift()));
+    vi.stubGlobal('fetch', modelFetch);
+    try {
+      const res = await f.app.fetch(new Request('http://localhost:8790/api/agents/assistant', { method: 'POST', headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'What is in my wallet?' }], wallet: owner.address, provider: 'chatgpt' }) }));
+      expect(res.status).toBe(200);
+      const body = await res.json() as { message: string; results: Array<{ tool: string; data: { blockNumber: string } }> };
+      expect(body.message).toBe('You hold 1 ETH.');
+      expect(body.results[0]).toMatchObject({ tool: 'get_portfolio', data: { blockNumber: '100' } });
+      expect(modelFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      for (const k of ['AGENTS_OPENAI_API_KEY', 'AGENTS_OPENAI_MODEL'] as const) delete f.service.config[k];
+    }
+  });
   it('sends reasoning_effort "none" to ChatGPT unless the env line is blank', () => {
     const base = { AGENTS_INTROSPECTION_SECRET: 's'.repeat(32), GOLDEN_FLEAS_API_KEY: 'gf_live_test_only_credential' };
     expect(configSchema.parse(base).AGENTS_OPENAI_REASONING_EFFORT).toBe('none');

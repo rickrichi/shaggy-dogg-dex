@@ -45,6 +45,8 @@ export function createAgentApp(service: DexCapabilities) {
     // Malformed JSON bodies (SyntaxError from c.req.json) are client errors, not outages.
     const invalid = error instanceof z.ZodError || error instanceof SyntaxError;
     const status = error instanceof AgentError ? error.status : invalid ? 400 : 503;
+    // Unexpected failures reach clients only as a generic 503, so record what actually failed.
+    if (!(error instanceof AgentError) && !invalid) console.error('agent service: unexpected error', `${error.name}: ${error.message}`);
     if (status === 401 || status === 403) c.header('WWW-Authenticate', `Bearer resource_metadata="${resourceMetadataUrl}"${status === 403 ? ', error="insufficient_scope"' : ''}`);
     return c.newResponse(json({ error: error instanceof AgentError ? error.message : invalid ? 'Invalid tool arguments or review request' : 'Capability temporarily unavailable' }), status as 400, { 'content-type': 'application/json' });
   });
@@ -54,7 +56,8 @@ export function createAgentApp(service: DexCapabilities) {
   app.get('/.well-known/oauth-protected-resource', c => c.json(metadata));
   app.get('/.well-known/oauth-protected-resource/api/agents/mcp', c => c.json(metadata));
   const credential = (header?: string) => header?.startsWith('Bearer ') ? header.slice(7) : '';
-  app.post('/api/agents/assistant', async c => c.json(await runAssistant(service, credential(c.req.header('authorization')), assistantInput.parse(await c.req.json()))));
+  // The reply carries raw tool results, which hold bigint values: serialize with json(), not c.json().
+  app.post('/api/agents/assistant', async c => c.newResponse(json(await runAssistant(service, credential(c.req.header('authorization')), assistantInput.parse(await c.req.json()))), 200, { 'content-type': 'application/json' }));
   app.post('/api/agents/tools/:name', async c => {
     const name = c.req.param('name');
     if (!Object.hasOwn(toolDefinitions, name)) throw new AgentError('Unknown tool', 404);
