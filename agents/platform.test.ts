@@ -157,7 +157,7 @@ describe('DEX capability and wallet boundaries', () => {
     await runAssistant(f.service, credential, { provider: 'chatgpt', messages: [{ role: 'user', content: 'hi' }] }, model);
     const [openaiUrl, openaiInit] = model.mock.calls[0] as unknown as [string, RequestInit];
     expect(openaiUrl).toBe('https://api.openai.com/v1/chat/completions');
-    expect(JSON.parse(String(openaiInit.body))).toMatchObject({ model: 'openai-test-model', max_completion_tokens: 1200 });
+    expect(JSON.parse(String(openaiInit.body))).toMatchObject({ model: 'openai-test-model', max_completion_tokens: 1200, reasoning_effort: 'none' });
     expect(openaiInit.headers).toMatchObject({ authorization: 'Bearer openai-test-key' });
     const gemini = await runAssistant(f.service, credential, { provider: 'gemini', messages: [{ role: 'user', content: 'hi' }] }, model);
     const [geminiUrl, geminiInit] = model.mock.calls[1] as unknown as [string, RequestInit];
@@ -179,6 +179,12 @@ describe('DEX capability and wallet boundaries', () => {
     const f = fixture();
     const res = await f.app.request('http://localhost:8790/api/agents/tools/get_token', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` }, body: '{\\"token\\":' });
     expect(res.status).toBe(400);
+  });
+  it('sends reasoning_effort "none" to ChatGPT unless the env line is blank', () => {
+    const base = { AGENTS_INTROSPECTION_SECRET: 's'.repeat(32), GOLDEN_FLEAS_API_KEY: 'gf_live_test_only_credential' };
+    expect(configSchema.parse(base).AGENTS_OPENAI_REASONING_EFFORT).toBe('none');
+    expect(configSchema.parse({ ...base, AGENTS_OPENAI_REASONING_EFFORT: '' }).AGENTS_OPENAI_REASONING_EFFORT).toBeUndefined();
+    expect(configSchema.parse({ ...base, AGENTS_OPENAI_REASONING_EFFORT: 'low' }).AGENTS_OPENAI_REASONING_EFFORT).toBe('low');
   });
   it('treats blank provider lines in the env file as not configured', () => {
     const parsed = configSchema.parse({ AGENTS_INTROSPECTION_SECRET: 's'.repeat(32), GOLDEN_FLEAS_API_KEY: 'gf_live_test_only_credential', AGENTS_ANTHROPIC_API_KEY: '', AGENTS_ANTHROPIC_MODEL: '', AGENTS_OPENAI_API_KEY: ' ', AGENTS_OPENAI_MODEL: 'openai-test-model', AGENTS_GEMINI_API_KEY: '', AGENTS_MODEL_URL: '' });

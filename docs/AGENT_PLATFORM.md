@@ -163,7 +163,7 @@ AGENTS_GEMINI_API_KEY=YOUR_SERVER_ONLY_GEMINI_KEY
 AGENTS_GEMINI_MODEL=YOUR_GEMINI_MODEL
 ```
 
-Any subset may be configured; the first configured (Claude, then ChatGPT, then Gemini) is the default. Keys are read only by the agent service and never reach the browser or `VITE_*` variables; `GET /api/agents/capabilities` lists provider names and models only. A fourth, optional choice is any tool-capable chat-completions-compatible server:
+ChatGPT requests send `reasoning_effort: "none"` by default, because OpenAI reasoning models (such as `gpt-5.6-terra`) accept function tools on chat completions only with that setting; set `AGENTS_OPENAI_REASONING_EFFORT=` blank for a model that rejects the parameter. Any subset may be configured; the first configured (Claude, then ChatGPT, then Gemini) is the default. Keys are read only by the agent service and never reach the browser or `VITE_*` variables; `GET /api/agents/capabilities` lists provider names and models only. A fourth, optional choice is any tool-capable chat-completions-compatible server:
 
 ```text
 AGENTS_MODEL_URL=https://YOUR_MODEL_SERVICE/v1/chat/completions

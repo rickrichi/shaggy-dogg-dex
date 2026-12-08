@@ -14,7 +14,7 @@ export const assistantInput = z.object({
   provider: z.enum(providerIds).optional(),
 }).strict();
 
-interface Provider { id: ProviderId; label: string; model: string; format: 'anthropic' | 'chat'; url: string; key?: string | undefined }
+interface Provider { id: ProviderId; label: string; model: string; format: 'anthropic' | 'chat'; url: string; key?: string | undefined; reasoningEffort?: string | undefined }
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
@@ -23,7 +23,7 @@ const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat
 export function configuredProviders(config: AgentConfig): Provider[] {
   const list: Provider[] = [];
   if (config.AGENTS_ANTHROPIC_API_KEY) list.push({ id: 'claude', label: 'Claude', model: config.AGENTS_ANTHROPIC_MODEL, format: 'anthropic', url: ANTHROPIC_URL, key: config.AGENTS_ANTHROPIC_API_KEY });
-  if (config.AGENTS_OPENAI_API_KEY && config.AGENTS_OPENAI_MODEL) list.push({ id: 'chatgpt', label: 'ChatGPT', model: config.AGENTS_OPENAI_MODEL, format: 'chat', url: OPENAI_URL, key: config.AGENTS_OPENAI_API_KEY });
+  if (config.AGENTS_OPENAI_API_KEY && config.AGENTS_OPENAI_MODEL) list.push({ id: 'chatgpt', label: 'ChatGPT', model: config.AGENTS_OPENAI_MODEL, format: 'chat', url: OPENAI_URL, key: config.AGENTS_OPENAI_API_KEY, reasoningEffort: config.AGENTS_OPENAI_REASONING_EFFORT });
   if (config.AGENTS_GEMINI_API_KEY && config.AGENTS_GEMINI_MODEL) list.push({ id: 'gemini', label: 'Gemini', model: config.AGENTS_GEMINI_MODEL, format: 'chat', url: GEMINI_URL, key: config.AGENTS_GEMINI_API_KEY });
   if (config.AGENTS_MODEL_URL && config.AGENTS_MODEL_NAME) list.push({ id: 'custom', label: 'Custom model', model: config.AGENTS_MODEL_NAME, format: 'chat', url: config.AGENTS_MODEL_URL, key: config.AGENTS_MODEL_API_KEY });
   return list;
@@ -78,7 +78,7 @@ function chatSession(provider: Provider, request: typeof fetch, system: string, 
   const messages: unknown[] = [{ role: 'system', content: system }, ...history];
   const tools = specs.map(s => ({ type: 'function', function: { name: s.name, description: s.description, parameters: portableSchema(s.schema, provider.id === 'gemini') } }));
   // OpenAI's current models take max_completion_tokens; other chat-completions servers take max_tokens.
-  const limit = provider.id === 'chatgpt' ? { max_completion_tokens: 1200 } : { max_tokens: 1200 };
+  const limit = provider.id === 'chatgpt' ? { max_completion_tokens: 1200, ...(provider.reasoningEffort ? { reasoning_effort: provider.reasoningEffort } : {}) } : { max_tokens: 1200 };
   interface Message { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> }
   let last: Message = {};
   return {

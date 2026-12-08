@@ -23,6 +23,9 @@ export const configSchema = z.object({
   AGENTS_ANTHROPIC_MODEL: z.preprocess(unset, z.string().min(1).default('claude-opus-5-5')),
   AGENTS_OPENAI_API_KEY: optionalText,
   AGENTS_OPENAI_MODEL: optionalText,
+  // OpenAI reasoning models only accept function tools on /v1/chat/completions with reasoning_effort
+  // "none". A blank line omits the parameter, for models that do not accept it.
+  AGENTS_OPENAI_REASONING_EFFORT: z.string().default('none').transform(v => (v.trim() === '' ? undefined : v.trim())),
   AGENTS_GEMINI_API_KEY: optionalText,
   AGENTS_GEMINI_MODEL: optionalText,
   // Optional fourth choice: any chat-completions-compatible server.
