@@ -87,28 +87,48 @@ describe("liquidation capture pipeline", () => {
 });
 
 describe("liquidation calculator", () => {
-  it("reproduces the manual's worked examples by default", () => {
+  it("defaults to the reference fixture and the manual's cost example", () => {
     render(<LiquidationCalculator />);
     expect(screen.getByText("0.97561")).toBeTruthy();
-    expect(screen.getByText("yes (HF < 1)")).toBeTruthy();
+    expect(screen.getByText("candidate")).toBeTruthy();
     expect(screen.getByText("EMERGENCY_REPAY_OR_ADD_COLLATERAL")).toBeTruthy();
     expect(screen.getByText("$15,333.33")).toBeTruthy();
     expect(screen.getByText("$23,000.00")).toBeTruthy();
-    expect(screen.getByText("$10,500.00")).toBeTruthy();
-    expect(screen.getByText("$340.00")).toBeTruthy();
-    expect(screen.getByText("execute")).toBeTruthy();
-    expect(screen.getByText("$90.00")).toBeTruthy();
+    expect(screen.getAllByText("$10,500.00")).toHaveLength(2);
+    expect(screen.getByText("$360.00")).toBeTruthy();
+    expect(screen.getByText("approve")).toBeTruthy();
+    expect(screen.getByText("passes offline risk gates; not execution authorization")).toBeTruthy();
+    expect(screen.getByText("$110.00")).toBeTruthy();
   });
 
-  it("recomputes as inputs change and shows a dash for invalid input", () => {
+  it("applies the monitor gate, haircut and risk gate as inputs change", () => {
     render(<LiquidationCalculator />);
-    fireEvent.change(screen.getByLabelText(/Debt value/), { target: { value: "50000" } });
-    expect(screen.getByText("1.60000")).toBeTruthy();
-    expect(screen.getByText("no")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Realization haircut/), { target: { value: "2" } });
+    expect(screen.getByText("$10,290.00")).toBeTruthy();
+    expect(screen.getByText("$150.00")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Gas G/), { target: { value: "300" } });
-    expect(screen.getByText("$85.00")).toBeTruthy();
     expect(screen.getByText("reject")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Gas G/), { target: { value: "" } });
-    expect(screen.getByText("Net profit Π").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("profit below threshold")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Repay cap/), { target: { value: "5000" } });
+    expect(screen.getByText("repay exceeds configured cap")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Snapshot age/), { target: { value: "5" } });
+    expect(screen.getByText("stale or future snapshot")).toBeTruthy();
+    expect(screen.getByText("Not a candidate, so nothing is simulated.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Snapshot age/), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText(/^Debt amount/), { target: { value: "50000" } });
+    expect(screen.getByText("1.60000")).toBeTruthy();
+    expect(screen.getByText("HF >= 1")).toBeTruthy();
+  });
+
+  it("adds collateral rows to the per-asset health factor", () => {
+    render(<LiquidationCalculator />);
+    fireEvent.click(screen.getByText("+ collateral"));
+    const amounts = screen.getAllByLabelText(/^Amount/);
+    const prices = screen.getAllByLabelText(/^Price/);
+    fireEvent.change(amounts[1]!, { target: { value: "2500" } });
+    fireEvent.change(prices[1]!, { target: { value: "1" } });
+    // (100,000 + 2,500) × 0.8 / 82,000
+    expect(screen.getByText("1.00000")).toBeTruthy();
+    expect(screen.getByText("HF >= 1")).toBeTruthy();
   });
 });
