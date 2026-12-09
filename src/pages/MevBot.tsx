@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CHAIN_CONFIG } from "@/config/chains/config";
 
+import { LiquidationCaptureCard } from "./LiquidationCapture";
 import MevArb from "./MevArb";
 
 import type { ReactNode } from "react";
@@ -88,6 +89,8 @@ export interface MevSummary {
     opportunities: number;
     viable: number;
     simFailed: number;
+    /** Why simulations failed (replay, revert, rate_limited…). Absent on older bot builds. */
+    simulationFailureReasons?: Record<string, number>;
     submissions: number;
     competitorLiquidations: number;
     competitorSeenByUs: number;
@@ -755,6 +758,8 @@ export default function MevBot() {
               hint={`${s.totals.competitorSeenByUs} we had flagged`}
             />
           </div>
+
+          <LiquidationCaptureCard summary={s} />
 
           <Card className="border-violet-200 bg-violet-50/40 dark:border-violet-900 dark:bg-violet-950/20">
             <CardContent className="flex flex-col gap-4 p-4 md:flex-row md:items-center md:justify-between">

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ARB_SUMMARY_PATH, type ArbSummary, fmtSigned } from "./MevArb";
+import { ARB_SUMMARY_PATH, type ArbSummary, fmtSigned, freshBest, sendsToShow } from "./MevArb";
 import MevBot, {
   AUTHORITY_SUMMARY_PATH,
   type AuthoritySummary,
@@ -456,7 +456,8 @@ describe("MEV bot page", () => {
     expect(await screen.findByText("Running")).toBeTruthy();
     expect(fetchMock.mock.calls.map((c) => c[0])).toContain(MEV_SUMMARY_PATH);
     expect(screen.getByText("Shadow — watches, never trades")).toBeTruthy();
-    expect(screen.getByText("88,476")).toBeTruthy();
+    // Shown in the stats row and again in the liquidation-capture pipeline.
+    expect(screen.getAllByText("88,476").length).toBeGreaterThan(0);
     expect(screen.getByText("WETH→wstETH")).toBeTruthy();
     expect(screen.getByText("WETH→USDC")).toBeTruthy();
     expect(screen.getByText("Settlement profit")).toBeTruthy();
@@ -687,6 +688,79 @@ describe("MEV bot page", () => {
     expect(screen.queryByRole("link", { name: /0xd877af27/ })).toBeNull();
     expect(screen.getByTitle(/Private transaction hash/)).toHaveTextContent("0xd877af27…");
     expect(screen.getByText(/this session: 1 errors \(0 RPC rate limits\)/)).toBeTruthy();
+  });
+
+  it("lists landed trades and the last 24 h of sends, and only counts stale misses", () => {
+    const now = Date.parse("2026-12-09T12:00:00Z");
+    const at = (h: number) => new Date(now - h * 3600_000).toISOString();
+    const send = (h: number, status: string, tx: string) => ({
+      t: at(h),
+      block: "1",
+      pair: "WETH/USDC",
+      tx,
+      quote: "USDC",
+      profitQuote: status === "landed" ? 1 : 0,
+      status,
+    });
+    const subs = [
+      send(43, "reverted", "0xold1"),
+      send(2, "reverted", "0xnew"),
+      send(90, "landed", "0xwin"),
+      send(44, "reverted", "0xold2"),
+    ];
+    const r = sendsToShow(subs, now);
+    expect(r.greatest.map((s) => s.tx)).toEqual(["0xwin"]);
+    expect(r.latest.map((s) => s.tx)).toEqual(["0xnew"]);
+    expect(r.hidden).toBe(2);
+    expect(r.lastAt).toBe(at(2));
+    expect(sendsToShow([send(43, "reverted", "0xa")], now)).toMatchObject({
+      latest: [],
+      hidden: 1,
+    });
+  });
+
+  it("shows the lifetime best only while it is fresh", () => {
+    const now = Date.parse("2026-12-09T12:00:00Z");
+    const row = (h: number, netEth: number) => ({
+      ...arb().chains[0]!.recent[0]!,
+      t: new Date(now - h * 3600_000).toISOString(),
+      netEth,
+    });
+    expect(freshBest({ best: row(2, 0.5), recent: [row(1, 0.1)] }, now)?.netEth).toBe(0.5);
+    expect(
+      freshBest({ best: row(48, 0.5), recent: [row(1, 0.1), row(0.5, 0.3), row(30, 0.9)] }, now)
+        ?.netEth
+    ).toBe(0.3);
+    expect(freshBest({ best: row(48, 0.5), recent: [] }, now)).toBeNull();
+  });
+
+  it("hides stale misses on the page and says when the last send was", async () => {
+    const data = arb();
+    const chain = data.chains[0]!;
+    chain.submissions = [
+      {
+        t: new Date(Date.now() - 43 * 3600_000).toISOString(),
+        block: "1",
+        pair: "WETH/USDC",
+        tx: "0xf24619cf849c1af311c14b52fe7d364e1be460689cd8f8b8e74ec38ae8815027",
+        quote: "USDC",
+        profitQuote: 0,
+        status: "reverted",
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      byUrl(
+        () => new Response(JSON.stringify(summary())),
+        () => new Response(JSON.stringify(data))
+      )
+    );
+    renderPage();
+    expect(
+      await screen.findByText(/Nothing sent in the last 24 h \(last send 43 h ago\)/)
+    ).toBeTruthy();
+    expect(screen.getByText("1 older send that did not land is not listed.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /0xf24619cf/ })).toBeNull();
   });
 
   it("formats signed amounts", () => {
@@ -929,7 +1003,13 @@ describe("MEV-Share backrun card", () => {
         proposedRoutes: { private: 3, public: 1 },
         selectedRoutes: { private: 3, skip: 1 },
         observedRates: {
-          private: { settledTransactions: 3, landed: 2, reverted: 0, winRate: 2 / 3, revertRate: 0 },
+          private: {
+            settledTransactions: 3,
+            landed: 2,
+            reverted: 0,
+            winRate: 2 / 3,
+            revertRate: 0,
+          },
         },
         outcomes: { landed: 2, "not included": 1 },
         missDiagnoses: { pool_activity_before_prerequisite: 2, higher_paying_same_route: 1 },
@@ -1004,7 +1084,9 @@ describe("MEV-Share backrun card", () => {
     expect(screen.getByText(/Ethereum routing & rollout measurement/)).toBeTruthy();
     expect(screen.getByText(/Net \/ eligible: 0.0010 ETH/)).toBeTruthy();
     expect(screen.getByText(/Miss diagnoses \(bid-tuning filter\):/)).toBeTruthy();
-    expect(screen.getAllByText(/verified same-route outbid \(trains Tier 3\)/).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/verified same-route outbid \(trains Tier 3\)/).length
+    ).toBeGreaterThan(0);
     expect(screen.getAllByText(/pool moved before prerequisite swap/).length).toBeGreaterThan(0);
   });
 });

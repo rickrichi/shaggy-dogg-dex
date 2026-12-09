@@ -810,9 +810,65 @@ const ago = (iso: string | null, now: number) => {
       : `${Math.round(s / 3600)} h ago`;
 };
 
+/** Sends and simulations older than this are history, not news: summarised, not listed. */
+export const FRESH_MS = 24 * 3600_000;
+type Submission = ChainSummary["submissions"][number];
+
+/**
+ * The sends worth showing: every landed trade (the greatest, any age, newest first, at most 5),
+ * then the last 24 h of other sends newest first. Older misses are only counted.
+ */
+export function sendsToShow(subs: Submission[], now: number) {
+  const age = (s: Submission) => now - Date.parse(s.t);
+  const newestFirst = [...subs].sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
+  const greatest = newestFirst.filter((s) => s.status === "landed").slice(0, 5);
+  const latest = newestFirst.filter((s) => s.status !== "landed" && age(s) < FRESH_MS);
+  return {
+    greatest,
+    latest,
+    hidden: subs.length - greatest.length - latest.length,
+    lastAt: newestFirst[0]?.t ?? null,
+  };
+}
+
+/** The lifetime best while it is fresh; otherwise the best net of the last 24 h of checks. */
+export function freshBest(c: Pick<ChainSummary, "best" | "recent">, now: number): ArbRow | null {
+  const fresh = (r: ArbRow) => now - Date.parse(r.t) < FRESH_MS;
+  if (c.best && fresh(c.best)) return c.best;
+  return [...c.recent].filter(fresh).sort((a, b) => b.netEth - a.netEth)[0] ?? null;
+}
+
+function SendItem({ s, now, ex }: { s: Submission; now: number; ex: string }) {
+  return (
+    <li className="flex flex-wrap items-center gap-2">
+      {ago(s.t, now)} · {s.pair} · {s.status}
+      {s.status === "landed" ? ` · +${s.profitQuote} ${s.quote}` : ""}
+      {s.tx && (s.status === "landed" || s.status === "reverted") ? (
+        <a
+          className="inline-flex items-center gap-1 underline"
+          href={`${ex}/tx/${s.tx}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {s.tx.slice(0, 10)}… <ExternalLink className="size-3" />
+        </a>
+      ) : s.tx ? (
+        <code
+          className="text-xs"
+          title="Private transaction hash; it will not exist on a block explorer unless included"
+        >
+          {s.tx.slice(0, 10)}…
+        </code>
+      ) : null}
+    </li>
+  );
+}
+
 function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
   const live = !!c.lastBlockAt && now - Date.parse(c.lastBlockAt) < STALE_MS;
   const ex = EXPLORER[c.chain] ?? "https://etherscan.io";
+  const sends = sendsToShow(c.submissions, now);
+  const best = freshBest(c, now);
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -927,13 +983,15 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
           </table>
         </div>
 
-        {c.best ? (
+        {best ? (
           <div className="rounded-md border p-3">
-            <div className="mb-1 text-xs text-muted-foreground">Best simulated so far</div>
-            {c.best.pair}: buy on {c.best.buy}, sell on {c.best.sell},{" "}
-            {c.best.amountIn.toPrecision(4)} {c.best.quote} in →{" "}
-            {fmtSigned(c.best.profitQuote, c.best.quote)} · gas {fmtSigned(c.best.gasEth, "ETH")} ·
-            net <strong>{fmtSigned(c.best.netEth, "ETH")}</strong> · {c.best.decision}
+            <div className="mb-1 text-xs text-muted-foreground">
+              Best simulated in the last 24 h · {ago(best.t, now)}
+            </div>
+            {best.pair}: buy on {best.buy}, sell on {best.sell}, {best.amountIn.toPrecision(4)}{" "}
+            {best.quote} in → {fmtSigned(best.profitQuote, best.quote)} · gas{" "}
+            {fmtSigned(best.gasEth, "ETH")} · net <strong>{fmtSigned(best.netEth, "ETH")}</strong> ·{" "}
+            {best.decision}
           </div>
         ) : null}
 
@@ -990,34 +1048,39 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
         )}
 
         {c.submissions.length ? (
-          <div>
-            <div className="mb-1 text-xs text-muted-foreground">Transactions sent</div>
-            <ul className="space-y-1">
-              {c.submissions.map((s) => (
-                <li key={s.tx ?? s.t} className="flex flex-wrap items-center gap-2">
-                  {ago(s.t, now)} · {s.pair} · {s.status}
-                  {s.status === "landed" ? ` · +${s.profitQuote} ${s.quote}` : ""}
-                  {s.tx && (s.status === "landed" || s.status === "reverted") ? (
-                    <a
-                      className="inline-flex items-center gap-1 underline"
-                      href={`${ex}/tx/${s.tx}`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {s.tx.slice(0, 10)}… <ExternalLink className="size-3" />
-                    </a>
-                  ) : s.tx ? (
-                    <code
-                      className="text-xs"
-                      title="Private transaction hash; it will not exist on a block explorer unless included"
-                    >
-                      {s.tx.slice(0, 10)}…
-                    </code>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-1 text-xs text-muted-foreground">
+          <div className="space-y-2">
+            {sends.greatest.length ? (
+              <div>
+                <div className="mb-1 text-xs text-muted-foreground">Landed trades</div>
+                <ul className="space-y-1">
+                  {sends.greatest.map((s) => (
+                    <SendItem key={s.tx ?? s.t} s={s} now={now} ex={ex} />
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <div>
+              <div className="mb-1 text-xs text-muted-foreground">Sent in the last 24 h</div>
+              {sends.latest.length ? (
+                <ul className="space-y-1">
+                  {sends.latest.map((s) => (
+                    <SendItem key={s.tx ?? s.t} s={s} now={now} ex={ex} />
+                  ))}
+                </ul>
+              ) : (
+                <div className="text-muted-foreground">
+                  Nothing sent in the last 24 h (last send {ago(sends.lastAt, now)}).
+                </div>
+              )}
+              {sends.hidden > 0 ? (
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {sends.hidden === 1
+                    ? "1 older send that did not land is not listed."
+                    : `${sends.hidden} older sends that did not land are not listed.`}
+                </div>
+              ) : null}
+            </div>
+            <div className="text-xs text-muted-foreground">
               Private submissions marked not included were never placed on-chain, so block explorers
               will not have a transaction page for them.
             </div>
