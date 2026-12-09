@@ -14,6 +14,7 @@ import {
   type OperatorGasStatus,
   RevenueCard,
 } from "@/components/mev/PlatformInsights";
+import { RouteSizingCard } from "@/components/mev/RouteSizing";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -1659,6 +1660,7 @@ export default function MevArb({ now }: { now: number }) {
       {q.data ? (
         <div className="grid grid-cols-1 gap-4">
           <ArbitrageMathCard insights={q.data.insights} rows={engineRows(q.data)} />
+          <RouteSizingCard />
           <EquityFunnelCard insights={q.data.insights} rows={engineRows(q.data)} />
           <RevenueCard insights={q.data.insights} now={now} />
           {q.data.insights ? <BaseSpeedCard sends={q.data.insights.baseSends} /> : null}
