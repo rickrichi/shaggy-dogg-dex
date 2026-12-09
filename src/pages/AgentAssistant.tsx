@@ -6,7 +6,12 @@ import { useAccount } from "wagmi";
 
 import { AgentRequirements } from "@/components/agents/AgentRequirements";
 import { Button } from "@/components/ui/button";
-import { type AgentCapabilities, type AgentModelProvider, agentRequest } from "@/lib/agents-api";
+import {
+  agentAssistant,
+  type AgentCapabilities,
+  type AgentModelProvider,
+  agentRequest,
+} from "@/lib/agents-api";
 
 const actions = [
   { name: "get_portfolio", label: "Inspect a portfolio", scope: "portfolio:read" },
@@ -120,12 +125,11 @@ export default function AgentAssistant() {
     setError(null);
     setResult(null);
     try {
-      const response = await agentRequest<{
+      const response = await agentAssistant<{
         message: string;
         results: Array<{ tool: string; data: unknown }>;
         provider?: string;
       }>(
-        "/assistant",
         {
           messages: history.map(({ role, content }) => ({ role, content })),
           ...(wallet ? { wallet } : {}),

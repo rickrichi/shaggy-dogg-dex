@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import AgentAssistant from "./AgentAssistant";
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock("@/lib/agents-api", () => ({ agentRequest: mocks.request }));
+vi.mock("@/lib/agents-api", () => ({
+  agentRequest: mocks.request,
+  // The streamed assistant call is asserted like any other request to /assistant.
+  agentAssistant: (body: unknown, token: string) => mocks.request("/assistant", body, token),
+}));
 vi.mock("wagmi", () => ({ useAccount: () => ({ address: undefined }) }));
 afterEach(cleanup);
 

@@ -308,6 +308,49 @@ describe('DEX capability and wallet boundaries', () => {
       for (const k of ['AGENTS_OPENAI_API_KEY', 'AGENTS_OPENAI_MODEL'] as const) delete f.service.config[k];
     }
   });
+  it('streams assistant replies to clients that accept NDJSON, starting before the model answers', async () => {
+    const f = fixture();
+    Object.assign(f.service.config, { AGENTS_OPENAI_API_KEY: 'openai-test-key', AGENTS_OPENAI_MODEL: 'openai-test-model' });
+    let answer!: () => void;
+    const modelReady = new Promise<void>(resolve => { answer = resolve; });
+    const modelFetch = vi.fn(async () => { await modelReady; return Response.json({ choices: [{ message: { content: 'Hello.' } }] }); });
+    vi.stubGlobal('fetch', modelFetch);
+    const post = (body: unknown, accept = 'application/x-ndjson') => f.app.fetch(new Request('http://localhost:8790/api/agents/assistant', { method: 'POST', headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json', accept }, body: JSON.stringify(body) }));
+    const parse = (text: string) => text.trim().split('\n').map(l => JSON.parse(l) as { type: string; data?: { message: string }; status?: number; message?: string });
+    try {
+      const res = await post({ messages: [{ role: 'user', content: 'Hi' }], provider: 'chatgpt' });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('application/x-ndjson');
+      const reader = res.body!.getReader();
+      const first = new TextDecoder().decode((await reader.read()).value);
+      expect(parse(first)).toEqual([{ type: 'started' }]);
+      expect(modelFetch).toHaveBeenCalledTimes(1);
+      answer();
+      let rest = '';
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) rest += new TextDecoder().decode(chunk.value);
+      expect(parse(rest).at(-1)).toMatchObject({ type: 'result', data: { message: 'Hello.', provider: 'chatgpt' } });
+
+      const failed = parse(await (await post({ messages: [{ role: 'user', content: 'Hi' }], provider: 'gemini' })).text());
+      expect(failed.at(-1)).toEqual({ type: 'error', status: 400, message: 'gemini is not configured on this deployment' });
+
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('socket hang up at 10.0.0.1'); }));
+      const broken = await (await post({ messages: [{ role: 'user', content: 'Hi' }], provider: 'chatgpt' })).text();
+      expect(parse(broken).at(-1)).toMatchObject({ type: 'error' });
+      expect(broken).not.toContain('10.0.0.1');
+
+      const invalid = await post({ messages: [] });
+      expect(invalid.status).toBe(400);
+      expect(invalid.headers.get('content-type')).toContain('application/json');
+
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ choices: [{ message: { content: 'Plain.' } }] })));
+      const plain = await post({ messages: [{ role: 'user', content: 'Hi' }], provider: 'chatgpt' }, 'application/json');
+      expect(plain.headers.get('content-type')).toBe('application/json');
+      expect(await plain.json()).toMatchObject({ message: 'Plain.' });
+    } finally {
+      vi.unstubAllGlobals();
+      for (const k of ['AGENTS_OPENAI_API_KEY', 'AGENTS_OPENAI_MODEL'] as const) delete f.service.config[k];
+    }
+  });
   it('sends reasoning_effort "none" to ChatGPT unless the env line is blank', () => {
     const base = { AGENTS_INTROSPECTION_SECRET: 's'.repeat(32), GOLDEN_FLEAS_API_KEY: 'gf_live_test_only_credential' };
     expect(configSchema.parse(base).AGENTS_OPENAI_REASONING_EFFORT).toBe('none');

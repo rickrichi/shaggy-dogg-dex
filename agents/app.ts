@@ -13,6 +13,9 @@ import { AgentError, json, toolDefinitions } from './contracts.js';
 import type { DexCapabilities } from './capabilities.js';
 import type { ToolName } from './contracts.js';
 
+/** Interval of keep-alive lines in a streamed assistant reply. */
+export const ASSISTANT_PING_MS = 5_000;
+
 export function createAgentApp(service: DexCapabilities) {
   const app = new Hono();
   const config = service.config;
@@ -41,14 +44,19 @@ export function createAgentApp(service: DexCapabilities) {
     await next();
     return;
   });
-  app.onError((error, c) => {
+  /** Status and client-safe message for a failure; unexpected failures are logged, never exposed. */
+  const describeError = (error: Error) => {
     // Malformed JSON bodies (SyntaxError from c.req.json) are client errors, not outages.
     const invalid = error instanceof z.ZodError || error instanceof SyntaxError;
     const status = error instanceof AgentError ? error.status : invalid ? 400 : 503;
     // Unexpected failures reach clients only as a generic 503, so record what actually failed.
     if (!(error instanceof AgentError) && !invalid) console.error('agent service: unexpected error', `${error.name}: ${error.message}`);
+    return { status, message: error instanceof AgentError ? error.message : invalid ? 'Invalid tool arguments or review request' : 'Capability temporarily unavailable' };
+  };
+  app.onError((error, c) => {
+    const { status, message } = describeError(error);
     if (status === 401 || status === 403) c.header('WWW-Authenticate', `Bearer resource_metadata="${resourceMetadataUrl}"${status === 403 ? ', error="insufficient_scope"' : ''}`);
-    return c.newResponse(json({ error: error instanceof AgentError ? error.message : invalid ? 'Invalid tool arguments or review request' : 'Capability temporarily unavailable' }), status as 400, { 'content-type': 'application/json' });
+    return c.newResponse(json({ error: message }), status as 400, { 'content-type': 'application/json' });
   });
   const definitions = Object.entries(toolDefinitions).map(([name, d]) => ({ name, scope: d.scope, description: d.description, inputSchema: z.toJSONSchema(d.schema, { io: 'input' }) }));
   app.get('/api/agents/capabilities', c => c.json({ chainId: 8453, tools: definitions, execution: 'wallet-review', coverage: 'Registered Base tokens; no indexed portfolio discovery, delegated execution or billing', interfaceFeeBps: 25, assistant: { configured: publicProviders(config).length > 0, providers: publicProviders(config) } }));
@@ -57,7 +65,30 @@ export function createAgentApp(service: DexCapabilities) {
   app.get('/.well-known/oauth-protected-resource/api/agents/mcp', c => c.json(metadata));
   const credential = (header?: string) => header?.startsWith('Bearer ') ? header.slice(7) : '';
   // The reply carries raw tool results, which hold bigint values: serialize with json(), not c.json().
-  app.post('/api/agents/assistant', async c => c.newResponse(json(await runAssistant(service, credential(c.req.header('authorization')), assistantInput.parse(await c.req.json()))), 200, { 'content-type': 'application/json' }));
+  app.post('/api/agents/assistant', async c => {
+    const input = assistantInput.parse(await c.req.json());
+    const token = credential(c.req.header('authorization'));
+    if (!(c.req.header('accept') ?? '').includes('application/x-ndjson')) return c.newResponse(json(await runAssistant(service, token, input)), 200, { 'content-type': 'application/json' });
+    // A reply with several model and tool rounds can outlast a proxy's wait for the first byte
+    // (Vercel's edge relay allows 25 s). Start the response at once, keep it alive, end with one
+    // result or error line.
+    const encoder = new TextEncoder();
+    let open = true;
+    let ping: ReturnType<typeof setInterval> | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (event: unknown) => { if (open) controller.enqueue(encoder.encode(`${json(event)}\n`)); };
+        send({ type: 'started' });
+        ping = setInterval(() => send({ type: 'ping' }), ASSISTANT_PING_MS);
+        void runAssistant(service, token, input)
+          .then(data => send({ type: 'result', data }))
+          .catch((error: unknown) => send({ type: 'error', ...describeError(error instanceof Error ? error : new Error(String(error))) }))
+          .finally(() => { clearInterval(ping); if (open) { open = false; controller.close(); } });
+      },
+      cancel() { open = false; clearInterval(ping); },
+    });
+    return c.newResponse(stream, 200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+  });
   app.post('/api/agents/tools/:name', async c => {
     const name = c.req.param('name');
     if (!Object.hasOwn(toolDefinitions, name)) throw new AgentError('Unknown tool', 404);
