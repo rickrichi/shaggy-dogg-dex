@@ -193,6 +193,19 @@ describe('DEX capability and wallet boundaries', () => {
     expect(out.prices[0]).not.toHaveProperty('markE18');
     await expect(f.service.tool('get_prices', { tokens: [] }, credential)).rejects.toThrow();
   });
+  it('prices decimal token units as other tools report them and echoes what it priced', async () => {
+    const f = fixture();
+    // The 2026-12-09 failure: 0.05593 WETH from get_positions, converted to base units by the model
+    // with three zeros too many, priced as 55.93 WETH. Units need no conversion.
+    const out = await f.service.tool('get_prices', { tokens: [{ token: 'ETH', units: '0.002' }, { token: 'USDC', units: '5' }] }, credential) as { prices: Array<Record<string, unknown>> };
+    expect(out.prices[0]).toMatchObject({ amount: 2000000000000000n, pricedUnits: '0.002 ETH', markValueUsd: '200' });
+    expect(out.prices[1]).toMatchObject({ amount: 5000000n, pricedUnits: '5 USDC', markValueUsd: '5' });
+    const raw = await f.service.tool('get_prices', { tokens: [{ token: 'ETH', amount: '2000000000000000' }] }, credential) as { prices: Array<Record<string, unknown>> };
+    expect(raw.prices[0]).toMatchObject({ pricedUnits: '0.002 ETH', markValueUsd: '200' });
+    await expect(f.service.tool('get_prices', { tokens: [{ token: 'ETH', units: '1', amount: '1' }] }, credential)).rejects.toThrow();
+    await expect(f.service.tool('get_prices', { tokens: [{ token: 'USDC', units: '1.0000001' }] }, credential)).rejects.toThrow('USDC has 6 decimals');
+    await expect(f.service.tool('get_prices', { tokens: [{ token: 'ETH', units: '1e3' }] }, credential)).rejects.toThrow();
+  });
   it('reports staking and LP positions under portfolio:read and flags failed reads as incomplete', async () => {
     const f = fixture();
     f.client.multicall.mockImplementation(async ({ contracts }: { contracts: Array<{ functionName: string }> }) => contracts.map(() => ({ status: 'failure' })) as never);

@@ -1,4 +1,4 @@
-import { concat, createPublicClient, encodeFunctionData, erc20Abi, formatUnits, getAddress, hashTypedData, http, isAddress, toHex, TransactionNotFoundError, TransactionReceiptNotFoundError, verifyMessage } from 'viem';
+import { concat, createPublicClient, encodeFunctionData, erc20Abi, formatUnits, getAddress, hashTypedData, http, isAddress, parseUnits, toHex, TransactionNotFoundError, TransactionReceiptNotFoundError, verifyMessage } from 'viem';
 import { base } from 'viem/chains';
 
 import { getTokensForChain } from '../src/config/tokens.js';
@@ -117,7 +117,11 @@ export class DexCapabilities {
     return last && { priceE18: last.out * 10n ** d * 10n ** 12n / last.probe, via: last.via };
   }
   async prices(input: ReturnType<typeof priceInput.parse>) {
-    const items = input.tokens.map(item => ({ token: this.token(item.token), amount: item.amount === undefined ? undefined : BigInt(item.amount) }));
+    const items = input.tokens.map(item => {
+      const token = this.token(item.token);
+      if (item.units !== undefined && (item.units.split('.')[1]?.length ?? 0) > token.decimals) throw new AgentError(`${token.symbol} has ${token.decimals} decimals; units "${item.units}" has more`, 400);
+      return { token, amount: item.units !== undefined ? parseUnits(item.units, token.decimals) : item.amount === undefined ? undefined : BigInt(item.amount) };
+    });
     const blockNumber = await this.client.getBlockNumber();
     const priced: Array<{ token: Token } & Record<string, unknown>> = [];
     // A few tokens at a time keeps a 25-token request within RPC rate limits.
@@ -125,7 +129,7 @@ export class DexCapabilities {
       priced.push(...await Promise.all(items.slice(i, i + 4).map(async ({ token, amount }) => {
         const unit = await this.unitPrice(token);
         if (!unit) return { token, amount: amount ?? null, error: 'No USDC or WETH route on the DEX venues' };
-        const base = { token, amount: amount ?? null, unitPriceUsd: formatUnits(unit.priceE18, 18), pricedVia: unit.via };
+        const base = { token, amount: amount ?? null, ...(amount === undefined ? {} : { pricedUnits: `${formatUnits(amount, token.decimals)} ${token.symbol}` }), unitPriceUsd: formatUnits(unit.priceE18, 18), pricedVia: unit.via };
         if (amount === undefined) return base;
         const markUsdcE18 = amount * unit.priceE18 / 10n ** BigInt(token.decimals);
         const sale = amount === 0n ? { out: 0n } : await this.usdcFor(token, amount);
