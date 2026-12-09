@@ -30,8 +30,30 @@ describe("RouteSizingCard", () => {
     render(<RouteSizingCard />);
     fireEvent.change(screen.getByLabelText("A reserve Y"), { target: { value: "230" } });
     expect(stat("Optimal input q*")).toBe("0.00000");
-    expect(screen.getByText("no profitable size: A ≤ B.")).toBeTruthy();
+    expect(screen.getByText("no profitable size: spread below the break-even.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("B fee %"), { target: { value: "100" } });
     expect(screen.getByText("Fees must be at least 0% and below 100%.")).toBeTruthy();
+  });
+
+  it("charges the flash-loan premium on the size (USDC/WETH case study)", () => {
+    render(<RouteSizingCard />);
+    const set = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    set("A reserve X", "1000");
+    set("A reserve Y", "2000000");
+    set("B reserve X", "1000");
+    set("B reserve Y", "2040000");
+    set("Gas", "12");
+    set("Other", "0");
+    set("Minimum net profit", "0");
+    set("Maximum input", "500000");
+    set("Flash-loan premium %", "0.05");
+    expect(Number(stat("Optimal input q*"))).toBeCloseTo(6699.12, 1);
+    expect(Number(stat("Financing λq"))).toBeCloseTo(3.34956, 4);
+    expect(Number(stat("Net profit Π_net"))).toBeCloseTo(32.6988, 3);
+    expect(Number(stat("Profit ceiling Π_max"))).toBeCloseTo(32.6988, 3);
+    expect(stat("Decision")).toBe("send");
+    set("Flash-loan premium %", "-1");
+    expect(screen.getByText("Costs must be zero or more.")).toBeTruthy();
   });
 });

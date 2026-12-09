@@ -16,7 +16,7 @@ const Eq = ({ children }: { children: ReactNode }) => (
 );
 
 // Defaults: the worked example (DEX A 100 X / 200 Y, DEX B 100 X / 230 Y, 0.30% each; gas 0.20 Y,
-// other costs 0.05 Y).
+// other costs 0.05 Y, no flash-loan premium).
 export const ROUTE_DEFAULTS = {
   ax: "100",
   ay: "200",
@@ -26,7 +26,7 @@ export const ROUTE_DEFAULTS = {
   bf: "0.3",
   gas: "0.2",
   builder: "0",
-  financing: "0",
+  premium: "0",
   other: "0.05",
   minProfit: "0.1",
   maxInput: "50",
@@ -93,12 +93,8 @@ function compute(v: Record<Field, string>): Computed {
   if (!pools.every((x) => x > 0)) return { ok: false, error: "Reserves must be positive." };
   if (![a.fee, b.fee].every((f) => f >= 0 && f < 1))
     return { ok: false, error: "Fees must be at least 0% and below 100%." };
-  const costs = {
-    gas: num(v.gas),
-    builder: num(v.builder),
-    financing: num(v.financing),
-    other: num(v.other),
-  };
+  const financingRate = num(v.premium) / 100;
+  const costs = { gas: num(v.gas), builder: num(v.builder), other: num(v.other), financingRate };
   if (!Object.values(costs).every((c) => c >= 0))
     return { ok: false, error: "Costs must be zero or more." };
   const gates = { minProfit: num(v.minProfit), maxInput: num(v.maxInput) };
@@ -109,7 +105,7 @@ function compute(v: Record<Field, string>): Computed {
     ok: true,
     spot: spotPrices(a, b),
     r,
-    grid: gridBest(a, b, gates.maxInput, 2000),
+    grid: gridBest(a, b, gates.maxInput, 2000, financingRate),
   };
 }
 
@@ -136,7 +132,7 @@ export function RouteSizingCard() {
           <Eq>
             O(q) = R<sub>out</sub> · γq / (R<sub>in</sub> + γq), γ = 1 − f
           </Eq>
-          <Eq>Y(q) = Aq / (B + Cq), q* = (√(AB) − B) / C if A &gt; B</Eq>
+          <Eq>Y(q) = Aq / (B + Cq), q* = (√(AB/(1 + λ)) − B) / C if A &gt; (1 + λ)B</Eq>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
@@ -159,7 +155,7 @@ export function RouteSizingCard() {
             <div className="grid grid-cols-2 gap-2">
               <F id="gas" label="Gas" v={v} set={set} />
               <F id="builder" label="Builder / tip" v={v} set={set} />
-              <F id="financing" label="Financing (flash fee)" v={v} set={set} />
+              <F id="premium" label="Flash-loan premium %" v={v} set={set} />
               <F id="other" label="Other" v={v} set={set} />
             </div>
           </div>
@@ -184,12 +180,14 @@ export function RouteSizingCard() {
               <Stat k={c.r.capped ? "Size (capped)" : "Size"} v={fmt(c.r.size)} />
               <Stat k="Route output Y(q)" v={fmt(c.r.output)} />
               <Stat k="Gross profit" v={fmt(c.r.gross)} tone={c.r.gross > 0 ? "good" : undefined} />
-              <Stat k="Costs" v={fmt(c.r.costs)} />
+              <Stat k="Financing λq" v={fmt(c.r.financingCost)} />
+              <Stat k="Total costs" v={fmt(c.r.costs)} />
               <Stat
                 k="Net profit Π_net"
                 v={fmt(c.r.net)}
                 tone={c.r.net > 0 ? "good" : c.r.net < 0 ? "bad" : undefined}
               />
+              <Stat k="Profit ceiling Π_max" v={fmt(c.r.upperBound)} />
               <Stat k="Decision" v={c.r.send ? "send" : "skip"} tone={c.r.send ? "good" : "bad"} />
             </div>
             <p className={`text-xs ${c.r.send ? "text-emerald-700" : "text-red-600"}`}>
@@ -197,7 +195,7 @@ export function RouteSizingCard() {
             </p>
             <p className="text-xs text-muted-foreground">
               Grid check: best of 2,000 sizes up to the maximum input is q = {fmt(c.grid.q, 4)} for
-              gross {fmt(c.grid.gross)}
+              profit before fixed costs {fmt(c.grid.gross)}
               {c.r.optimal > 0 && !c.r.capped
                 ? `, matching the analytic optimum to ${Math.abs(c.grid.q - c.r.optimal) < (num(v.maxInput) / 2000) * 1.01 ? "within one grid step" : "a wider gap than one step"}.`
                 : "."}{" "}
