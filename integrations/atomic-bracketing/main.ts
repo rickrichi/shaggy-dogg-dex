@@ -43,6 +43,12 @@ const pairAbi = parseAbi([
 ]);
 const settlementViewAbi = parseAbi(["function operator() view returns (address)"]);
 
+export function jsonSafe(value: unknown): Record<string, unknown> {
+  return JSON.parse(
+    JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v))
+  ) as Record<string, unknown>;
+}
+
 export function targetOrder(input: Hex, value: bigint, weth: Address, timestamp: bigint) {
   let decoded;
   try {
@@ -223,7 +229,8 @@ export async function start(ctx: PluginContext): Promise<void> {
       { riskGuard }
     );
     settlementTelemetry.risk = riskGuard.snapshot();
-    settlementTelemetry.lastExecution = result as unknown as Record<string, unknown>;
+    // The host serves summaries with plain JSON.stringify; raw bigints there crash the whole host.
+    settlementTelemetry.lastExecution = jsonSafe(result);
     saveJson(dataDir, "operator-settlement-live.json", result);
     journal.write({ type: "operator-settlement", ...result });
     summary.write(dataDir);
