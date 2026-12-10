@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeFunctionData, keccak256, numberToHex, parseAbi, type PublicClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { targetOrder, start } from "../src/plugins/atomic-bracketing/main.js";
+import { jsonSafe, targetOrder, start } from "../src/plugins/atomic-bracketing/main.js";
 import {
   APPROVED_MAINNET_OPERATOR,
   APPROVED_MAINNET_OPERATORS,
@@ -66,6 +66,56 @@ describe("pending order adapter and guarded live settlement", () => {
     expect(targetOrder(data([token, weth]), 5n, weth, 99n)).toBeNull();
     expect(targetOrder(data([weth, token, weth]), 5n, weth, 99n)).toBeNull();
     expect(targetOrder("0x12345678", 5n, weth, 99n)).toBeNull();
+  });
+
+  it("stores landed settlement results in telemetry without bigints so plain JSON.stringify works", () => {
+    const landed = {
+      status: "landed",
+      stateBlock: 26596815n,
+      wethReceived: 134167602728958n,
+      netProceedsWei: -71212980126606n,
+      acceptedRelays: ["relay.flashbots.net"],
+      risk: { realizedLossWei: "412255727523007", salesLanded: 2 },
+    };
+    expect(() => JSON.stringify(landed)).toThrow(/BigInt/);
+    const safe = jsonSafe(landed);
+    expect(() => JSON.stringify({ settlement: { lastExecution: safe } })).not.toThrow();
+    expect(safe).toEqual({
+      status: "landed",
+      stateBlock: "26596815",
+      wethReceived: "134167602728958",
+      netProceedsWei: "-71212980126606",
+      acceptedRelays: ["relay.flashbots.net"],
+      risk: { realizedLossWei: "412255727523007", salesLanded: 2 },
+    });
+  });
+
+  it.each([-1_000n, 0n, 1_000n])("round-trips signed landed simulation drift %s via host telemetry", (drift) => {
+    const simulatedReceivedWei = 664_666_000_000_000n;
+    const simulatedGasUsed = 128_000n;
+    const lastExecution = jsonSafe({
+      status: "landed",
+      includedBlock: 26_596_251n,
+      simulatedReceivedWei,
+      simulatedGasUsed,
+      estimatedGas: 130_000n,
+      receivedDriftWei: drift,
+      gasUsedDrift: drift,
+      wethReceived: simulatedReceivedWei + drift,
+      gasUsed: simulatedGasUsed + drift,
+    });
+    const summary = JSON.parse(JSON.stringify({ settlement: { lastExecution } }));
+    expect(summary.settlement.lastExecution).toEqual({
+      status: "landed",
+      includedBlock: "26596251",
+      simulatedReceivedWei: "664666000000000",
+      simulatedGasUsed: "128000",
+      estimatedGas: "130000",
+      receivedDriftWei: drift.toString(),
+      gasUsedDrift: drift.toString(),
+      wethReceived: (simulatedReceivedWei + drift).toString(),
+      gasUsed: (simulatedGasUsed + drift).toString(),
+    });
   });
 
   it("refuses BRACKET_MODE=live for the unverified 3-leg executor before any RPC work", async () => {

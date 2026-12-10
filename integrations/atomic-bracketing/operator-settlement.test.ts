@@ -87,6 +87,8 @@ describe("live settlement risk limits and private relay execution", () => {
 
   function mockClient(opts?: {
     received?: bigint;
+    landedReceived?: bigint;
+    landedGasUsed?: bigint;
     includeReceipt?: boolean;
     revertedReceipt?: boolean;
   }): PublicClient {
@@ -147,12 +149,12 @@ describe("live settlement risk limits and private relay execution", () => {
         });
         const data = encodeAbiParameters(
           [{ type: "uint256" }, { type: "uint256" }],
-          [1_000_000n, received]
+          [1_000_000n, opts?.landedReceived ?? received]
         );
         return {
           status: opts?.revertedReceipt ? "reverted" : "success",
           blockNumber: 26_596_251n,
-          gasUsed: 128_000n,
+          gasUsed: opts?.landedGasUsed ?? 128_000n,
           effectiveGasPrice: 600_000_000n, // 0.6 gwei => 76,800,000,000,000 wei gas
           logs: opts?.revertedReceipt ? [] : [{ address: contractAddress, topics, data }],
         };
@@ -321,6 +323,11 @@ describe("live settlement risk limits and private relay execution", () => {
     expect(res.status).toBe("landed");
     if (res.status !== "landed") throw new Error("expected landed");
     expect(res.acceptedRelays).toEqual(["relay.flashbots.net", "rpc.titanbuilder.xyz"]);
+    expect(res.simulatedReceivedWei).toBe(664_666_000_000_000n);
+    expect(res.simulatedGasUsed).toBe(128_000n);
+    expect(res.estimatedGas).toBe(130_000n);
+    expect(res.receivedDriftWei).toBe(0n);
+    expect(res.gasUsedDrift).toBe(0n);
     // 2 target blocks * 2 private relays = 4 eth_sendBundle calls, zero eth_sendRawTransaction calls
     expect(relayBodies).toHaveLength(4);
     for (const call of relayBodies) {
@@ -342,6 +349,26 @@ describe("live settlement risk limits and private relay execution", () => {
     });
     expect(duplicate.status).toBe("skipped");
     expect(signSpy).not.toHaveBeenCalled();
+  });
+
+  it("records signed output and gas drift against the next-block simulation", async () => {
+    const dir = makeTempDir();
+    const fetchSpy = vi.fn(async () => new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, result: { bundleHash: "0x123" } }),
+      { status: 200 }
+    ));
+    const res = await executeOperatorSettlement(
+      mockClient({ landedReceived: 664_665_999_999_000n, landedGasUsed: 127_000n }),
+      baseEnv(dir),
+      { fetchImpl: fetchSpy as unknown as typeof fetch, pollIntervalMs: 10 }
+    );
+    expect(res.status).toBe("landed");
+    if (res.status !== "landed") throw new Error("expected landed");
+    expect(res.simulatedReceivedWei).toBe(664_666_000_000_000n);
+    expect(res.wethReceived).toBe(664_665_999_999_000n);
+    expect(res.receivedDriftWei).toBe(-1_000n);
+    expect(res.simulatedGasUsed).toBe(128_000n);
+    expect(res.gasUsedDrift).toBe(-1_000n);
   });
 
   it("records zero gas loss when a private bundle expires without inclusion", async () => {

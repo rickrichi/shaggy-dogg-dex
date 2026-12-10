@@ -118,6 +118,14 @@ USDC or USDT spent. Rehearsals involve no private relay or mainnet transactions.
 | Soak           | Agreed time window or landed-fill count with acceptable realized P&L drift, plus explicit approval of larger sizes or additional pairs.                               |
 | Production     | Tested consecutive-revert stop, unexpected-balance-drop halt, and asset and allowance alerts.                                                                         |
 
+For future landed sales, the execution result records the next-block simulated
+WETH received and gas used, the gas estimate, and signed receipt-minus-simulation
+drift for output and gas. These values are included in the host's serialized
+execution record and journal. Gas varies with state, so retain the simulation
+and receipt when assessing drift; changing a historical baseline does not turn
+an earlier failed gate into a pass. A new observation period and any revised
+pass criteria need to be agreed before another live soak.
+
 The installed plug-in implements shadow mode. Its capital setting is a model input.
 Canary limits, automated stops, private relay inclusion and mainnet dust recovery
 are separate from the fork evidence.
