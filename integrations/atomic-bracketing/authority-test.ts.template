@@ -1,0 +1,269 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { encodeFunctionData, keccak256, numberToHex, parseAbi, type PublicClient } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { targetOrder, start } from "../src/plugins/atomic-bracketing/main.js";
+import {
+  APPROVED_MAINNET_OPERATOR,
+  APPROVED_MAINNET_OPERATORS,
+  DEFAULT_PRIVATE_RELAY_URLS,
+  executeOperatorSettlement,
+  fileSettlementRiskStore,
+  MAINNET_UNISWAP_V2_ROUTER,
+  MAINNET_USDC,
+  MAINNET_WETH,
+  SettlementRiskGuard,
+} from "../src/plugins/atomic-bracketing/operator-settlement.js";
+import { MonitorSummaryBuilder } from "../src/core.js";
+
+const mocks = vi.hoisted(() => ({ client: {} as Record<string, unknown> }));
+vi.mock("viem", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("viem")>()),
+  createPublicClient: () => mocks.client,
+}));
+vi.mock("../src/core.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/core.js")>()),
+  sleep: async () => {
+    throw new Error("end-test-loop");
+  },
+  Journal: class {
+    write = vi.fn();
+  },
+}));
+
+const weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" as const;
+const token = "0x0000000000000000000000000000000000000001" as const;
+const abi = parseAbi([
+  "function swapExactETHForTokens(uint256 amountOutMin,address[] path,address to,uint256 deadline) payable returns (uint256[])",
+]);
+const data = (pathArgs: readonly `0x${string}`[] = [weth, token], deadline = 100n) =>
+  encodeFunctionData({
+    abi,
+    functionName: "swapExactETHForTokens",
+    args: [1n, pathArgs, token, deadline],
+  });
+
+const tempDirs: string[] = [];
+function makeTempDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "authority-bracket-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("pending order adapter and guarded live settlement", () => {
+  it("accepts supported WETH routes and rejects expired, multi-hop, malformed and zero-value orders", () => {
+    expect(targetOrder(data(), 5n, weth, 99n)?.amount).toBe(5n);
+    expect(targetOrder(data(), 0n, weth, 99n)).toBeNull();
+    expect(targetOrder(data(), 5n, weth, 100n)).toBeNull();
+    expect(targetOrder(data([token, weth]), 5n, weth, 99n)).toBeNull();
+    expect(targetOrder(data([weth, token, weth]), 5n, weth, 99n)).toBeNull();
+    expect(targetOrder("0x12345678", 5n, weth, 99n)).toBeNull();
+  });
+
+  it("refuses BRACKET_MODE=live for the unverified 3-leg executor before any RPC work", async () => {
+    await expect(
+      start({
+        name: "atomic-bracketing",
+        env: { BRACKET_MODE: "live" },
+        log: () => {},
+        register: () => {},
+      })
+    ).rejects.toThrow("Only BRACKET_MODE=shadow");
+  });
+
+  it("wires approved mainnet operator allowlist and private relay endpoints by default", () => {
+    expect(APPROVED_MAINNET_OPERATORS).toHaveLength(8);
+    expect(APPROVED_MAINNET_OPERATOR).toBe("0x804E445427A0B867278a838C2d81a93A3A3200Be");
+    expect(DEFAULT_PRIVATE_RELAY_URLS[0]).toBe("https://relay.flashbots.net");
+  });
+
+  it("enforces per-sale and daily loss limits before signing or submitting in live settlement path", async () => {
+    const dir = makeTempDir();
+    const operatorPk = generatePrivateKey();
+    const operator = privateKeyToAccount(operatorPk);
+    const authPk = generatePrivateKey();
+    const settlement = "0x1111111111111111111111111111111111111111" as const;
+    const code = "0x6080604052" as const;
+    const codeHash = keccak256(code);
+    const headHash = `0x${"c".repeat(64)}` as const;
+
+    const client = {
+      getChainId: vi.fn(async () => 1),
+      getBlock: vi.fn(async () => ({
+        number: 26_596_300n,
+        hash: headHash,
+        timestamp: 1_900_000_000n,
+        baseFeePerGas: 100_000_000n,
+      })),
+      getCode: vi.fn(async () => code),
+      readContract: vi.fn(async ({ functionName }: { functionName: string }) => {
+        if (functionName === "operator") return operator.address;
+        if (functionName === "paused") return false;
+        if (functionName === "factory") return "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f";
+        if (functionName === "WETH") return MAINNET_WETH;
+        if (functionName === "getPair") return "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc";
+        if (functionName === "token0") return MAINNET_USDC;
+        if (functionName === "token1") return MAINNET_WETH;
+        if (functionName === "getReserves") return [1_500_000n * 10n ** 6n, 1_000n * 10n ** 18n, 0];
+        throw new Error(`unexpected ${functionName}`);
+      }),
+      simulateContract: vi.fn(async () => ({ result: 664_666_000_000_000n })),
+      estimateGas: vi.fn(async () => 130_000n),
+      getTransactionCount: vi.fn(async () => 3),
+      simulateBlocks: vi.fn(async () => [
+        {
+          number: 26_596_301n,
+          baseFeePerGas: 100_000_000n,
+          calls: [
+            {
+              status: "success",
+              gasUsed: 128_000n,
+              data: numberToHex(664_666_000_000_000n, { size: 32 }),
+            },
+          ],
+        },
+      ]),
+      getBalance: vi.fn(async () => 10_000_000_000_000_000n),
+    } as unknown as PublicClient;
+
+    const baseEnv = {
+      BRACKET_RPC_URL: "https://ethereum-rpc.publicnode.com",
+      BRACKET_ROUTER: MAINNET_UNISWAP_V2_ROUTER,
+      SETTLEMENT_MODE: "live",
+      LIVE_CONFIRM: "I_UNDERSTAND_LOSSES_ARE_POSSIBLE",
+      OPERATOR_SETTLEMENT_ADDRESS: settlement,
+      OPERATOR_SETTLEMENT_CODE_HASH: codeHash,
+      SETTLEMENT_OPERATOR_ADDRESS: operator.address,
+      SETTLEMENT_APPROVED_OPERATORS: operator.address,
+      OPERATOR_PRIVATE_KEY: operatorPk,
+      FLASHBOTS_AUTH_KEY: authPk,
+      SETTLEMENT_RELAY_URLS: "https://relay.flashbots.net",
+      SETTLEMENT_TOKEN_ALLOWLIST: MAINNET_USDC,
+      SETTLEMENT_MAX_AMOUNT_IN: "2000000",
+      SETTLEMENT_MAX_LOSS_PER_SALE_WEI: "200000000000000", // 0.0002 ETH cap
+      SETTLEMENT_DAILY_LOSS_LIMIT_WEI: "400000000000000", // 0.0004 ETH daily cap
+      SETTLEMENT_PRIORITY_FEE_WEI: "500000000",
+      DATA_DIR: dir,
+    };
+
+    const signSpy = vi.fn();
+    const fetchSpy = vi.fn();
+    // Per-sale limit exceeded when minWethOut allows > 0.0002 ETH loss
+    const perSale = await executeOperatorSettlement(
+      client,
+      {
+        ...baseEnv,
+        OPERATOR_SETTLEMENT_ORDER: JSON.stringify({
+          operator: operator.address,
+          tokenIn: MAINNET_USDC,
+          amountIn: "1000000",
+          minWethOut: "200000000000000",
+          deadline: "2000000000",
+        }),
+      },
+      { signTransaction: signSpy, fetchImpl: fetchSpy as unknown as typeof fetch }
+    );
+    expect(perSale.status).toBe("rejected");
+    expect(perSale.reason).toBe("Per-sale loss limit exceeded");
+    expect(signSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Daily limit exceeded
+    const store = fileSettlementRiskStore(path.join(dir, "settlement-risk.json"));
+    const guard = new SettlementRiskGuard(200_000_000_000_000n, 400_000_000_000_000n, 3, store);
+    guard.recordLanded(400_000_000_000_000n);
+    const daily = await executeOperatorSettlement(
+      client,
+      {
+        ...baseEnv,
+        OPERATOR_SETTLEMENT_ORDER: JSON.stringify({
+          operator: operator.address,
+          tokenIn: MAINNET_USDC,
+          amountIn: "1000000",
+          minWethOut: "663000000000000",
+          deadline: "2000000000",
+        }),
+      },
+      { riskGuard: guard, signTransaction: signSpy, fetchImpl: fetchSpy as unknown as typeof fetch }
+    );
+    expect(daily.status).toBe("rejected");
+    expect(daily.reason).toBe("Daily loss limit reached");
+    expect(signSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("runs pending ingestion through pinned reserves into the host summary without signing", async () => {
+    vi.spyOn(MonitorSummaryBuilder.prototype, "write").mockImplementation(() => {});
+    const router = "0x0000000000000000000000000000000000000002" as const;
+    const factory = "0x0000000000000000000000000000000000000003" as const;
+    const pair = "0x0000000000000000000000000000000000000004" as const;
+    const hash = `0x${"a".repeat(64)}` as const;
+    const head = { hash, number: 100n, baseFeePerGas: 1n };
+    const read = vi.fn(async ({ functionName }: { functionName: string }) => {
+      if (functionName === "factory") return factory;
+      if (functionName === "WETH" || functionName === "token0") return weth;
+      if (functionName === "getPair") return pair;
+      if (functionName === "token1") return token;
+      if (functionName === "getReserves") return [500n * 10n ** 18n, 1000000n * 10n ** 18n, 0];
+      throw new Error("unexpected read");
+    });
+    mocks.client = {
+      getChainId: vi.fn(async () => 1),
+      readContract: read,
+      getBlock: vi.fn(async (args?: { blockTag?: string }) =>
+        args?.blockTag === "pending"
+          ? {
+              timestamp: 99n,
+              transactions: [
+                {
+                  hash,
+                  blockNumber: null,
+                  to: router,
+                  input: data(),
+                  value: 20n * 10n ** 18n,
+                  maxPriorityFeePerGas: 0n,
+                },
+              ],
+            }
+          : head
+      ),
+    };
+    let builder: MonitorSummaryBuilder | undefined;
+    await expect(
+      start({
+        name: "atomic-bracketing",
+        env: {
+          BRACKET_RPC_URL: "http://localhost:8545",
+          BRACKET_ROUTER: router,
+          BRACKET_MAX_CAPITAL_WEI: "50000000000000000000",
+        },
+        log: () => {},
+        register: (b) => {
+          builder = b;
+        },
+      })
+    ).rejects.toThrow("end-test-loop");
+    const snap = builder!.snapshot() as unknown as {
+      bracketing: { evaluated: number; recent: { stateBlock: string }[]; submissionEnabled: boolean };
+      settlement: { operator: string; relays: string[] };
+    };
+    expect(snap.bracketing.evaluated).toBe(1);
+    expect(snap.bracketing.submissionEnabled).toBe(false);
+    expect(snap.bracketing.recent[0]!.stateBlock).toBe("100");
+    expect(snap.settlement.operator).toBe(APPROVED_MAINNET_OPERATOR);
+    expect(snap.settlement.relays).toContain("relay.flashbots.net");
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({ functionName: "getReserves", blockNumber: 100n })
+    );
+    expect(builder!.s.lastBlock).toBe("100");
+    vi.restoreAllMocks();
+  });
+});

@@ -9,6 +9,7 @@ export const mevBots = {
   'aave-ethereum': 'summary',
   spark: 'spark/summary',
   arbitrage: 'arb/summary',
+  'atomic-bracketing': 'authority/atomic-bracketing/summary',
   compound: 'compound/summary',
   morpho: 'morpho/summary',
   euler: 'euler/summary',

@@ -17,7 +17,7 @@ export const priceInput = z.object({
   tokens: z.array(z.object({ token, amount: baseUnits.optional(), units: tokenUnits.optional() }).strict()
     .refine(t => t.amount === undefined || t.units === undefined, 'Give amount or units, not both')).min(1).max(25),
 }).strict();
-const mevBotNames = ['overview', 'aave-ethereum', 'spark', 'arbitrage', 'compound', 'morpho', 'euler', 'aave-arbitrum', 'aave-base', 'aave-optimism', 'aave-polygon', 'aave-avalanche'] as const;
+const mevBotNames = ['overview', 'aave-ethereum', 'spark', 'arbitrage', 'atomic-bracketing', 'compound', 'morpho', 'euler', 'aave-arbitrum', 'aave-base', 'aave-optimism', 'aave-polygon', 'aave-avalanche'] as const;
 export const limitInput = z.object({
   wallet: address,
   sellToken: token,

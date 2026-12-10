@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bot, ChevronDown, ExternalLink, Loader2 } from "lucide-react";
 import { avalanche } from "viem/chains";
 
+import { AtomicBracketingCard } from "@/components/mev/AtomicBracketing";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CHAIN_CONFIG } from "@/config/chains/config";
@@ -470,15 +471,15 @@ export function MevExecutionFieldGuide({ summary }: { summary: MevSummary | unde
               </p>
               <p>
                 The exit is part of the valuation. On block 26467682 we and the winner repaid the
-                same 1,409,331 USDT; the gross bonus was 33.48 ETH. Our single-route sale left
-                18.95 ETH, a split exit 27.2 ETH (fork replay), and the winner kept 33.17 ETH by
-                selling half into its own inventory. Compare bids to net value, not gross bonus.
+                same 1,409,331 USDT; the gross bonus was 33.48 ETH. Our single-route sale left 18.95
+                ETH, a split exit 27.2 ETH (fork replay), and the winner kept 33.17 ETH by selling
+                half into its own inventory. Compare bids to net value, not gross bonus.
               </p>
               <Formula>d* = (1 − HF₀) / (g·HF₀ − h)</Formula>
               <p>
-                For Gold Spoke updates, rank by required move, not health factor alone. g is gold&apos;s
-                liquidation-threshold-weighted share of collateral and h its share of debt; the
-                formula is exact only for a gold-only move with the other prices fixed.
+                For Gold Spoke updates, rank by required move, not health factor alone. g is
+                gold&apos;s liquidation-threshold-weighted share of collateral and h its share of
+                debt; the formula is exact only for a gold-only move with the other prices fixed.
               </p>
             </GuideModule>
 
@@ -490,9 +491,8 @@ export function MevExecutionFieldGuide({ summary }: { summary: MevSummary | unde
                 which assumes independent private values). Oracle backruns are closer to common
                 value, since everyone sees the same bonus, so treat b(v) as intuition only. W(s) is
                 the probability that our share s beats the field: fit it from winner shares and our
-                submitted outcomes. Value combined bundles
-                as bundles: extra users, pairs, routes and funding can justify a bid no isolated leg
-                can support.
+                submitted outcomes. Value combined bundles as bundles: extra users, pairs, routes
+                and funding can justify a bid no isolated leg can support.
               </p>
               <p className="text-foreground">
                 Live oracle-winner median:{" "}
@@ -554,8 +554,8 @@ export function MevExecutionFieldGuide({ summary }: { summary: MevSummary | unde
             </div>
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground sm:text-sm">
               A competitor that lands first moves the reserves, changing F into F′. The executor
-              must then revert rather than fill at a loss. Contract checks limit the damage when
-              we are preempted. Private submission makes preemption less likely.
+              must then revert rather than fill at a loss. Contract checks limit the damage when we
+              are preempted. Private submission makes preemption less likely.
             </p>
             <div className="mt-3 grid gap-2 md:grid-cols-2">
               <Formula>F′(x_in) − x_in ≥ Π_min + G_used·P_gas</Formula>
@@ -565,8 +565,8 @@ export function MevExecutionFieldGuide({ summary }: { summary: MevSummary | unde
               <li className="border-l-2 border-emerald-500/60 pl-3">
                 <strong>Profit invariant enforced on-chain.</strong>
                 <span className="block text-muted-foreground">
-                  The executor measures the realized quote and reverts with ProfitTooLow when
-                  net &lt; minProfit, which leaves the state at S₀.
+                  The executor measures the realized quote and reverts with ProfitTooLow when net
+                  &lt; minProfit, which leaves the state at S₀.
                 </span>
               </li>
               <li className="border-l-2 border-emerald-500/60 pl-3">
@@ -596,8 +596,8 @@ export function MevExecutionFieldGuide({ summary }: { summary: MevSummary | unde
                   MEV-Share backruns stay valid for block+1 through block+31 (about 6 minutes), the
                   longest window relay.flashbots.net accepts. A slow user swap can still be backrun
                   when it lands. Per-block builder channels cover the first 10 blocks, and mempool
-                  re-bids continue for up to 6 minutes. A late landing is
-                  still protected by the minProfit revert.
+                  re-bids continue for up to 6 minutes. A late landing is still protected by the
+                  minProfit revert.
                 </span>
               </li>
               <li className="border-l-2 border-amber-500/60 pl-3">
@@ -811,9 +811,8 @@ export default function MevBot() {
                 </p>
                 <p>
                   Across recorded history, {s.oracle.aaveUpdates.toLocaleString()} updates moved an
-                  Aave price ·{" "}
-                  {s.oracle.positionsPushedUnder.toLocaleString()} borrowers pushed under 1 ·{" "}
-                  {s.oracle.opportunities.toLocaleString()} liquidations simulated ·{" "}
+                  Aave price · {s.oracle.positionsPushedUnder.toLocaleString()} borrowers pushed
+                  under 1 · {s.oracle.opportunities.toLocaleString()} liquidations simulated ·{" "}
                   <strong>{s.oracle.viable.toLocaleString()} worth sending</strong>
                   {s.mode === "live" ? ` · ${s.oracle.submissions} sent` : ""}
                 </p>
@@ -1199,6 +1198,7 @@ export default function MevBot() {
         <LendingMonitorCard key={m.path} {...m} now={now} />
       ))}
       <MevArb now={now} />
+      <AtomicBracketingCard now={now} />
     </div>
   );
 }
@@ -1275,7 +1275,8 @@ export function MevAuthorityCard({ now }: { now: number }) {
           MEV Authority
           {a ? (
             <Badge variant={staleReport || a.healthy !== a.total ? "secondary" : "default"}>
-              {a.healthy}/{a.total} healthy{staleReport ? ` at last report · ${ago(a.updatedAt, now)}` : ""}
+              {a.healthy}/{a.total} healthy
+              {staleReport ? ` at last report · ${ago(a.updatedAt, now)}` : ""}
             </Badge>
           ) : null}
         </CardTitle>
@@ -1314,15 +1315,16 @@ export function MevAuthorityCard({ now }: { now: number }) {
                 {a.instances.map((i) => {
                   const s = i.summary;
                   const progress = s ? backfillPct(s.backfill) : null;
-                  const status = !s || i.state !== "running"
-                    ? i.state
-                    : !s.backfill.done
-                      ? `indexing${progress === null ? "" : ` ${progress}%`}`
-                      : i.healthy
-                        ? "running"
-                        : s.lastBlockAt
-                          ? "stale"
-                          : "first pass";
+                  const status =
+                    !s || i.state !== "running"
+                      ? i.state
+                      : !s.backfill.done
+                        ? `indexing${progress === null ? "" : ` ${progress}%`}`
+                        : i.healthy
+                          ? "running"
+                          : s.lastBlockAt
+                            ? "stale"
+                            : "first pass";
                   return (
                     <tr key={i.name} className="border-t">
                       <td className="py-1 pr-3">{AUTHORITY_LABELS[i.name] ?? i.name}</td>
