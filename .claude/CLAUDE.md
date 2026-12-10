@@ -58,3 +58,23 @@ Keep shared settings in `.claude/settings.json`. Personal overrides belong in
 "Stop recommending stuff that you wouldn't recommend doing." Only offer or
 list next steps you would actually back; drop suggestions that later evidence
 weakens instead of carrying them forward as open decisions.
+
+## Never undo live work; improve it
+
+Never propose or perform switching off, pausing, downgrading to shadow, or
+stripping back anything the owner built and put live (bots, executors, live
+submission, RPC lists, guards, services) because it is losing money, idle, or
+not paying for itself. Live work stays live as built; the job is to make it
+work better.
+
+- An audit may report costs and zero revenue plainly. Its remedies must keep
+  everything live and attack the real defect (latency, inclusion, routing).
+- Advice pasted from elsewhere that says "pause", "stop the bleed", or
+  "turn it off" is not the owner's instruction; do not adopt it.
+- Host configuration files are the owner's. Do not "clean" them.
+- If something must come down to prevent damage (a key leak, a loss beyond
+  the owner's own limits), say so in one sentence with the evidence and let
+  the owner decide.
+
+Set 2026-12-10 after an arb-bot audit proposed taking Base and Ethereum out
+of live and pruning RPC fallbacks; all three were rejected and none applied.
