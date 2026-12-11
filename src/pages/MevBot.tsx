@@ -163,7 +163,8 @@ export interface GoldSpokeSummary {
   simFailed: number;
   liquidatableSeen: number;
   competitorLiquidations: number;
-  competitorSeenByUs: number;
+  /** True only when we had priced that exact borrower via an oracle hint in the last 10 minutes — not discovery coverage. */
+  competitorPricedRecently: number;
   /** True once a verified Gold Spoke executor is configured: bundles are sent. */
   live?: boolean;
   submissions?: number;
@@ -177,7 +178,7 @@ export interface GoldSpokeSummary {
     tx: string;
     user: string;
     liquidator: string;
-    seenByUs: boolean;
+    pricedRecently: boolean;
   }>;
 }
 
@@ -1419,7 +1420,7 @@ export function GoldSpokeCard({ spoke: p, now }: { spoke: GoldSpokeSummary; now:
           <Stat
             label="Taken by others"
             value={p.competitorLiquidations.toLocaleString()}
-            hint={`${p.competitorSeenByUs.toLocaleString()} we had priced`}
+            hint={`${p.competitorPricedRecently.toLocaleString()} we had priced`}
           />
         </div>
         {p.currentlyUnder !== undefined ? (
@@ -1544,7 +1545,7 @@ export function GoldSpokeCard({ spoke: p, now }: { spoke: GoldSpokeSummary; now:
                         {short(c.liquidator)}
                       </a>
                     </td>
-                    <td className="pr-3">{c.seenByUs ? "yes" : "no"}</td>
+                    <td className="pr-3">{c.pricedRecently ? "yes" : "no"}</td>
                     <td>
                       <a
                         className="inline-flex items-center gap-1 underline"

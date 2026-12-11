@@ -306,7 +306,7 @@ describe("MEV bot page", () => {
       simFailed: 1,
       liquidatableSeen: 1,
       competitorLiquidations: 4,
-      competitorSeenByUs: 2,
+      competitorPricedRecently: 2,
       recent: [
         {
           t: new Date().toISOString(),
@@ -330,7 +330,7 @@ describe("MEV bot page", () => {
           tx: "0x9345433551f009aead9e39c3f23280e8dabcdcdc43bc0e067e57f7b391429c79",
           user: "0x76a94edd7e04bc9ede0108c74e36b0f916b90ca3",
           liquidator: "0x3d2b05e4f8fd3218c27d50caa6b0025dfc42a57a",
-          seenByUs: false,
+          pricedRecently: false,
         },
       ],
     };
@@ -367,7 +367,7 @@ describe("MEV bot page", () => {
       simFailed: 0,
       liquidatableSeen: 0,
       competitorLiquidations: 1,
-      competitorSeenByUs: 1,
+      competitorPricedRecently: 1,
       recent: [],
       recentCompetitors: [],
     };
