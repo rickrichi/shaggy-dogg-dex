@@ -865,6 +865,8 @@ describe("MEV-Share backrun card", () => {
     expect(screen.getByText("User swapped on")).toBeTruthy();
     expect(screen.getByText("v3 0.01% → v4 0.01%")).toBeTruthy();
     expect(screen.getByText(/blind:/)).toBeTruthy();
+    // A pool-only row is scored after the user's swap landed: never a send verdict.
+    expect(screen.getByText(/scored after landing · not sent/)).toBeTruthy();
     expect(screen.getByText("Tier 3 bid experiment")).toBeTruthy();
     expect(screen.getByText("5% authority")).toBeTruthy();
     expect(screen.getByText(/1 assigned to 5% cohort/)).toBeTruthy();

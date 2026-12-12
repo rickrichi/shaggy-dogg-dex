@@ -202,9 +202,125 @@ export interface BackrunRow {
     blindNetEth: number;
     blindDecision: string;
   };
+  /** After-the-fact (pool-only) rows only: the exact score cleared the floor. Never sendable. */
+  wouldSend?: boolean;
+}
+
+interface HintKindStats {
+  seen: number;
+  landed: number;
+  notLanded: number;
+  sent: number;
+  sentLanded: number;
+  rate: number | null;
+}
+
+export interface HintLandingSummary {
+  since: string;
+  windowBlocks: number;
+  minSamples: number;
+  lowRate: number;
+  tracked: number;
+  dropped: number;
+  blocksRead: number;
+  blockReadErrors: number;
+  totals: Omit<HintKindStats, "rate">;
+  byShape: Array<HintKindStats & { shape: string }>;
+  byTarget: Array<HintKindStats & { target: string }>;
+  rankedSkips: number;
+}
+
+/** A row scored after the user's swap had landed: shadow telemetry, never a send decision. */
+export function isAfterLanding(r: Pick<BackrunRow, "poolOnly">): boolean {
+  return !!r.poolOnly;
+}
+
+const SHAPE_FLAGS: Record<string, string> = {
+  T: "to",
+  S: "selector",
+  C: "calldata",
+  H: "tx hash",
+  L: "logs",
+  G: "gas price",
+  U: "gas used",
+};
+
+/** "1tx:TSL" -> "1 tx · to, selector, logs" */
+export function hintShapeLabel(shape: string): string {
+  const [kind = "", flags = ""] = shape.split(":");
+  const k = kind === "1tx" ? "1 tx" : kind === "bundle" ? "bundle" : "no tx";
+  const f =
+    flags === "-" || flags === ""
+      ? "nothing"
+      : [...flags].map((c) => SHAPE_FLAGS[c] ?? c).join(", ");
+  return `${k} · reveals ${f}`;
+}
+
+const pct = (x: number | null) => (x === null ? "—" : `${(x * 100).toFixed(1)}%`);
+
+export function HintLanding({ h }: { h: HintLandingSummary | undefined }) {
+  if (!h || h.totals.seen === 0) return null;
+  const resolved = h.totals.landed + h.totals.notLanded;
+  const rows = [
+    ...h.byShape
+      .slice(0, 6)
+      .map((x) => ({ key: `s:${x.shape}`, label: hintShapeLabel(x.shape), ...x })),
+    ...h.byTarget
+      .filter((x) => x.target !== "hidden")
+      .slice(0, 6)
+      .map((x) => ({
+        key: `t:${x.target}`,
+        label: `calls ${x.target.slice(0, 6)}…${x.target.slice(-4)}`,
+        ...x,
+      })),
+  ];
+  return (
+    <div className="space-y-1 rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+      <div>
+        <strong className="text-foreground">Which hints land:</strong>{" "}
+        {h.totals.seen.toLocaleString()} hints tracked since{" "}
+        {h.since.slice(0, 16).replace("T", " ")} UTC · {resolved.toLocaleString()} resolved ·{" "}
+        {h.totals.landed.toLocaleString()} landed (
+        {pct(resolved ? h.totals.landed / resolved : null)}) within {h.windowBlocks} blocks · we
+        sent on {h.totals.sent.toLocaleString()}, of which {h.totals.sentLanded.toLocaleString()}{" "}
+        user txs landed. When busy, the last evaluator slot went to likelier kinds{" "}
+        {h.rankedSkips.toLocaleString()} times (a kind is ranked once it has {h.minSamples} resolved
+        hints and lands under {pct(h.lowRate)}).
+      </div>
+      <table className="w-full">
+        <thead className="text-left">
+          <tr>
+            <th className="pr-3">Kind</th>
+            <th className="pr-3">Seen</th>
+            <th className="pr-3">Landed</th>
+            <th className="pr-3">Rate</th>
+            <th>Ours (user tx landed)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="border-t">
+              <td className="pr-3">{r.label}</td>
+              <td className="pr-3 tabular-nums">{r.seen.toLocaleString()}</td>
+              <td className="pr-3 tabular-nums">{r.landed.toLocaleString()}</td>
+              <td
+                className={`pr-3 tabular-nums ${r.rate !== null && r.rate < h.lowRate ? "text-amber-600" : ""}`}
+              >
+                {pct(r.rate)}
+              </td>
+              <td className="tabular-nums">
+                {r.sent.toLocaleString()} ({r.sentLanded.toLocaleString()})
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export interface BackrunSummary {
+  hintLanding?: HintLandingSummary;
   opportunities?: BackrunRow[];
   chain: string;
   mode: "shadow" | "live";
@@ -218,6 +334,7 @@ export interface BackrunSummary {
     poolOnlyLanded?: number;
     poolOnlySimulated?: number;
     blindWorthSending?: number;
+    poolOnlyWouldSend?: number;
     blindBundlesSent?: number;
     skippedBusy: number;
     simulated: number;
@@ -1198,7 +1315,10 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
             ? ` — ${t.poolOnlyLanded} matched after landing, ${t.poolOnlySimulated ?? 0} priced`
             : ""}
           ) · {t.simulated} simulated · {t.profitableBeforeGas} profitable before gas ·{" "}
-          <strong>{t.worthSending} cleared the simulated floor (includes post-trade replay)</strong>
+          <strong>{t.worthSending} cleared the simulated floor</strong>
+          {t.poolOnlyWouldSend !== undefined
+            ? ` · ${t.poolOnlyWouldSend} after-landing replays would have (never sendable, not counted; lifetime figures from before 2026-12-12 still include them)`
+            : " (includes post-trade replay)"}
           {t.blindWorthSending !== undefined ? ` (${t.blindWorthSending} blind)` : ""}
           {b.mode === "live" ? ` · ${acceptedBundles(t)} · ${t.landed} landed` : ""}
         </div>
@@ -1294,6 +1414,7 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
             ) : null}
           </div>
         ) : null}
+        <HintLanding h={b.hintLanding} />
         <CompetitorLosses losses={b.competitorLosses} />
         <OrderFlowFeeds feeds={b.orderFlow} />
         {b.blindDiagnostics ? (
@@ -1470,7 +1591,12 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
                       ) : null}
                     </td>
                     <td>
-                      {r.decision === "send" ? (
+                      {isAfterLanding(r) ? (
+                        <span className="text-muted-foreground">
+                          scored after landing · not sent
+                          {r.wouldSend || r.decision === "send" ? " (would have cleared)" : ""}
+                        </span>
+                      ) : r.decision === "send" ? (
                         <Badge className="bg-emerald-600">worth sending</Badge>
                       ) : (
                         <span className="text-muted-foreground">{r.decision}</span>
