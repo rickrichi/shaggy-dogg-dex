@@ -79,6 +79,20 @@ work better.
 Set 2026-12-10 after an arb-bot audit proposed taking Base and Ethereum out
 of live and pruning RPC fallbacks; all three were rejected and none applied.
 
+## Never suggest rolling back the owner's work
+
+"Stop suggesting to roll back my work." Do not propose, offer, or list
+reverting, resetting, discarding, or rolling back anything the owner wrote,
+committed, pushed, or deployed. That includes `git revert`, `git reset`,
+discarding uncommitted changes, redeploying an older build, and dropping a
+commit. When something is broken, fix it forward. Uncommitted edits are kept
+unless the owner says otherwise.
+
+Do not use "roll back" or "revert" to describe things that undo nothing (for
+example, a fork test reading an older block). Say plainly what happens.
+
+Set 2026-12-13.
+
 ## TypeScript compiler checks
 
 Always type-check every TypeScript file with `strict: true` and `skipLibCheck: false` in its effective project configuration. Include new source files, scripts, and tests in the appropriate project. Run the project type check after changes and fix any source or declaration errors it reports.
