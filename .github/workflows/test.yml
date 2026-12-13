@@ -139,8 +139,10 @@ jobs:
       - name: Verify canonical Solidity sources
         run: node scripts/verify-contract-sources.mjs
 
+      # Fork tests read Base through the public endpoint, which sometimes answers 502 or
+      # "block not found". Re-run only the recorded failures once before failing the job.
       - name: Compile and test Solidity contracts
-        run: forge test --root contracts -vvv
+        run: forge test --root contracts -vvv || forge test --root contracts --rerun -vvv
 
   build:
     name: Build Application
