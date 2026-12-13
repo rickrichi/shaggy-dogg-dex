@@ -330,34 +330,25 @@ function ArbExecutorDeployCardInner() {
             <div className="text-xs text-muted-foreground">
               Owner (controls settings &amp; ETH float)
             </div>
-            <input
-              type="text"
-              value={ownerInput}
-              readOnly
-              className="mt-1 w-full rounded border bg-background px-2 py-1 font-mono text-xs"
-            />
+            <code className="mt-1 block w-full select-all break-all rounded border bg-background px-2 py-1 font-mono text-xs">
+              {ownerInput}
+            </code>
           </div>
           <div className="rounded-md border p-3">
             <div className="text-xs text-muted-foreground">
               Beneficiary (receives 100% of arb profits)
             </div>
-            <input
-              type="text"
-              value={beneficiaryInput}
-              readOnly
-              className="mt-1 w-full rounded border bg-background px-2 py-1 font-mono text-xs"
-            />
+            <code className="mt-1 block w-full select-all break-all rounded border bg-background px-2 py-1 font-mono text-xs">
+              {beneficiaryInput}
+            </code>
           </div>
           <div className="rounded-md border p-3">
             <div className="text-xs text-muted-foreground">
               Operator (VM hot key — gas only, cannot withdraw)
             </div>
-            <input
-              type="text"
-              value={operatorInput}
-              readOnly
-              className="mt-1 w-full rounded border bg-background px-2 py-1 font-mono text-xs"
-            />
+            <code className="mt-1 block w-full select-all break-all rounded border bg-background px-2 py-1 font-mono text-xs">
+              {operatorInput}
+            </code>
           </div>
         </div>
 
