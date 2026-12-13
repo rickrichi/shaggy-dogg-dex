@@ -11,20 +11,26 @@ afterEach(() => {
   cleanup();
 });
 
+// Server-side test files opt into `// @vitest-environment node`, where there is no DOM: only
+// install the browser mocks when one exists.
+const hasDom = typeof window !== "undefined";
+
 // Mock window.matchMedia (used by Radix UI)
-Object.defineProperty(window, "matchMedia", {
-  writable: true,
-  value: vi.fn().mockImplementation((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })),
-});
+if (hasDom) {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
 
 // Mock IntersectionObserver (used by some UI components)
 global.IntersectionObserver = class IntersectionObserver {
@@ -46,7 +52,7 @@ global.ResizeObserver = class ResizeObserver {
 } as any;
 
 // Mock scrollIntoView (used by some UI components)
-Element.prototype.scrollIntoView = vi.fn();
+if (hasDom) Element.prototype.scrollIntoView = vi.fn();
 
 // Mock fetch globally
 global.fetch = vi.fn();

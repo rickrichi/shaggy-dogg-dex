@@ -1,3 +1,4 @@
+// @vitest-environment node -- server code: happy-dom's browser Request drops the Origin header
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { decodeFunctionData } from 'viem';
