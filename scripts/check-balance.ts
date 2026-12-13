@@ -1,10 +1,10 @@
-import { type Address,createPublicClient, formatEther, http } from "viem";
+import { type Address, createPublicClient, formatEther, http, type PublicClient } from "viem";
 import { base, baseSepolia } from "viem/chains";
 
 const userAddress: Address = "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98";
 const scriptDeployer: Address = "0xc1c3d6552231DB22A22Bdf513C0833024FF3f42B";
 
-async function checkAccount(client: ReturnType<typeof createPublicClient>, label: string, address: Address) {
+async function checkAccount(client: Pick<PublicClient, "getBalance">, label: string, address: Address) {
   try {
     const bal = await client.getBalance({ address });
     console.log(`  ${label} (${address}): ${formatEther(bal)} ETH`);

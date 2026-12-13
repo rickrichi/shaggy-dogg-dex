@@ -34,6 +34,7 @@
     "vite.config.ts",
     "tailwind.config.ts",
     "src/lib/base-rpc.ts",
-    "scripts/add-fba-liquidity.ts"
+    "scripts/add-fba-liquidity.ts",
+    "api/**/*.ts"
   ]
 }

@@ -78,3 +78,7 @@ work better.
 
 Set 2026-12-10 after an arb-bot audit proposed taking Base and Ethereum out
 of live and pruning RPC fallbacks; all three were rejected and none applied.
+
+## TypeScript compiler checks
+
+Always type-check every TypeScript file with `strict: true` and `skipLibCheck: false` in its effective project configuration. Include new source files, scripts, and tests in the appropriate project. Run the project type check after changes and fix any source or declaration errors it reports.
