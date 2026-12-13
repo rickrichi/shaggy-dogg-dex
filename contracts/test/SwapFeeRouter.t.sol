@@ -6,6 +6,7 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 interface FeeVm {
     function createSelectFork(string calldata) external returns (uint256);
+    function rollFork(uint256) external;
     function envOr(string calldata, string calldata) external returns (string memory);
     function deal(address, uint256) external;
     function prank(address) external;
@@ -84,8 +85,9 @@ interface SushiV3Router {
 }
 
 /// Each venue router the /swap page uses on Base, called through SwapFeeRouter with the same call
-/// shapes as src/lib/amm/smart-routing.ts. Forks Base at the latest block (BASE_FORK_RPC_URL,
-/// default the public endpoint): skip with `--no-match-contract SwapFeeRouterBaseFork` offline.
+/// shapes as src/lib/amm/smart-routing.ts. Forks Base FORK_LAG blocks behind the head
+/// (BASE_FORK_RPC_URL, default the public endpoint): skip with
+/// `--no-match-contract SwapFeeRouterBaseFork` offline.
 contract SwapFeeRouterBaseForkTest is FeeTestBase {
     address constant USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
     address constant WETH = 0x4200000000000000000000000000000000000006;
@@ -99,11 +101,16 @@ contract SwapFeeRouterBaseForkTest is FeeTestBase {
     address constant PANCAKE_V3 = 0x678Aa4bF4E210cf2166753e054d5b7c31cc7fa86;
     address constant SUSHI_V3 = 0xFB7eF66a7e61224DD6FcD0D7d9C3be5C8B049b9f;
     uint256 constant IN = 0.01 ether;
+    /// The public endpoint is load-balanced: a backend can serve the head block before another
+    /// has it, and the fork's state reads then fail with "block not found". 32 blocks (~64s) back,
+    /// every backend has the block.
+    uint256 constant FORK_LAG = 32;
 
     SwapFeeRouter internal fr;
 
     function setUp() public {
         vm.createSelectFork(vm.envOr("BASE_FORK_RPC_URL", string("https://mainnet.base.org")));
+        vm.rollFork(block.number - FORK_LAG);
         address[] memory rs = new address[](8);
         rs[0] = UNI_V2;
         rs[1] = UNI_V3;
