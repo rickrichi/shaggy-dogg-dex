@@ -30,7 +30,7 @@ describe("RouteSizingCard", () => {
     render(<RouteSizingCard />);
     fireEvent.change(screen.getByLabelText("A reserve Y"), { target: { value: "230" } });
     expect(stat("Optimal input q*")).toBe("0.00000");
-    expect(screen.getByText("no profitable size: A ≤ B.")).toBeTruthy();
+    expect(screen.getByText("no profitable size: spread below the break-even.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("B fee %"), { target: { value: "100" } });
     expect(screen.getByText("Fees must be at least 0% and below 100%.")).toBeTruthy();
   });
