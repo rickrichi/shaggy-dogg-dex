@@ -180,7 +180,7 @@ export default function MarketData() {
       </div>
 
       <Card className="bg-white/80 backdrop-blur-sm">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <CardHeader className="flex flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="flex items-center gap-2">
             <BarChart3 className="size-5" /> Live prices
           </CardTitle>
@@ -195,7 +195,7 @@ export default function MarketData() {
               value={search}
               onChange={(e) => setSearch(e.currentTarget.value)}
               placeholder="Search BTC, SOL/USDT…"
-              className="h-8 w-48 text-xs"
+              className="h-8 w-full text-xs sm:w-48"
               aria-label="Search assets"
             />
           </div>

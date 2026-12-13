@@ -287,34 +287,36 @@ export function HintLanding({ h }: { h: HintLandingSummary | undefined }) {
         {h.rankedSkips.toLocaleString()} times (a kind is ranked once it has {h.minSamples} resolved
         hints and lands under {pct(h.lowRate)}).
       </div>
-      <table className="w-full">
-        <thead className="text-left">
-          <tr>
-            <th className="pr-3">Kind</th>
-            <th className="pr-3">Seen</th>
-            <th className="pr-3">Landed</th>
-            <th className="pr-3">Rate</th>
-            <th>Ours (user tx landed)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key} className="border-t">
-              <td className="pr-3">{r.label}</td>
-              <td className="pr-3 tabular-nums">{r.seen.toLocaleString()}</td>
-              <td className="pr-3 tabular-nums">{r.landed.toLocaleString()}</td>
-              <td
-                className={`pr-3 tabular-nums ${r.rate !== null && r.rate < h.lowRate ? "text-amber-600" : ""}`}
-              >
-                {pct(r.rate)}
-              </td>
-              <td className="tabular-nums">
-                {r.sent.toLocaleString()} ({r.sentLanded.toLocaleString()})
-              </td>
+      <div className="max-w-full overflow-x-auto">
+        <table className="w-full">
+          <thead className="text-left">
+            <tr>
+              <th className="pr-3">Kind</th>
+              <th className="pr-3">Seen</th>
+              <th className="pr-3">Landed</th>
+              <th className="pr-3">Rate</th>
+              <th>Ours (user tx landed)</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className="border-t">
+                <td className="pr-3">{r.label}</td>
+                <td className="pr-3 tabular-nums">{r.seen.toLocaleString()}</td>
+                <td className="pr-3 tabular-nums">{r.landed.toLocaleString()}</td>
+                <td
+                  className={`pr-3 tabular-nums ${r.rate !== null && r.rate < h.lowRate ? "text-amber-600" : ""}`}
+                >
+                  {pct(r.rate)}
+                </td>
+                <td className="tabular-nums">
+                  {r.sent.toLocaleString()} ({r.sentLanded.toLocaleString()})
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

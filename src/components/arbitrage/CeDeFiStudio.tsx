@@ -726,9 +726,9 @@ export function CeDeFiStudio({
                 variant="outline"
                 size="sm"
                 onClick={onBackToMatrix}
-                className="mt-1 w-full border-emerald-200 bg-emerald-50/70 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                className="mt-1 h-auto min-h-9 w-full whitespace-normal border-emerald-200 bg-emerald-50/70 py-1.5 text-center text-xs font-bold text-emerald-800 hover:bg-emerald-100"
               >
-                <ArrowLeft className="mr-1.5 size-3.5 text-emerald-600" />← Browse Other Pairs in
+                <ArrowLeft className="mr-1.5 size-3.5 shrink-0 text-emerald-600" />← Browse Other Pairs in
                 Pair Matrix
               </Button>
             )}

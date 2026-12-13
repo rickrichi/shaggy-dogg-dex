@@ -75,8 +75,8 @@ export default function Stake() {
 
       {/* Cross-Link Banner */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50/80 via-purple-50/60 to-white p-4 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
             <Sparkles className="size-5" />
           </div>
           <div>
@@ -88,7 +88,7 @@ export default function Stake() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link to="/launchpad">
             <Button size="sm" variant="outline" className="border-indigo-300 text-indigo-700">
               Launchpad Studio

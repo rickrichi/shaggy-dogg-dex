@@ -75,39 +75,41 @@ function AccountCard({
               </p>
             )}
             {account.endpoint && (
-              <p className="text-slate-500">
+              <p className="break-all text-slate-500">
                 Endpoint {account.endpointVerified ? "verified" : "UNVERIFIED"}: {account.endpoint}
               </p>
             )}
-            <table className="w-full">
-              <thead className="text-slate-400">
-                <tr>
-                  <th className="text-left font-medium">Asset</th>
-                  <th className="text-right font-medium">Available</th>
-                  <th className="text-right font-medium">Reserved by orders</th>
-                  <th className="text-right font-medium">USD value</th>
-                </tr>
-              </thead>
-              <tbody className="font-mono">
-                {account.breakdown?.map((row) => (
-                  <tr
-                    key={row.asset}
-                    className={row.asset === base ? "text-indigo-700" : undefined}
-                  >
-                    <td>{row.asset}</td>
-                    <td className="text-right">{amount(row.free)}</td>
-                    <td
-                      className={`text-right ${row.reserved > 0 ? "text-amber-600" : "text-slate-400"}`}
-                    >
-                      {amount(row.reserved)}
-                    </td>
-                    <td className="text-right">
-                      {row.usdValue == null ? "unpriced" : usd(row.usdValue)}
-                    </td>
+            <div className="max-w-full overflow-x-auto">
+              <table className="w-full">
+                <thead className="text-slate-400">
+                  <tr>
+                    <th className="pr-3 text-left font-medium">Asset</th>
+                    <th className="pr-3 text-right font-medium">Available</th>
+                    <th className="pr-3 text-right font-medium">Reserved by orders</th>
+                    <th className="text-right font-medium">USD value</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="font-mono">
+                  {account.breakdown?.map((row) => (
+                    <tr
+                      key={row.asset}
+                      className={row.asset === base ? "text-indigo-700" : undefined}
+                    >
+                      <td className="pr-3">{row.asset}</td>
+                      <td className="pr-3 text-right">{amount(row.free)}</td>
+                      <td
+                        className={`pr-3 text-right ${row.reserved > 0 ? "text-amber-600" : "text-slate-400"}`}
+                      >
+                        {amount(row.reserved)}
+                      </td>
+                      <td className="text-right">
+                        {row.usdValue == null ? "unpriced" : usd(row.usdValue)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
       </CardContent>
@@ -135,30 +137,32 @@ function PublicMarketQuotes({ snapshot, symbol }: { snapshot: Snapshot | null; s
         {books.length === 0 ? (
           <p>Public quotes unavailable for {symbol}.</p>
         ) : (
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr>
-                <th>Exchange</th>
-                <th>Bid (USD)</th>
-                <th>Ask (USD)</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {books.map((book) => {
-                const age = (book.ageMs ?? Infinity) + Math.max(0, Date.now() - snapshot!.ts);
-                const state = book.status === "live" && age > 5000 ? "stale" : book.status;
-                return (
-                  <tr key={book.exchange}>
-                    <td>{book.exchange}</td>
-                    <td>{book.bid != null && book.bid > 0 ? usd(book.bid) : "—"}</td>
-                    <td>{book.ask != null && book.ask > 0 ? usd(book.ask) : "—"}</td>
-                    <td>{state}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="max-w-full overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th className="pr-3">Exchange</th>
+                  <th className="pr-3">Bid (USD)</th>
+                  <th className="pr-3">Ask (USD)</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {books.map((book) => {
+                  const age = (book.ageMs ?? Infinity) + Math.max(0, Date.now() - snapshot!.ts);
+                  const state = book.status === "live" && age > 5000 ? "stale" : book.status;
+                  return (
+                    <tr key={book.exchange}>
+                      <td className="pr-3">{book.exchange}</td>
+                      <td className="pr-3">{book.bid != null && book.bid > 0 ? usd(book.bid) : "—"}</td>
+                      <td className="pr-3">{book.ask != null && book.ask > 0 ? usd(book.ask) : "—"}</td>
+                      <td>{state}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </CardContent>
     </Card>

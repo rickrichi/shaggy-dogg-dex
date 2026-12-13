@@ -142,13 +142,13 @@ export function RouteSizingCard() {
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="space-y-2">
             <div className="text-xs font-semibold uppercase tracking-wide">DEX A (buy X)</div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
               <F id="ax" label="A reserve X" v={v} set={set} />
               <F id="ay" label="A reserve Y" v={v} set={set} />
               <F id="af" label="A fee %" v={v} set={set} />
             </div>
             <div className="text-xs font-semibold uppercase tracking-wide">DEX B (sell X)</div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
               <F id="bx" label="B reserve X" v={v} set={set} />
               <F id="by" label="B reserve Y" v={v} set={set} />
               <F id="bf" label="B fee %" v={v} set={set} />

@@ -846,40 +846,42 @@ function PairDetail({
               No recent trades recorded.
             </p>
           ) : (
-            <table className="w-full text-xs">
-              <thead className="text-gray-400">
-                <tr>
-                  <th className="text-left font-medium">Time</th>
-                  <th className="text-right font-medium">Price</th>
-                  <th className="text-right font-medium">Size</th>
-                  <th className="text-right font-medium">Side</th>
-                </tr>
-              </thead>
-              <tbody className="font-mono">
-                {trades.data.slice(0, 10).map((t) => (
-                  <tr key={t.trade_id}>
-                    <td>{new Date(t.ts_ms).toLocaleTimeString()}</td>
-                    <td className="text-right">{price(t.price)}</td>
-                    <td className="text-right">
-                      {Number(t.size).toLocaleString("en-US", {
-                        maximumFractionDigits: 6,
-                      })}
-                    </td>
-                    <td
-                      className={`text-right ${
-                        t.side === "buy"
-                          ? "text-emerald-600"
-                          : t.side === "sell"
-                            ? "text-rose-600"
-                            : "text-gray-400"
-                      }`}
-                    >
-                      {t.side ?? "—"}
-                    </td>
+            <div className="max-w-full overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="text-gray-400">
+                  <tr>
+                    <th className="pr-2 text-left font-medium">Time</th>
+                    <th className="pr-2 text-right font-medium">Price</th>
+                    <th className="pr-2 text-right font-medium">Size</th>
+                    <th className="text-right font-medium">Side</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="font-mono">
+                  {trades.data.slice(0, 10).map((t) => (
+                    <tr key={t.trade_id}>
+                      <td className="whitespace-nowrap pr-2">{new Date(t.ts_ms).toLocaleTimeString()}</td>
+                      <td className="whitespace-nowrap pr-2 text-right">{price(t.price)}</td>
+                      <td className="whitespace-nowrap pr-2 text-right">
+                        {Number(t.size).toLocaleString("en-US", {
+                          maximumFractionDigits: 6,
+                        })}
+                      </td>
+                      <td
+                        className={`whitespace-nowrap text-right ${
+                          t.side === "buy"
+                            ? "text-emerald-600"
+                            : t.side === "sell"
+                              ? "text-rose-600"
+                              : "text-gray-400"
+                        }`}
+                      >
+                        {t.side ?? "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </CardContent>

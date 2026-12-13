@@ -940,7 +940,7 @@ export function V2ToV3MigrationWizard({
               <Button
                 type="button"
                 variant="outline"
-                className="mt-4 w-full border-purple-200 text-purple-800 hover:bg-purple-50"
+                className="mt-4 h-auto min-h-10 w-full whitespace-normal border-purple-200 py-2 text-purple-800 hover:bg-purple-50"
                 onClick={openWalletConnect}
               >
                 <Wallet className="mr-2 size-4" /> Connect Wallet to Check V2 LP
@@ -1077,14 +1077,14 @@ export function V2ToV3MigrationWizard({
             {!isConnected ? (
               <Button
                 type="button"
-                className="mt-4 w-full bg-gradient-to-r from-indigo-600 to-purple-600 font-bold text-white hover:from-indigo-700 hover:to-purple-700"
+                className="mt-4 h-auto min-h-10 w-full whitespace-normal bg-gradient-to-r from-indigo-600 to-purple-600 py-2 font-bold text-white hover:from-indigo-700 hover:to-purple-700"
                 onClick={openWalletConnect}
               >
                 <Wallet className="mr-2 size-4" /> Connect Wallet to Supply V3
               </Button>
             ) : (
               <Button
-                className="mt-4 w-full bg-gradient-to-r from-indigo-600 to-purple-600 font-bold text-white hover:from-indigo-700 hover:to-purple-700"
+                className="mt-4 h-auto min-h-10 w-full whitespace-normal bg-gradient-to-r from-indigo-600 to-purple-600 py-2 font-bold text-white hover:from-indigo-700 hover:to-purple-700"
                 disabled={
                   busy ||
                   tokenBalance === 0n ||
@@ -1135,7 +1135,7 @@ export function V2ToV3MigrationWizard({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
                 <strong>Live Uniswap V3 Pool ({feeTier / 10000}%):</strong>{" "}
-                <code className="font-mono text-[11px]">{v3PoolAddress}</code>
+                <code className="break-all font-mono text-[11px]">{v3PoolAddress}</code>
               </span>
               <div className="flex items-center gap-3">
                 {activePair.stakingEligible && (

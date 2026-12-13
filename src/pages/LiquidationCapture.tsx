@@ -149,7 +149,7 @@ function Labeled({
   className?: string;
 }) {
   return (
-    <label className={`block text-xs text-muted-foreground ${className ?? ""}`}>
+    <label className={`block min-w-0 text-xs text-muted-foreground ${className ?? ""}`}>
       {label}
       <Input
         className="mt-1 h-8 tabular-nums"
@@ -163,9 +163,9 @@ function Labeled({
 
 function Out({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b py-1 last:border-b-0">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b py-1 last:border-b-0">
       <span className="text-muted-foreground">{label}</span>
-      <span className={`tabular-nums ${strong ? "font-semibold" : ""}`}>{value}</span>
+      <span className={`min-w-0 [overflow-wrap:anywhere] tabular-nums ${strong ? "font-semibold" : ""}`}>{value}</span>
     </div>
   );
 }
@@ -241,7 +241,7 @@ export function LiquidationCalculator() {
       <div className="space-y-2">
         <div className="text-xs font-medium uppercase tracking-wide">Position</div>
         {collateral.map((c, i) => (
-          <div key={`c${i}`} className="grid grid-cols-4 gap-1">
+          <div key={`c${i}`} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Labeled
               label="Collateral"
               value={c.symbol}
@@ -261,7 +261,7 @@ export function LiquidationCalculator() {
           </div>
         ))}
         {debt.map((d, i) => (
-          <div key={`d${i}`} className="grid grid-cols-4 gap-1">
+          <div key={`d${i}`} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Labeled label="Debt" value={d.symbol} onChange={(x) => editDebt(i, "symbol", x)} />
             <Labeled
               label="Debt amount"
@@ -471,22 +471,24 @@ export function LiquidationCaptureCard({ summary }: { summary: MevSummary }) {
         </div>
         <details className="rounded-md border p-3">
           <summary className="cursor-pointer text-xs font-medium">Threat model checklist</summary>
-          <table className="mt-2 w-full text-xs">
-            <thead className="text-left text-muted-foreground">
-              <tr>
-                <th className="py-1 pr-3">Threat</th>
-                <th>Mitigation</th>
-              </tr>
-            </thead>
-            <tbody>
-              {THREAT_MODEL.map(([threat, mitigation]) => (
-                <tr key={threat} className="border-t">
-                  <td className="py-1 pr-3 font-medium">{threat}</td>
-                  <td className="text-muted-foreground">{mitigation}</td>
+          <div className="mt-2 max-w-full overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-muted-foreground">
+                <tr>
+                  <th className="py-1 pr-3">Threat</th>
+                  <th>Mitigation</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {THREAT_MODEL.map(([threat, mitigation]) => (
+                  <tr key={threat} className="border-t">
+                    <td className="py-1 pr-3 font-medium">{threat}</td>
+                    <td className="text-muted-foreground">{mitigation}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </details>
       </CardContent>
     </Card>

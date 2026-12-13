@@ -410,26 +410,28 @@ export function EthereumLossCard({ insights }: { insights: ArbInsights }) {
           </div>
         </div>
         {builders.length > 0 && (
-          <table className="w-full text-left font-mono text-xs">
-            <thead className="font-sans text-muted-foreground">
-              <tr>
-                <th className="py-1 pr-2">Block builder</th>
-                <th className="pr-2">Outbid, lost</th>
-                <th className="pr-2">Floor-limited</th>
-                <th>Outpriced</th>
-              </tr>
-            </thead>
-            <tbody>
-              {builders.map((b) => (
-                <tr key={b.name} className="border-t">
-                  <td className="py-1 pr-2">{b.name}</td>
-                  <td className="pr-2">{b.outbidButLost}</td>
-                  <td className="pr-2">{b.floorLimited}</td>
-                  <td>{b.outpriced}</td>
+          <div className="max-w-full overflow-x-auto">
+            <table className="w-full text-left font-mono text-xs">
+              <thead className="font-sans text-muted-foreground">
+                <tr>
+                  <th className="py-1 pr-2">Block builder</th>
+                  <th className="pr-2">Outbid, lost</th>
+                  <th className="pr-2">Floor-limited</th>
+                  <th>Outpriced</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {builders.map((b) => (
+                  <tr key={b.name} className="border-t">
+                    <td className="py-1 pr-2">{b.name}</td>
+                    <td className="pr-2">{b.outbidButLost}</td>
+                    <td className="pr-2">{b.floorLimited}</td>
+                    <td>{b.outpriced}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <div className="rounded-lg border p-2 text-xs">
           <div className="font-semibold">Builder routing fix (bundles name 18 builders)</div>

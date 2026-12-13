@@ -454,7 +454,7 @@ export const SwapCard = memo<SwapCardProps>(
         </Dialog>
 
         <CardHeader className="border-b border-slate-100/90 bg-gradient-to-r from-purple-50/40 via-white to-pink-50/40 px-4 pb-3 pt-3.5 sm:px-5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <h2 className="text-lg font-bold leading-none tracking-tight text-slate-900">
                 Swap

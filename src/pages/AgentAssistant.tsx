@@ -176,7 +176,7 @@ export default function AgentAssistant() {
       <AgentRequirements
         providers={chatConfigured === null ? undefined : discoveryUnavailable ? null : providers}
       />
-      <div className="mb-6 flex gap-2" aria-label="Assistant mode">
+      <div className="mb-6 flex flex-wrap gap-2" aria-label="Assistant mode">
         <Button
           variant={mode === "tools" ? "default" : "outline"}
           onClick={() => setMode("tools")}

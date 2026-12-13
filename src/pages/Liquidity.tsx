@@ -1131,24 +1131,24 @@ export default function Liquidity() {
         className="space-y-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-indigo-100 bg-white p-3 shadow-xs">
-          <TabsList className="grid w-full grid-cols-3 border bg-slate-100/80 p-1 sm:w-auto">
+          <TabsList className="grid h-auto w-full grid-cols-1 gap-1 border bg-slate-100/80 p-1 sm:w-auto sm:grid-cols-3">
             <TabsTrigger
               value="migrate"
-              className="font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-600 data-[state=active]:to-purple-600 data-[state=active]:text-white"
+              className="h-auto whitespace-normal py-2 font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-600 data-[state=active]:to-purple-600 data-[state=active]:text-white"
             >
-              <Sparkles className="mr-1.5 size-4" /> V2 ➔ V3 Migration
+              <Sparkles className="mr-1.5 size-4 shrink-0" /> V2 ➔ V3 Migration
             </TabsTrigger>
             <TabsTrigger
               value="v3"
-              className="font-semibold data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
+              className="h-auto whitespace-normal py-2 font-semibold data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
             >
-              <Layers className="mr-1.5 size-4" /> Uniswap V3
+              <Layers className="mr-1.5 size-4 shrink-0" /> Uniswap V3
             </TabsTrigger>
             <TabsTrigger
               value="v2"
-              className="font-semibold data-[state=active]:bg-slate-800 data-[state=active]:text-white"
+              className="h-auto whitespace-normal py-2 font-semibold data-[state=active]:bg-slate-800 data-[state=active]:text-white"
             >
-              <Droplet className="mr-1.5 size-4" /> Uniswap V2 (Classic)
+              <Droplet className="mr-1.5 size-4 shrink-0" /> Uniswap V2 (Classic)
             </TabsTrigger>
           </TabsList>
 
@@ -1300,7 +1300,7 @@ export default function Liquidity() {
             {/* Right: Add/Remove Interface */}
             <div className="lg:col-span-2">
               <Card className="border-2 border-blue-200/80 shadow-xs">
-                <CardContent className="p-6">
+                <CardContent className="p-4 sm:p-6">
                   <Tabs
                     value={mode}
                     onValueChange={(v) => {
@@ -1311,19 +1311,19 @@ export default function Liquidity() {
                     className="space-y-5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <TabsList className="grid w-full grid-cols-2 sm:w-80">
-                        <TabsTrigger value="add">
-                          <Plus className="mr-1 size-4" />
+                      <TabsList className="grid h-auto w-full grid-cols-2 sm:w-80">
+                        <TabsTrigger value="add" className="h-auto whitespace-normal px-2 py-1.5 text-xs sm:px-3 sm:text-sm">
+                          <Plus className="mr-1 size-4 shrink-0" />
                           Add Liquidity
                         </TabsTrigger>
-                        <TabsTrigger value="remove">
-                          <Minus className="mr-1 size-4" />
+                        <TabsTrigger value="remove" className="h-auto whitespace-normal px-2 py-1.5 text-xs sm:px-3 sm:text-sm">
+                          <Minus className="mr-1 size-4 shrink-0" />
                           Remove Liquidity
                         </TabsTrigger>
                       </TabsList>
 
                       {/* Configurable Slippage Tolerance */}
-                      <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
                         <span className="text-slate-500">Max Slippage:</span>
                         {SLIPPAGE_PRESETS_BPS.map((preset) => (
                           <button

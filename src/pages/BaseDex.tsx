@@ -367,7 +367,7 @@ export default function BaseDex({ initialMode = "swap" }: { initialMode?: Mode }
           <CardTitle>Trade and manage liquidity</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {(["swap", "add", "remove"] as Mode[]).map((m) => (
               <Button
                 key={m}

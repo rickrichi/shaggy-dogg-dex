@@ -2202,61 +2202,61 @@ export default function Arbitrage() {
 
       {/* Main Execution Tabs - Auto-Pilot Prominently Featured */}
       <Tabs value={activeArbitrageTab} onValueChange={handleTabChange} className="space-y-6">
-        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 border border-purple-100 bg-white/70 p-1 shadow-sm sm:grid-cols-4 xl:grid-cols-8">
+        <TabsList className="grid h-auto w-full grid-cols-1 gap-1 border border-purple-100 bg-white/70 p-1 shadow-sm min-[380px]:grid-cols-2 sm:grid-cols-4 xl:grid-cols-8">
           <TabsTrigger
             value="matrix"
-            className="flex items-center gap-2 font-bold text-emerald-800 data-[state=active]:bg-emerald-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-bold text-emerald-800 data-[state=active]:bg-emerald-600 data-[state=active]:text-white"
           >
-            <Sparkles className="size-4" />
+            <Sparkles className="size-4 shrink-0" />
             📊 Pair Matrix
           </TabsTrigger>
           <TabsTrigger
             value="cedefi"
-            className="flex items-center gap-2 font-bold text-indigo-800 data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-bold text-indigo-800 data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
           >
-            <Globe className="size-4" />
+            <Globe className="size-4 shrink-0" />
             🌐 CeDeFi L2 Books
           </TabsTrigger>
           <TabsTrigger
             value="autopilot"
-            className="flex items-center gap-2 font-bold text-purple-800 data-[state=active]:bg-purple-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-bold text-purple-800 data-[state=active]:bg-purple-600 data-[state=active]:text-white"
           >
-            <Bot className="size-4" />
+            <Bot className="size-4 shrink-0" />
             🤖 AI Auto-Pilot
           </TabsTrigger>
           <TabsTrigger
             value="triangular"
-            className="flex items-center gap-2 font-semibold text-slate-700 data-[state=active]:bg-purple-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-semibold text-slate-700 data-[state=active]:bg-purple-600 data-[state=active]:text-white"
           >
-            <TrendingUp className="size-4" />
+            <TrendingUp className="size-4 shrink-0" />
             1. Triangular
           </TabsTrigger>
           <TabsTrigger
             value="dualpool"
-            className="flex items-center gap-2 font-semibold text-slate-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-semibold text-slate-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
           >
-            <Layers className="size-4" />
+            <Layers className="size-4 shrink-0" />
             2. Cross-DEX
           </TabsTrigger>
           <TabsTrigger
             value="flashloan"
-            className="flex items-center gap-2 font-semibold text-slate-700 data-[state=active]:bg-amber-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-semibold text-slate-700 data-[state=active]:bg-amber-600 data-[state=active]:text-white"
           >
-            <Zap className="size-4" />
+            <Zap className="size-4 shrink-0" />
             3. Flash Loans
           </TabsTrigger>
           <TabsTrigger
             value="live"
-            className="flex items-center gap-2 font-bold text-rose-700 data-[state=active]:bg-rose-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-bold text-rose-700 data-[state=active]:bg-rose-600 data-[state=active]:text-white"
           >
-            <Radio className="size-4" />
+            <Radio className="size-4 shrink-0" />
             🔴 Live Desk
           </TabsTrigger>
           <TabsTrigger
             value="console"
-            className="flex items-center gap-2 font-semibold text-slate-700 data-[state=active]:bg-rose-600 data-[state=active]:text-white"
+            className="flex h-auto items-center gap-2 whitespace-normal px-2.5 py-1.5 font-semibold text-slate-700 data-[state=active]:bg-rose-600 data-[state=active]:text-white"
           >
-            <Activity className="size-4" />
+            <Activity className="size-4 shrink-0" />
             4. Console ({txHistory.length})
           </TabsTrigger>
         </TabsList>
@@ -2987,7 +2987,7 @@ export default function Arbitrage() {
                     <Button
                       onClick={() => handleExecuteLiveTriangular()}
                       disabled={isExecutingTri || !isConnected || !isBaseNetwork}
-                      className="w-full bg-gradient-to-r from-purple-600 to-rose-600 font-bold text-white shadow-md hover:from-purple-700 hover:to-rose-700"
+                      className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-purple-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-purple-700 hover:to-rose-700"
                       size="lg"
                     >
                       {isExecutingTri ? (
@@ -3118,13 +3118,13 @@ export default function Arbitrage() {
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 pt-2">
+                      <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
                         <Button
                           onClick={() => handleExecuteLiveSpreadLeg("UNISWAP", "BUY")}
                           disabled={isExecutingSpread || !isConnected}
                           variant="outline"
                           size="sm"
-                          className="border-purple-300 font-bold text-purple-900 hover:bg-purple-50"
+                          className="h-auto min-h-9 whitespace-normal border-purple-300 py-2 text-center font-bold text-purple-900 hover:bg-purple-50"
                         >
                           ⚡ Sell {dualUnits} ETH → USDC on Uniswap V3
                         </Button>
@@ -3133,7 +3133,7 @@ export default function Arbitrage() {
                           disabled={isExecutingSpread || !isConnected}
                           variant="outline"
                           size="sm"
-                          className="border-indigo-300 font-bold text-indigo-900 hover:bg-indigo-50"
+                          className="h-auto min-h-9 whitespace-normal border-indigo-300 py-2 text-center font-bold text-indigo-900 hover:bg-indigo-50"
                         >
                           ⚡ Sell USDC → ETH on Aerodrome
                         </Button>
@@ -3142,7 +3142,7 @@ export default function Arbitrage() {
                         onClick={() => handleExecuteAtomicSpread(dualUnits)}
                         disabled={isExecutingSpread || !isConnected}
                         size="sm"
-                        className="mt-2 w-full bg-slate-900 font-bold text-white hover:bg-slate-800"
+                        className="mt-2 h-auto min-h-9 w-full whitespace-normal bg-slate-900 py-2 text-center font-bold text-white hover:bg-slate-800"
                       >
                         ⚛️ Run both legs atomically ({dualUnits} WETH flash loan)
                       </Button>
@@ -3219,7 +3219,7 @@ export default function Arbitrage() {
                   </div>
 
                   <div className="space-y-3 rounded-lg border border-amber-200/80 bg-amber-50/40 p-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <Label htmlFor="borrowerContract" className="font-semibold text-gray-800">
                         Arbitrage Router Contract
                       </Label>
@@ -3255,7 +3255,7 @@ export default function Arbitrage() {
                       size="sm"
                       onClick={handleDeployAtomicRouter}
                       disabled={isDeployingRouter || !isConnected || !isBaseNetwork}
-                      className="w-full border-emerald-400 bg-emerald-600 font-bold text-white shadow-sm hover:bg-emerald-700"
+                      className="h-auto min-h-9 w-full whitespace-normal border-emerald-400 bg-emerald-600 py-2 text-center font-bold text-white shadow-sm hover:bg-emerald-700"
                     >
                       {isDeployingRouter ? (
                         <>
@@ -3294,7 +3294,7 @@ export default function Arbitrage() {
                     <Button
                       onClick={handleExecuteLiveFlashLoan}
                       disabled={isExecutingFlash || !isConnected || !isBaseNetwork}
-                      className="w-full bg-gradient-to-r from-amber-600 to-rose-600 font-bold text-white shadow-md hover:from-amber-700 hover:to-rose-700"
+                      className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-amber-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-amber-700 hover:to-rose-700"
                       size="lg"
                     >
                       {isExecutingFlash ? (

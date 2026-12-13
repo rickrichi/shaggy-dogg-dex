@@ -735,7 +735,7 @@ export default function MevBot() {
 
       {s ? (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
             <Stat
               label="Last block checked"
               value={s.lastBlock ? `#${s.lastBlock}` : "—"}
@@ -1383,7 +1383,7 @@ export function GoldSpokeCard({ spoke: p, now }: { spoke: GoldSpokeSummary; now:
           re-checks every borrower behind each gold update and prices each liquidation exactly
           (flash loan, the Spoke&apos;s liquidation, XAUt sale, builder bid).
         </p>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
           <Stat
             label="Borrowers indexed"
             value={p.borrowers.toLocaleString()}
@@ -1424,7 +1424,7 @@ export function GoldSpokeCard({ spoke: p, now }: { spoke: GoldSpokeSummary; now:
           />
         </div>
         {p.currentlyUnder !== undefined ? (
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 md:grid-cols-4">
             <Stat
               label="Currently under 1"
               value={p.currentlyUnder.toLocaleString()}
@@ -1743,7 +1743,7 @@ export function LendingMonitorCard({
                 </p>
               </div>
             ) : null}
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
               <Stat
                 label="Last block checked"
                 value={s.lastBlock ? `#${s.lastBlock}` : "—"}
@@ -1860,7 +1860,7 @@ function SparkLendCard({ now }: { now: number }) {
         ) : null}
         {s ? (
           <>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
               <Stat
                 label="Last block checked"
                 value={s.lastBlock ? `#${s.lastBlock}` : "—"}

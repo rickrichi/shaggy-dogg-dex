@@ -922,7 +922,7 @@ export default function DexStaking() {
                     )}
                     <div
                       aria-hidden="true"
-                      className="mt-4 flex items-center gap-1.5 text-[11px] font-bold uppercase"
+                      className="mt-4 flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase"
                     >
                       <Check className="size-4 text-indigo-600" />
                       Route

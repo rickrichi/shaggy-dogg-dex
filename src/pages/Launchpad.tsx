@@ -318,15 +318,15 @@ export default function Launchpad() {
       <LaunchpadNav />
 
       {/* Hero Header */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-purple-900 via-indigo-900 to-blue-900 p-8 text-white shadow-xl">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-purple-900 via-indigo-900 to-blue-900 p-5 text-white shadow-xl sm:p-8">
         <div className="relative z-10 max-w-3xl space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <Badge className="border-purple-400/40 bg-purple-500/30 text-purple-200">
-              <Sparkles className="mr-1 size-3 text-purple-300" />
+              <Sparkles className="mr-1 size-3 shrink-0 text-purple-300" />
               Base Mainnet Protocol Studio
             </Badge>
-            <Badge className="border-emerald-400/40 bg-emerald-500/30 text-emerald-200">
-              <ShieldCheck className="mr-1 size-3 text-emerald-300" />
+            <Badge className="whitespace-normal border-emerald-400/40 bg-emerald-500/30 text-left text-emerald-200">
+              <ShieldCheck className="mr-1 size-3 shrink-0 text-emerald-300" />
               Open to any wallet · you sign, pay gas and the launch fee, and own what you deploy
             </Badge>
             <Badge className="border-blue-400/40 bg-blue-500/30 text-blue-200">
@@ -366,8 +366,8 @@ export default function Launchpad() {
 
       {/* Managing Deployed Protocol Banner */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50/80 via-purple-50/60 to-white p-4 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
             <Sparkles className="size-5" />
           </div>
           <div>
@@ -378,7 +378,7 @@ export default function Launchpad() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link to="/stake">
             <Button
               size="sm"
@@ -406,29 +406,29 @@ export default function Launchpad() {
         activationMode="manual"
         className="space-y-6"
       >
-        <TabsList className="grid h-auto w-full grid-cols-2 border border-purple-100 bg-white/70 p-1 shadow-sm backdrop-blur sm:grid-cols-4">
-          <TabsTrigger value="identity" className="flex items-center gap-2">
-            <Coins className="size-4 text-purple-600" />
+        <TabsList className="grid h-auto w-full grid-cols-1 gap-1 border border-purple-100 bg-white/70 p-1 shadow-sm backdrop-blur min-[380px]:grid-cols-2 sm:grid-cols-4">
+          <TabsTrigger value="identity" className="flex h-auto items-center gap-2 whitespace-normal py-2">
+            <Coins className="size-4 shrink-0 text-purple-600" />
             <span className="font-semibold">1. Token Identity</span>
           </TabsTrigger>
           <TabsTrigger
             value="archetype"
             disabled={!identityValid}
-            className="flex items-center gap-2"
+            className="flex h-auto items-center gap-2 whitespace-normal py-2"
           >
-            <Layers className="size-4 text-indigo-600" />
+            <Layers className="size-4 shrink-0 text-indigo-600" />
             <span className="font-semibold">2. Purpose & Lending</span>
           </TabsTrigger>
           <TabsTrigger
             value="liquidity"
             disabled={!identityValid}
-            className="flex items-center gap-2"
+            className="flex h-auto items-center gap-2 whitespace-normal py-2"
           >
-            <Rocket className="size-4 text-blue-600" />
+            <Rocket className="size-4 shrink-0 text-blue-600" />
             <span className="font-semibold">3. Multi-DEX Seeder</span>
           </TabsTrigger>
-          <TabsTrigger value="review" disabled={!identityValid} className="flex items-center gap-2">
-            <ShieldCheck className="size-4 text-emerald-600" />
+          <TabsTrigger value="review" disabled={!identityValid} className="flex h-auto items-center gap-2 whitespace-normal py-2">
+            <ShieldCheck className="size-4 shrink-0 text-emerald-600" />
             <span className="font-semibold">4. Review & Deploy</span>
           </TabsTrigger>
         </TabsList>
@@ -515,7 +515,7 @@ export default function Launchpad() {
                   )}
                   <p className="text-xs text-gray-500">
                     100% of this positive whole-number supply will be minted on deployment. Maximum:{" "}
-                    {MAX_WHOLE_TOKEN_SUPPLY.toString()}.
+                    <span className="break-all">{MAX_WHOLE_TOKEN_SUPPLY.toString()}</span>.
                   </p>
                 </div>
 

@@ -67,7 +67,7 @@ export function AgentRequirements({ providers }: AgentRequirementsProps) {
         <li>
           <strong>For AI conversation, nothing extra.</strong> Choose Claude, ChatGPT or Gemini in
           the assistant. {models} You can instead connect your own AI client over MCP at{" "}
-          <code>https://dex.lumsian.com/api/agents/mcp</code>.
+          <code className="break-all">https://dex.lumsian.com/api/agents/mcp</code>.
         </li>
       </ol>
     </section>

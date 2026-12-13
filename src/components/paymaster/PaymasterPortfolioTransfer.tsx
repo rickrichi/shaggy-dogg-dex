@@ -1205,24 +1205,24 @@ export function PaymasterPortfolioTransfer() {
             setTxHash(null);
           }}
         >
-          <TabsList className="grid h-12 w-full grid-cols-3 rounded-2xl bg-slate-100/90 p-1">
+          <TabsList className="grid h-auto min-h-12 w-full grid-cols-1 gap-1 rounded-2xl bg-slate-100/90 p-1 min-[400px]:grid-cols-3">
             <TabsTrigger
               value="transfer"
-              className="flex items-center gap-1.5 rounded-xl text-xs font-semibold data-[state=active]:bg-white data-[state=active]:text-purple-900 data-[state=active]:shadow-sm sm:text-sm"
+              className="flex h-auto items-center gap-1.5 whitespace-normal rounded-xl px-2.5 py-2 text-xs font-semibold data-[state=active]:bg-white data-[state=active]:text-purple-900 data-[state=active]:shadow-sm sm:text-sm"
             >
-              <Send className="size-3.5" /> Transfer Token
+              <Send className="size-3.5 shrink-0" /> Transfer Token
             </TabsTrigger>
             <TabsTrigger
               value="swap"
-              className="flex items-center gap-1.5 rounded-xl text-xs font-semibold data-[state=active]:bg-white data-[state=active]:text-purple-900 data-[state=active]:shadow-sm sm:text-sm"
+              className="flex h-auto items-center gap-1.5 whitespace-normal rounded-xl px-2.5 py-2 text-xs font-semibold data-[state=active]:bg-white data-[state=active]:text-purple-900 data-[state=active]:shadow-sm sm:text-sm"
             >
-              <ArrowRightLeft className="size-3.5" /> Swap Token
+              <ArrowRightLeft className="size-3.5 shrink-0" /> Swap Token
             </TabsTrigger>
             <TabsTrigger
               value="stake"
-              className="flex items-center gap-1.5 rounded-xl text-xs font-semibold data-[state=active]:bg-white data-[state=active]:text-purple-900 data-[state=active]:shadow-sm sm:text-sm"
+              className="flex h-auto items-center gap-1.5 whitespace-normal rounded-xl px-2.5 py-2 text-xs font-semibold data-[state=active]:bg-white data-[state=active]:text-purple-900 data-[state=active]:shadow-sm sm:text-sm"
             >
-              <Lock className="size-3.5" /> Stake / Vault
+              <Lock className="size-3.5 shrink-0" /> Stake / Vault
             </TabsTrigger>
           </TabsList>
 
