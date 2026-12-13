@@ -249,7 +249,7 @@ export const Layout = ({ children }: LayoutProps) => {
             </div>
             <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-gray-500">
               <a
-                href="https://base.blockscout.com/token/0x051c758521971f5c5a84edaf18eea12854375469"
+                href="https://basescan.org/address/0x051c758521971f5c5a84eDaF18EEA12854375469"
                 target="_blank"
                 rel="noreferrer"
                 className="hover:text-purple-600 hover:underline"
