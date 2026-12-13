@@ -7,8 +7,8 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getUniswapV3Deployment } from "@/config/contracts";
 import {
   BASE_EXTRA_VENUES,
-  SPONSORED_ROUTE_VENUES,
   type SmartRouteVenue,
+  SPONSORED_ROUTE_VENUES,
 } from "@/lib/amm/smart-routing";
 import { formatSwapAmount } from "@/lib/format-swap-amount";
 
@@ -117,7 +117,7 @@ export function PriceChart({ swap }: { swap: UseSwapReturn }) {
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-3.5 px-4 pb-4 pt-4 sm:px-5">
+      <CardContent className="space-y-3.5 p-4 sm:px-5">
         {showQuotes &&
           !quote.preferredVenue &&
           quote.savingsAmount &&

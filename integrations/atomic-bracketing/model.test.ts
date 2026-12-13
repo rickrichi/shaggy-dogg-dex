@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { amountOut, evaluate, simulate, type Inputs } from "./model";
+
+import { amountOut, evaluate, type Inputs,simulate } from "./model";
 
 const unit = 10n ** 18n;
 const example = (): Inputs => ({

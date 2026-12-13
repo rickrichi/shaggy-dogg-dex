@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -16,8 +17,9 @@ import {
   TransactionReceiptNotFoundError,
   zeroAddress,
 } from "viem";
+import { type PrivateKeyAccount,privateKeyToAccount } from "viem/accounts";
+
 import type { Address, Hex, PublicClient } from "viem";
-import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 
 export const APPROVED_MAINNET_OPERATORS: readonly Address[] = [
   "0x804E445427A0B867278a838C2d81a93A3A3200Be",

@@ -1,18 +1,20 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+
 import {
-  encodeEventTopics,
   encodeAbiParameters,
+  encodeEventTopics,
+  type Hex,
   keccak256,
   numberToHex,
   parseAbi,
-  type Hex,
   type PublicClient,
   TransactionReceiptNotFoundError,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
 import {
   APPROVED_MAINNET_OPERATOR,
   APPROVED_MAINNET_OPERATORS,

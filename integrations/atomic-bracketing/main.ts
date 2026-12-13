@@ -2,6 +2,7 @@
 // Pending-order 3-tx bracketing model stays shadow-only; OperatorSwapSettlement supports guarded live canary sales via private relays.
 import fs from "node:fs";
 import path from "node:path";
+
 import {
   createPublicClient,
   decodeFunctionData,
@@ -11,10 +12,10 @@ import {
   parseAbi,
   zeroAddress,
 } from "viem";
-import type { Address, Hex } from "viem";
 import { mainnet } from "viem/chains";
+
 import { Journal, loadJson, MonitorSummaryBuilder, saveJson, sleep } from "../../core.js";
-import type { PluginContext } from "../../plugin.js";
+
 import { evaluate } from "./model.js";
 import {
   APPROVED_MAINNET_OPERATOR,
@@ -22,12 +23,15 @@ import {
   DEFAULT_PRIVATE_RELAY_URLS,
   executeOperatorSettlement,
   fileSettlementRiskStore,
+  type LiveSettlementConfig,
   loadLiveSettlementConfig,
   MAINNET_USDC,
   previewOperatorSettlement,
   SettlementRiskGuard,
-  type LiveSettlementConfig,
 } from "./operator-settlement.js";
+
+import type { Address, Hex } from "viem";
+import type { PluginContext } from "../../plugin.js";
 
 const routerAbi = parseAbi([
   "function factory() view returns (address)",

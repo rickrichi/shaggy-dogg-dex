@@ -662,7 +662,7 @@ export const SwapCard = memo<SwapCardProps>(
                     placeholder="0.0"
                     value={state.sellAmount}
                     onChange={(e) => actions.setSellAmount(e.target.value)}
-                    className="h-10 border-0 bg-transparent px-0 py-0 font-mono text-2xl font-semibold tabular-nums tracking-tight text-slate-900 shadow-none [appearance:textfield] placeholder:text-slate-300 focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-[26px] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    className="h-10 border-0 bg-transparent p-0 font-mono text-2xl font-semibold tabular-nums tracking-tight text-slate-900 shadow-none [appearance:textfield] placeholder:text-slate-300 focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-[26px] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     min="0"
                     step="any"
                     aria-label="Amount to sell"
@@ -822,7 +822,7 @@ export const SwapCard = memo<SwapCardProps>(
                     placeholder="0.0"
                     value={state.buyAmount ? formatSwapAmount(state.buyAmount) : ""}
                     title={state.buyAmount}
-                    className="h-10 border-0 bg-transparent px-0 py-0 font-mono text-2xl font-semibold tabular-nums tracking-tight text-slate-900 shadow-none placeholder:text-slate-300 focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-[26px]"
+                    className="h-10 border-0 bg-transparent p-0 font-mono text-2xl font-semibold tabular-nums tracking-tight text-slate-900 shadow-none placeholder:text-slate-300 focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-[26px]"
                     readOnly
                     aria-label="Amount to receive"
                   />
