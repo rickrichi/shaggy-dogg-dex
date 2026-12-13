@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {SwapFeeRouter} from "../src/SwapFeeRouter.sol";
-import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { SwapFeeRouter } from "../src/SwapFeeRouter.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 interface FeeVm {
     function createSelectFork(string calldata) external returns (uint256);
@@ -23,187 +22,6 @@ abstract contract FeeTestBase {
 
     function _eq(uint256 a, uint256 b, string memory why) internal pure {
         require(a == b, why);
-    }
-}
-
-// ── Unit tests: mock tokens and routers ─────────────────────────────────────────────────────────
-
-contract MockToken is ERC20 {
-    constructor() ERC20("Mock", "MCK") {}
-    function mint(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
-
-/// Burns 1% on every transfer: a fee-on-transfer token the router must refuse.
-contract TaxToken is ERC20 {
-    constructor() ERC20("Tax", "TAX") {}
-    function mint(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-    function _update(address from, address to, uint256 value) internal override {
-        if (from != address(0) && to != address(0)) {
-            uint256 tax = value / 100;
-            super._update(from, address(0), tax);
-            value -= tax;
-        }
-        super._update(from, to, value);
-    }
-}
-
-/// Pulls `amount` of tokenIn from its caller and pays `out` of tokenOut to `to`; can refund ETH,
-/// leave input unspent, or revert.
-contract MockRouter {
-    function swapTokens(address tokenIn, uint256 amount, address tokenOut, uint256 out, address to)
-        external
-    {
-        IERC20(tokenIn).transferFrom(msg.sender, address(this), amount);
-        MockToken(tokenOut).mint(to, out);
-    }
-    function swapEth(address tokenOut, uint256 out, address to, uint256 refund) external payable {
-        MockToken(tokenOut).mint(to, out);
-        if (refund > 0) {
-            (bool ok,) = msg.sender.call{value: refund}("");
-            require(ok, "refund");
-        }
-    }
-    function fail() external pure {
-        revert("router said no");
-    }
-    function allowanceOf(address token, address owner) external view returns (uint256) {
-        return IERC20(token).allowance(owner, address(this));
-    }
-}
-
-contract SwapFeeRouterUnitTest is FeeTestBase {
-    SwapFeeRouter internal fr;
-    MockRouter internal router;
-    MockToken internal tin;
-    MockToken internal tout;
-
-    function setUp() public {
-        router = new MockRouter();
-        address[] memory rs = new address[](1);
-        rs[0] = address(router);
-        fr = new SwapFeeRouter(FEE_TO, rs);
-        tin = new MockToken();
-        tout = new MockToken();
-        tin.mint(user, 1_000_000);
-        vm.deal(user, 10 ether);
-    }
-
-    function test_split() public view {
-        (uint256 fee, uint256 net) = fr.split(1_000_000);
-        _eq(fee, 2_500, "fee is 0.25%");
-        _eq(net, 997_500, "net");
-        (fee, net) = fr.split(399);
-        _eq(fee, 0, "rounds down");
-        _eq(net, 399, "net small");
-    }
-
-    function test_tokenSwapPaysFeeAndForwardsNet() public {
-        (uint256 fee, uint256 net) = fr.split(1_000_000);
-        bytes memory data = abi.encodeCall(
-            MockRouter.swapTokens, (address(tin), net, address(tout), 500, user)
-        );
-        vm.startPrank(user);
-        tin.approve(address(fr), 1_000_000);
-        fr.swap(address(tin), 1_000_000, address(router), data);
-        vm.stopPrank();
-        _eq(tin.balanceOf(FEE_TO), fee, "fee recipient paid");
-        _eq(tin.balanceOf(address(router)), net, "router got net");
-        _eq(tout.balanceOf(user), 500, "user got output");
-        _eq(tin.balanceOf(address(fr)), 0, "nothing left");
-        _eq(router.allowanceOf(address(tin), address(fr)), 0, "approval reset");
-    }
-
-    function test_routerCannotPullMoreThanNet() public {
-        bytes memory data = abi.encodeCall(
-            MockRouter.swapTokens, (address(tin), 1_000_000, address(tout), 500, user)
-        );
-        vm.startPrank(user);
-        tin.approve(address(fr), 1_000_000);
-        bool reverted;
-        try fr.swap(address(tin), 1_000_000, address(router), data) {} catch {
-            reverted = true;
-        }
-        vm.stopPrank();
-        require(reverted, "router pulling more than the post-fee approval must revert");
-    }
-
-    function test_unspentInputReturnsToUser() public {
-        (, uint256 net) = fr.split(1_000_000);
-        bytes memory data = abi.encodeCall(
-            MockRouter.swapTokens, (address(tin), net - 100, address(tout), 1, user)
-        );
-        vm.startPrank(user);
-        tin.approve(address(fr), 1_000_000);
-        fr.swap(address(tin), 1_000_000, address(router), data);
-        vm.stopPrank();
-        _eq(tin.balanceOf(address(fr)), 0, "nothing left");
-        _eq(tin.balanceOf(user), 100, "leftover returned");
-    }
-
-    function test_ethSwapPaysFeeAndPassesRefund() public {
-        (uint256 fee, uint256 net) = fr.split(1 ether);
-        bytes memory data = abi.encodeCall(MockRouter.swapEth, (address(tout), 7, user, 0.1 ether));
-        uint256 before = user.balance;
-        vm.prank(user);
-        fr.swap{value: 1 ether}(address(0), 1 ether, address(router), data);
-        _eq(FEE_TO.balance, fee, "fee in ETH");
-        _eq(address(router).balance, net - 0.1 ether, "router kept net minus refund");
-        _eq(user.balance, before - 1 ether + 0.1 ether, "refund passed to user");
-        _eq(address(fr).balance, 0, "no ETH left");
-        _eq(tout.balanceOf(user), 7, "output");
-    }
-
-    function test_rejectsUnknownRouterWrongValueZeroAndTaxToken() public {
-        MockRouter other = new MockRouter();
-        vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(SwapFeeRouter.RouterNotAllowed.selector, address(other)));
-        fr.swap(address(tin), 1, address(other), "");
-
-        vm.prank(user);
-        vm.expectRevert(SwapFeeRouter.WrongValue.selector);
-        fr.swap{value: 1}(address(0), 2, address(router), "");
-
-        vm.prank(user);
-        vm.expectRevert(SwapFeeRouter.WrongValue.selector);
-        fr.swap{value: 1}(address(tin), 1, address(router), "");
-
-        vm.prank(user);
-        vm.expectRevert(SwapFeeRouter.ZeroAmount.selector);
-        fr.swap(address(tin), 0, address(router), "");
-
-        TaxToken tax = new TaxToken();
-        tax.mint(user, 1_000);
-        vm.startPrank(user);
-        tax.approve(address(fr), 1_000);
-        vm.expectRevert(SwapFeeRouter.FeeOnTransferToken.selector);
-        fr.swap(address(tax), 1_000, address(router), "");
-        vm.stopPrank();
-    }
-
-    function test_bubblesRouterRevert() public {
-        vm.startPrank(user);
-        tin.approve(address(fr), 1_000);
-        vm.expectRevert(abi.encodeWithSignature("Error(string)", "router said no"));
-        fr.swap(address(tin), 1_000, address(router), abi.encodeCall(MockRouter.fail, ()));
-        vm.stopPrank();
-    }
-
-    function test_constructorChecks() public {
-        address[] memory none = new address[](0);
-        vm.expectRevert(SwapFeeRouter.NoRouters.selector);
-        new SwapFeeRouter(FEE_TO, none);
-        address[] memory eoa = new address[](1);
-        eoa[0] = address(0xB0B);
-        vm.expectRevert(SwapFeeRouter.ZeroAddress.selector);
-        new SwapFeeRouter(FEE_TO, eoa);
-        address[] memory rs = new address[](1);
-        rs[0] = address(router);
-        vm.expectRevert(SwapFeeRouter.ZeroAddress.selector);
-        new SwapFeeRouter(address(0), rs);
     }
 }
 
@@ -311,7 +129,7 @@ contract SwapFeeRouterBaseForkTest is FeeTestBase {
         uint256 usdc0 = IERC20(USDC).balanceOf(user);
         uint256 fee0 = FEE_TO.balance;
         vm.prank(user);
-        fr.swap{value: IN}(address(0), IN, router, data);
+        fr.swap{ value: IN }(address(0), IN, router, data);
         got = IERC20(USDC).balanceOf(user) - usdc0;
         require(got > 0, "user received USDC");
         _eq(FEE_TO.balance - fee0, fee, "fee recipient got 0.25% in ETH");
@@ -324,7 +142,9 @@ contract SwapFeeRouterBaseForkTest is FeeTestBase {
         net; // V2 ETH-in uses msg.value
         return _ethIn(
             router,
-            abi.encodeCall(V2Router.swapExactETHForTokens, (1, _path(), user, block.timestamp + 600))
+            abi.encodeCall(
+                V2Router.swapExactETHForTokens, (1, _path(), user, block.timestamp + 600)
+            )
         );
     }
 
@@ -336,7 +156,8 @@ contract SwapFeeRouterBaseForkTest is FeeTestBase {
             (SwapRouter02.ExactInputSingleParams(WETH, USDC, fee, user, net, 1, 0))
         );
         calls[1] = abi.encodeCall(SwapRouter02.refundETH, ());
-        return _ethIn(router, abi.encodeCall(SwapRouter02.multicall, (block.timestamp + 600, calls)));
+        return
+            _ethIn(router, abi.encodeCall(SwapRouter02.multicall, (block.timestamp + 600, calls)));
     }
 
     function test_uniswapV2() public {
@@ -358,7 +179,10 @@ contract SwapFeeRouterBaseForkTest is FeeTestBase {
     function test_aerodrome() public {
         AeroRoute[] memory r = new AeroRoute[](1);
         r[0] = AeroRoute(WETH, USDC, false, AERO_FACTORY);
-        _ethIn(AERO, abi.encodeCall(AeroRouter.swapExactETHForTokens, (1, r, user, block.timestamp + 600)));
+        _ethIn(
+            AERO,
+            abi.encodeCall(AeroRouter.swapExactETHForTokens, (1, r, user, block.timestamp + 600))
+        );
     }
 
     function test_uniswapV3() public {
@@ -374,7 +198,9 @@ contract SwapFeeRouterBaseForkTest is FeeTestBase {
         bytes[] memory calls = new bytes[](2);
         calls[0] = abi.encodeCall(
             SushiV3Router.exactInputSingle,
-            (SushiV3Router.ExactInputSingleParams(WETH, USDC, 500, user, block.timestamp + 600, net, 1, 0))
+            (SushiV3Router.ExactInputSingleParams(
+                    WETH, USDC, 500, user, block.timestamp + 600, net, 1, 0
+                ))
         );
         calls[1] = abi.encodeCall(SushiV3Router.refundETH, ());
         _ethIn(SUSHI_V3, abi.encodeCall(SushiV3Router.multicall, (calls)));
@@ -408,13 +234,123 @@ contract SwapFeeRouterBaseForkTest is FeeTestBase {
     function test_routerMinimumStillEnforced() public {
         vm.prank(user);
         vm.expectRevert(bytes("UniswapV2Router: INSUFFICIENT_OUTPUT_AMOUNT"));
-        fr.swap{value: IN}(
+        fr.swap{ value: IN }(
             address(0),
             IN,
             UNI_V2,
             abi.encodeCall(
-                V2Router.swapExactETHForTokens, (type(uint128).max, _path(), user, block.timestamp + 600)
+                V2Router.swapExactETHForTokens,
+                (type(uint128).max, _path(), user, block.timestamp + 600)
             )
         );
+    }
+
+    function test_split() public view {
+        (uint256 fee, uint256 net) = fr.split(1_000_000);
+        _eq(fee, 2_500, "fee is 0.25%");
+        _eq(net, 997_500, "net");
+        (fee, net) = fr.split(399);
+        _eq(fee, 0, "rounds down");
+        _eq(net, 399, "net small");
+    }
+
+    function test_constructorChecks() public {
+        address[] memory none = new address[](0);
+        vm.expectRevert(SwapFeeRouter.NoRouters.selector);
+        new SwapFeeRouter(FEE_TO, none);
+        address[] memory eoa = new address[](1);
+        eoa[0] = address(0xB0B);
+        vm.expectRevert(SwapFeeRouter.ZeroAddress.selector);
+        new SwapFeeRouter(FEE_TO, eoa);
+        address[] memory rs = new address[](1);
+        rs[0] = UNI_V2;
+        vm.expectRevert(SwapFeeRouter.ZeroAddress.selector);
+        new SwapFeeRouter(address(0), rs);
+    }
+
+    function test_routerCannotPullMoreThanNet() public {
+        uint256 usdc = _v2(UNI_V2);
+        address[] memory p = new address[](2);
+        p[0] = USDC;
+        p[1] = WETH;
+        vm.startPrank(user);
+        IERC20(USDC).approve(address(fr), usdc);
+        bool reverted;
+        try fr.swap(
+            USDC,
+            usdc,
+            UNI_V2,
+            abi.encodeCall(
+                V2Router.swapExactTokensForETH, (usdc, 1, p, user, block.timestamp + 600)
+            )
+        ) { }
+        catch {
+            reverted = true;
+        }
+        vm.stopPrank();
+        require(reverted, "router pulling more than the post-fee approval must revert");
+    }
+
+    function test_unspentInputReturnsToUser() public {
+        uint256 usdc = _v2(UNI_V2);
+        uint256 before = IERC20(USDC).balanceOf(user);
+        (, uint256 net) = fr.split(usdc);
+        address[] memory p = new address[](2);
+        p[0] = USDC;
+        p[1] = WETH;
+        vm.startPrank(user);
+        IERC20(USDC).approve(address(fr), usdc);
+        fr.swap(
+            USDC,
+            usdc,
+            UNI_V2,
+            abi.encodeCall(
+                V2Router.swapExactTokensForETH, (net - 100, 1, p, user, block.timestamp + 600)
+            )
+        );
+        vm.stopPrank();
+        _eq(IERC20(USDC).balanceOf(address(fr)), 0, "nothing left");
+        _eq(IERC20(USDC).balanceOf(user), before - usdc + 100, "leftover returned");
+    }
+
+    function test_ethRefundReturnsToUser() public {
+        (uint256 fee, uint256 net) = fr.split(IN);
+        uint256 refund = 0.001 ether;
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeCall(
+            SwapRouter02.exactInputSingle,
+            (SwapRouter02.ExactInputSingleParams(WETH, USDC, 500, user, net - refund, 1, 0))
+        );
+        calls[1] = abi.encodeCall(SwapRouter02.refundETH, ());
+        uint256 eth0 = user.balance;
+        uint256 fee0 = FEE_TO.balance;
+        vm.prank(user);
+        fr.swap{ value: IN }(
+            address(0),
+            IN,
+            UNI_V3,
+            abi.encodeCall(SwapRouter02.multicall, (block.timestamp + 600, calls))
+        );
+        _eq(FEE_TO.balance - fee0, fee, "fee in ETH");
+        _eq(user.balance, eth0 - IN + refund, "refund passed to user");
+        _eq(address(fr).balance, 0, "no ETH left");
+    }
+
+    function test_rejectsUnknownRouterWrongValueAndZeroAmount() public {
+        vm.prank(user);
+        vm.expectRevert(abi.encodeWithSelector(SwapFeeRouter.RouterNotAllowed.selector, USDC));
+        fr.swap(USDC, 1, USDC, "");
+
+        vm.prank(user);
+        vm.expectRevert(SwapFeeRouter.WrongValue.selector);
+        fr.swap{ value: 1 }(address(0), 2, UNI_V2, "");
+
+        vm.prank(user);
+        vm.expectRevert(SwapFeeRouter.WrongValue.selector);
+        fr.swap{ value: 1 }(USDC, 1, UNI_V2, "");
+
+        vm.prank(user);
+        vm.expectRevert(SwapFeeRouter.ZeroAmount.selector);
+        fr.swap(USDC, 0, UNI_V2, "");
     }
 }

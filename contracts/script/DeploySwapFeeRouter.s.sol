@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {SwapFeeRouter} from "../src/SwapFeeRouter.sol";
+import { SwapFeeRouter } from "../src/SwapFeeRouter.sol";
 
 interface DeployVm {
+    function envOr(string calldata, address) external returns (address);
     function startBroadcast() external;
     function stopBroadcast() external;
 }
@@ -17,7 +18,8 @@ interface DeployVm {
 /// Then set SWAP_FEE_ROUTER[8453] in src/lib/amm/swap-fee.ts to the deployed address after
 /// checking feeRecipient() and routers() on chain.
 contract DeploySwapFeeRouter {
-    DeployVm internal constant vm = DeployVm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    DeployVm internal constant vm =
+        DeployVm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
     address constant FEE_RECIPIENT = 0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98;
 
@@ -34,8 +36,9 @@ contract DeploySwapFeeRouter {
     }
 
     function run() external returns (SwapFeeRouter deployed) {
+        address recipient = vm.envOr("SWAP_FEE_RECIPIENT", FEE_RECIPIENT);
         vm.startBroadcast();
-        deployed = new SwapFeeRouter(FEE_RECIPIENT, routers());
+        deployed = new SwapFeeRouter(recipient, routers());
         vm.stopBroadcast();
     }
 }
