@@ -132,8 +132,5 @@
       "destination": "/",
       "permanent": true
     }
-  ],
-  "env": {
-    "VITE_ENV": "production"
-  }
+  ]
 }

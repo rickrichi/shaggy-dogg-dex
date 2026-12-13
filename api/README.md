@@ -115,14 +115,14 @@ GET /api/price/MATIC?currency=gbp
 Real-time gas price estimates with USD cost calculations.
 
 **Supported Chains:**
-| Chain ID | Network | Explorer API |
-|----------|---------|--------------|
-| `1` | Ethereum Mainnet | ✅ Etherscan |
-| `8453` | Base | ✅ Basescan |
-| `42161` | Arbitrum One | ✅ Arbiscan |
-| `10` | Optimism | ✅ Optimistic Etherscan |
-| `137` | Polygon | ✅ Polygonscan |
-| `11155111` | Sepolia Testnet | ⚠️ RPC Fallback |
+| Chain ID   | Network          | Explorer API |
+|----------  |---------         |--------------|
+| `1`        | Ethereum Mainnet | ✅ Etherscan |
+| `8453`     | Base             | ✅ Basescan |
+| `42161`    | Arbitrum One     | ✅ Arbiscan |
+| `10`       | Optimism         | ✅ Optimistic Etherscan |
+| `137`      | Polygon          | ✅ Polygonscan |
+| `11155111` | Sepolia Testnet  | ⚠️ RPC Fallback |
 
 **Examples:**
 ```bash

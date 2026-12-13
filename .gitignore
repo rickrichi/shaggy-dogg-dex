@@ -67,6 +67,9 @@ test-results/
 cypress/videos/
 cypress/screenshots/
 
+# Browser-automation Chrome profile (cookies, saved logins, session tokens)
+.browser-profile/
+
 # ── Turbo / Monorepo niceties (safe to include even if unused) ──────────────
 .turbo/
 
@@ -103,3 +106,6 @@ reports/
 .env*
 !agents/.env.example
 data/agents.sqlite*
+
+# Private notes; files already tracked under docs/ stay tracked
+/docs/
