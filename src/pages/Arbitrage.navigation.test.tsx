@@ -22,6 +22,12 @@ vi.mock("@/lib/amm/bot-market-snapshot", async (original) => ({
   ...(await original<typeof import("@/lib/amm/bot-market-snapshot")>()),
   fetchLiveBotQuotes: async () => null,
 }));
+vi.mock("@/lib/amm/profitability-forensics", async (original) => ({
+  ...(await original<typeof import("@/lib/amm/profitability-forensics")>()),
+  fetchForensicScanContext: async () => {
+    throw new Error("Navigation test does not access live RPC.");
+  },
+}));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
   PAIR_MATRIX_DATA: [],

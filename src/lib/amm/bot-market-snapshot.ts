@@ -81,7 +81,19 @@ export interface V3Path {
   readonly fees: readonly [number, number, number];
 }
 
+export interface QuoteSearchDiagnostics {
+  readonly candidateCount: number;
+  readonly rankedCandidates: readonly string[];
+  readonly fullyQuotedCandidates: readonly string[];
+  readonly direction: "WETH_USDC_MID_WETH";
+  readonly referenceProbeUsdc: string;
+  readonly paths: ReadonlyArray<{ path: V3Path; amountOut: bigint | null }>;
+}
+
 export interface LiveBotQuotes {
+  readonly quotedAtMs: number;
+  readonly intermediateAmounts: readonly [bigint, bigint, bigint, bigint];
+  readonly diagnostics: QuoteSearchDiagnostics;
   /** Fee-inclusive rates along `triangularPath`; their product is the path's real output. */
   readonly wethUsdcPrice: number;
   readonly usdcMidRate: number;
@@ -169,7 +181,15 @@ export async function rankMidAssetCandidates(
         ALL_TIERS.map((fee) => ({
           ...quoter,
           functionName: "quoteExactInputSingle",
-          args: [{ tokenIn: usdc, tokenOut: c.address, amountIn: RANK_PROBE_USDC, fee, sqrtPriceLimitX96: 0n }],
+          args: [
+            {
+              tokenIn: usdc,
+              tokenOut: c.address,
+              amountIn: RANK_PROBE_USDC,
+              fee,
+              sqrtPriceLimitX96: 0n,
+            },
+          ],
         }))
       ),
     });
@@ -182,7 +202,8 @@ export async function rankMidAssetCandidates(
     best: bestSingleHop(firstLeg, idx * ALL_TIERS.length),
   }));
   const withMid = midAmounts.filter(
-    (m): m is { candidate: TriangularCandidate; best: { fee: number; out: bigint } } => m.best !== null
+    (m): m is { candidate: TriangularCandidate; best: { fee: number; out: bigint } } =>
+      m.best !== null
   );
   if (withMid.length === 0) return [];
 
@@ -195,7 +216,13 @@ export async function rankMidAssetCandidates(
           ...quoter,
           functionName: "quoteExactInputSingle",
           args: [
-            { tokenIn: candidate.address, tokenOut: weth, amountIn: best.out, fee, sqrtPriceLimitX96: 0n },
+            {
+              tokenIn: candidate.address,
+              tokenOut: weth,
+              amountIn: best.out,
+              fee,
+              sqrtPriceLimitX96: 0n,
+            },
           ],
         }))
       ),
@@ -230,7 +257,8 @@ export async function fetchLiveBotQuotes(
   venues: BotQuoteVenues,
   tradeWeth: number
 ): Promise<LiveBotQuotes | null> {
-  if (!(tradeWeth > 0)) return null;
+  if (!Number.isFinite(tradeWeth) || !(tradeWeth > 0)) return null;
+  const quotedAtMs = Date.now();
   const amountIn = parseEther(tradeWeth.toString());
   const { weth, usdc } = venues;
   const quoter = { address: venues.uniswapV3Quoter, abi: UNISWAP_V3_QUOTER_V2_ABI as Abi };
@@ -358,6 +386,16 @@ export async function fetchLiveBotQuotes(
   const aerodromeExecutionPrice = Number(formatUnits(aeroOut, 6)) / tradeWeth;
 
   return {
+    quotedAtMs,
+    intermediateAmounts: [amountIn, usdcMid, midMid, chosen.out],
+    diagnostics: {
+      candidateCount: venues.candidates.length,
+      rankedCandidates: ranked.map((c) => c.symbol),
+      fullyQuotedCandidates: survivors.map((c) => c.symbol),
+      direction: "WETH_USDC_MID_WETH",
+      referenceProbeUsdc: "2000",
+      paths: paths.map((path, i) => ({ path, amountOut: quotedAmount(results[i]) ?? null })),
+    },
     wethUsdcPrice: usdc1 / tradeWeth,
     usdcMidRate: mid1 / usdc1,
     midWethRate: weth2 / mid1,

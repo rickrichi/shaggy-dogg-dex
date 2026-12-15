@@ -164,6 +164,7 @@ describe("AiArbitrageBotEngine - Anti-Loss & Auto-Pilot Rules", () => {
     expect(evaluation.qualified).toBe(true);
     expect(evaluation.projectedNetProfitUsd).toBeGreaterThan(defaultConfig.minNetProfitUsd);
     expect(evaluation.executionPlan).toBeDefined();
+    expect(evaluation.simulationStatus).toBe("NOT_RUN");
     expect(evaluation.confidenceScore).toBeGreaterThanOrEqual(95);
   });
 });

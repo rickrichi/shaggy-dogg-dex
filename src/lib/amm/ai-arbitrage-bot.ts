@@ -34,6 +34,10 @@ export interface BotConfig {
 }
 
 export interface MarketSnapshot {
+  /** Independent Aave oracle USD values; swap rates remain execution rates. */
+  readonly valuationEthUsd?: number;
+  readonly usdcUsd?: number;
+  readonly triangularQuote?: { readonly principal: bigint; readonly amountOut: bigint };
   readonly wethUsdcPrice: number;
   readonly usdcMidRate: number;
   readonly midWethRate: number;
@@ -73,9 +77,9 @@ interface BorrowQuote {
   premium: bigint;
 }
 
-function valueBorrowQuote(quote: BorrowQuote, ethUsd: number) {
+function valueBorrowQuote(quote: BorrowQuote, ethUsd: number, usdcUsd = 1) {
   const decimals = quote.asset === "WETH" ? 18 : 6;
-  const usdPrice = quote.asset === "WETH" ? ethUsd : 1;
+  const usdPrice = quote.asset === "WETH" ? ethUsd : usdcUsd;
   const borrowAmount = Number(formatUnits(quote.principal, decimals));
   return {
     asset: quote.asset,
@@ -127,7 +131,12 @@ export interface OpportunityEvaluation {
   readonly summary: string;
   readonly disqualificationReason?: string;
   readonly breakdown?: OpportunityBreakdown;
-  readonly simulationStatus?: "PENDING" | "PASSED" | "REVERTED_ANTI_LOSS" | "REVERTED_ERROR";
+  readonly simulationStatus?:
+    | "NOT_RUN"
+    | "PENDING"
+    | "PASSED"
+    | "REVERTED_ANTI_LOSS"
+    | "REVERTED_ERROR";
   readonly simulationError?: string;
   readonly executionPlan?: {
     readonly targetRouter: string;
@@ -193,7 +202,10 @@ export class AiArbitrageBotEngine {
         confidence: netProfitUsd > 0 ? 99.1 : 20,
         summary: `${description} (${inputAmount} borrowed)`,
         breakdown: {
-          grossProfitUsd, flashLoanFeeUsd, estimatedGasUsd: gasUsd, netProfitUsd,
+          grossProfitUsd,
+          flashLoanFeeUsd,
+          estimatedGasUsd: gasUsd,
+          netProfitUsd,
           minProfitFloorUsd: config.minNetProfitUsd,
           returnOnCapitalBps: (netProfitUsd / notionalUsd) * 10000,
         },
@@ -220,8 +232,15 @@ export class AiArbitrageBotEngine {
           gasCostUsd: market.gasCostUsd?.triangular ?? 0.08,
         });
 
-        const netUsd = triResult.netProfit * market.wethUsdcPrice;
-        const grossSpreadPct = (triResult.grossProfit / config.tradeCapitalEth) * 100;
+        const valuation = market.valuationEthUsd ?? market.wethUsdcPrice;
+        const grossWeth = market.triangularQuote
+          ? Number(
+              formatUnits(market.triangularQuote.amountOut - market.triangularQuote.principal, 18)
+            )
+          : triResult.grossProfit;
+        const grossUsd = grossWeth * valuation;
+        const netUsd = grossUsd - triResult.gasCostUsd;
+        const grossSpreadPct = (grossWeth / config.tradeCapitalEth) * 100;
         candidates.push({
           strategy: "TRIANGULAR",
           netProfitUsd: netUsd,
@@ -230,12 +249,12 @@ export class AiArbitrageBotEngine {
           confidence: triResult.arbitrageDetected ? 97.5 : 45.0,
           summary: `Triangular ${triResult.pairRoute.replace(/->/g, " ➔ ")} (${config.tradeCapitalEth} WETH)`,
           breakdown: {
-            grossProfitUsd: triResult.grossProfit * market.wethUsdcPrice,
+            grossProfitUsd: grossUsd,
             flashLoanFeeUsd: 0,
             estimatedGasUsd: triResult.gasCostUsd,
             netProfitUsd: netUsd,
             minProfitFloorUsd: config.minNetProfitUsd,
-            returnOnCapitalBps: triResult.roiBps,
+            returnOnCapitalBps: (netUsd / (config.tradeCapitalEth * valuation)) * 10_000,
           },
           plan: {
             targetRouter: UNISWAP_V3_SWAP_ROUTER_02,
@@ -253,10 +272,20 @@ export class AiArbitrageBotEngine {
     // 3. Evaluate Strategy B: Cross-DEX Spreads (Uniswap vs Aerodrome)
     if (config.strategies.crossDex && market.crossDexQuote) {
       const quote = market.crossDexQuote;
-      const ethUsd = Number(formatUnits(quote.usdcMid, 6)) / Number(formatUnits(quote.principal, 18));
+      const ethUsd =
+        market.valuationEthUsd ??
+        Number(formatUnits(quote.usdcMid, 6)) / Number(formatUnits(quote.principal, 18));
       addLoanCandidate(
         "CROSS_DEX",
-        valueBorrowQuote({ asset: "WETH", principal: quote.principal, amountOut: quote.wethOut, premium: quote.premium }, ethUsd),
+        valueBorrowQuote(
+          {
+            asset: "WETH",
+            principal: quote.principal,
+            amountOut: quote.wethOut,
+            premium: quote.premium,
+          },
+          ethUsd
+        ),
         market.gasCostUsd?.crossDex ?? 0.08,
         `Cross-DEX sell on ${quote.sellVenue}, buy on ${quote.buyVenue}`
       );
@@ -309,7 +338,14 @@ export class AiArbitrageBotEngine {
     const flashGasUsd = market.gasCostUsd?.flashLoan ?? 0.15;
     if (config.strategies.flashLoan && market.flashQuote) {
       addLoanCandidate(
-        "FLASH_LOAN", valueBorrowQuote(market.flashQuote, market.wethUsdcPrice), flashGasUsd, "Aave flash loan"
+        "FLASH_LOAN",
+        valueBorrowQuote(
+          market.flashQuote,
+          market.valuationEthUsd ?? market.wethUsdcPrice,
+          market.usdcUsd ?? 1
+        ),
+        flashGasUsd,
+        "Aave flash loan"
       );
     } else if (config.strategies.flashLoan && market.flashQuote === undefined) {
       try {
@@ -326,13 +362,18 @@ export class AiArbitrageBotEngine {
           },
           gasCostUsd: flashGasUsd,
         });
-        addLoanCandidate("FLASH_LOAN", {
-          asset: "USDC",
-          borrowAmount: config.flashBorrowUsdc,
-          notionalUsd: config.flashBorrowUsdc,
-          grossProfitUsd: model.grossProfit + model.flashLoanPremium,
-          flashLoanFeeUsd: model.flashLoanPremium,
-        }, flashGasUsd, "Aave flash loan");
+        addLoanCandidate(
+          "FLASH_LOAN",
+          {
+            asset: "USDC",
+            borrowAmount: config.flashBorrowUsdc,
+            notionalUsd: config.flashBorrowUsdc,
+            grossProfitUsd: model.grossProfit + model.flashLoanPremium,
+            flashLoanFeeUsd: model.flashLoanPremium,
+          },
+          flashGasUsd,
+          "Aave flash loan"
+        );
       } catch {
         // Skip on invalid model inputs.
       }
@@ -351,7 +392,9 @@ export class AiArbitrageBotEngine {
         projectedNetProfitUsd: 0,
         estimatedGasCostUsd: 0,
         confidenceScore: 0,
-        summary: waitingForFlashQuote ? "No current flash route quote" : "No enabled strategies to evaluate",
+        summary: waitingForFlashQuote
+          ? "No current flash route quote"
+          : "No enabled strategies to evaluate",
         disqualificationReason: waitingForFlashQuote
           ? "Waiting for a fresh flash route quote at the selected borrow amount."
           : "Enable at least one arbitrage strategy.",
@@ -372,7 +415,7 @@ export class AiArbitrageBotEngine {
         summary: `${best.summary} | Net Profit: $${best.netProfitUsd.toFixed(2)}`,
         disqualificationReason: `Negative or zero return ($${best.netProfitUsd.toFixed(2)}). Anti-Loss Guard prevented transaction execution.`,
         breakdown: best.breakdown,
-        simulationStatus: "REVERTED_ANTI_LOSS",
+        simulationStatus: "NOT_RUN",
       };
     }
 
@@ -389,7 +432,7 @@ export class AiArbitrageBotEngine {
         summary: `${best.summary} | Net Profit: +$${best.netProfitUsd.toFixed(2)}`,
         disqualificationReason: `Projected profit +$${best.netProfitUsd.toFixed(2)} is below your minimum target of $${config.minNetProfitUsd.toFixed(2)}.`,
         breakdown: best.breakdown,
-        simulationStatus: "REVERTED_ANTI_LOSS",
+        simulationStatus: "NOT_RUN",
       };
     }
 
@@ -403,9 +446,9 @@ export class AiArbitrageBotEngine {
       projectedNetProfitUsd: best.netProfitUsd,
       estimatedGasCostUsd: best.gasUsd,
       confidenceScore: best.confidence,
-      summary: `🚀 OPPORTUNITY CONFIRMED: ${best.summary} clears all anti-loss gates!`,
+      summary: `Quote clears estimated-cost screening: ${best.summary}. Full fee check and simulation required.`,
       breakdown: best.breakdown,
-      simulationStatus: "PENDING",
+      simulationStatus: "NOT_RUN",
       ...(best.plan ? { executionPlan: best.plan } : {}),
     };
   }

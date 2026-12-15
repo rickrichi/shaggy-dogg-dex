@@ -53,7 +53,9 @@ const v3 = (amountOut: bigint) => ok([amountOut, [], [], 0n]);
 /** One leg's worth of a stage-1 round: one usable tier per candidate, the rest fail. */
 function stage1Round(bestTierByCandidate: number[], bestOutByCandidate: bigint[]) {
   return CANDIDATES.flatMap((_, i) =>
-    ALL_FEE_TIERS.map((fee) => (fee === bestTierByCandidate[i] ? v3(bestOutByCandidate[i]!) : failed))
+    ALL_FEE_TIERS.map((fee) =>
+      fee === bestTierByCandidate[i] ? v3(bestOutByCandidate[i]!) : failed
+    )
   );
 }
 // Leg 1, USDC -> candidate: cbBTC $2000->0.02 @500, ALT $2000->2000 @3000, SIXDEC $2000->1999 @100.
@@ -96,7 +98,9 @@ describe("rankMidAssetCandidates", () => {
         .mockResolvedValueOnce(
           // Only cbBTC and SIXDEC reach leg 2 (ALT was dropped after leg 1).
           [0, 2].flatMap((i) =>
-            ALL_FEE_TIERS.map((fee) => (fee === STAGE1B_BEST_TIER[i] ? v3(STAGE1B_BEST_OUT[i]!) : failed))
+            ALL_FEE_TIERS.map((fee) =>
+              fee === STAGE1B_BEST_TIER[i] ? v3(STAGE1B_BEST_OUT[i]!) : failed
+            )
           )
         ),
     };
@@ -106,7 +110,9 @@ describe("rankMidAssetCandidates", () => {
 
   it("returns empty when nothing has any usable quote", async () => {
     const client = {
-      multicall: vi.fn().mockResolvedValueOnce(CANDIDATES.flatMap(() => ALL_FEE_TIERS.map(() => failed))),
+      multicall: vi
+        .fn()
+        .mockResolvedValueOnce(CANDIDATES.flatMap(() => ALL_FEE_TIERS.map(() => failed))),
     };
     expect(await rankMidAssetCandidates(client, VENUES)).toEqual([]);
     expect(client.multicall).toHaveBeenCalledTimes(1); // never reaches leg 2
@@ -125,7 +131,12 @@ describe("rankMidAssetCandidates", () => {
 // though cbBTC "won" the cheap stage-1 screen -- proving stage 2 isn't just rubber-stamping it.
 const SURVIVOR_ORDER = [
   { symbol: "cbBTC", address: CBBTC, winningFees: [500, 100, 500], winningOut: parseEther("0.98") },
-  { symbol: "SIXDEC", address: SIXDEC, winningFees: [100, 100, 100], winningOut: parseEther("0.99") },
+  {
+    symbol: "SIXDEC",
+    address: SIXDEC,
+    winningFees: [100, 100, 100],
+    winningOut: parseEther("0.99"),
+  },
   { symbol: "ALT", address: ALT, winningFees: [3000, 3000, 3000], winningOut: parseEther("0.5") },
 ];
 
@@ -135,7 +146,9 @@ function fullSearchRound(opts: {
   pool?: unknown;
   overridePathOut?: (candidateAddr: string, fees: number[]) => bigint | null;
 }) {
-  const weth2UsdcOut = opts.weth2Usdc ?? ((fee: number) => (fee === 500 ? parseUnits("2388", 6) : parseUnits("2380", 6)));
+  const weth2UsdcOut =
+    opts.weth2Usdc ??
+    ((fee: number) => (fee === 500 ? parseUnits("2388", 6) : parseUnits("2380", 6)));
   const pathContracts = SURVIVOR_ORDER.flatMap(({ address, winningFees, winningOut }) =>
     ALL_FEE_TIERS.flatMap((f1) =>
       ALL_FEE_TIERS.flatMap((f2) =>
@@ -186,6 +199,15 @@ describe("fetchLiveBotQuotes (Uniswap V3)", () => {
     expect(quotes?.triangularPath.fees).toEqual([100, 100, 100]);
     expect(quotes?.triangularTerminalWeth).toBeCloseTo(0.99, 12);
     expect(quotes?.triangularTerminalWei).toBe(parseEther("0.99"));
+    expect(quotes?.diagnostics.candidateCount).toBe(3);
+    expect(quotes?.diagnostics.fullyQuotedCandidates).toEqual(["cbBTC", "SIXDEC", "ALT"]);
+    expect(quotes?.diagnostics.paths).toHaveLength(192);
+    expect(quotes?.intermediateAmounts).toEqual([
+      ONE,
+      parseUnits("2390", 6),
+      parseUnits("2389", 6),
+      parseEther("0.99"),
+    ]);
 
     // Rates: both usdcMid (2390) and the 6-decimal SIXDEC mid (2389) decoded correctly.
     expect(quotes?.wethUsdcPrice).toBeCloseTo(2390, 6);
@@ -209,7 +231,9 @@ describe("fetchLiveBotQuotes (Uniswap V3)", () => {
 
   it("returns null when no candidate survives the cheap screen", async () => {
     const client = {
-      multicall: vi.fn().mockResolvedValueOnce(CANDIDATES.flatMap(() => ALL_FEE_TIERS.map(() => failed))),
+      multicall: vi
+        .fn()
+        .mockResolvedValueOnce(CANDIDATES.flatMap(() => ALL_FEE_TIERS.map(() => failed))),
     };
     expect(await fetchLiveBotQuotes(client, VENUES, 1)).toBeNull();
     expect(client.multicall).toHaveBeenCalledTimes(1); // never reaches stage 2
@@ -312,13 +336,7 @@ describe("v3TriangularSwapCall", () => {
       .mockResolvedValueOnce(200n)
       .mockResolvedValueOnce(204n)
       .mockResolvedValueOnce(204n);
-    const call = await feeCheckedCall(
-      build,
-      estimate,
-      target + 50n,
-      target,
-      target + 300n
-    );
+    const call = await feeCheckedCall(build, estimate, target + 50n, target, target + 300n);
     expect(call).toBeTruthy();
     expect(call).toBe(estimate.mock.calls[2]?.[0]);
     const swap = decodeFunctionData({ abi: UNISWAP_V3_SWAP_ROUTER_02_ABI, data: call!.args[1][0] });
