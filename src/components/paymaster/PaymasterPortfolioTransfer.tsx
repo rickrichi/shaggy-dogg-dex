@@ -14,25 +14,18 @@ import {
   Sparkles,
   Wallet,
 } from "lucide-react";
-import { createSmartAccountClient } from "permissionless";
 import {
   type Address,
-  concat,
-  encodeAbiParameters,
   encodeFunctionData,
-  encodePacked,
   erc20Abi,
   formatEther,
   formatUnits,
   getAddress,
   type Hex,
-  http,
   isAddress,
   parseAbi,
   parseUnits,
-  toHex,
 } from "viem";
-import { entryPoint07Abi, entryPoint07Address, toSmartAccount } from "viem/account-abstraction";
 import { base } from "viem/chains";
 import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from "wagmi";
 
@@ -47,11 +40,7 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { quoteSmartRoutes, routeSwapCall, SPONSORED_ROUTE_VENUES } from "@/lib/amm/smart-routing";
 import { calculateMinimumAmountOut } from "@/lib/amm/swap-protection";
 import { CANONICAL_BASE_CONTRACTS } from "@/lib/launchpad/constants";
-import {
-  METAMASK_DESIGNATOR,
-  sponsoredAccountProblem,
-  SPONSORSHIP_UNAVAILABLE_REASONS,
-} from "@/lib/paymaster/accounts";
+import { METAMASK_DESIGNATOR } from "@/lib/paymaster/accounts";
 import {
   SPONSORED_REWARD_PAYMASTER_ABI,
   SPONSORED_REWARD_PAYMASTER_BYTECODE,
@@ -65,18 +54,17 @@ import {
   SIMPLE_7702_ACCOUNT_ON_BASE,
   SPONSORED_REWARD_PAYMASTER_ON_BASE,
 } from "@/lib/paymaster/client";
+import {
+  confirmWalletSponsoredBatch,
+  inspectWalletSponsorship,
+  type PendingSponsoredBatch,
+  submitWalletSponsoredBatch,
+  walletSponsorshipProblem,
+} from "@/lib/paymaster/wallet-sponsorship";
 
 const MUTT_PRO_STAKING_ON_BASE = "0x67dBC193bF510225EBf189ab25dC3b34a32c1766" as const;
 const PAYMASTER_STORAGE_KEY = "shaggy-sponsored-reward-paymaster-base-8453";
 const SIMPLE_7702_DESIGNATOR = `0xef0100${SIMPLE_7702_ACCOUNT_ON_BASE.slice(2).toLowerCase()}`;
-
-const metamaskDelegatorAbi = parseAbi([
-  "function execute(bytes32 mode, bytes executionCalldata) payable",
-]);
-
-function packUints(upper: bigint, lower: bigint): Hex {
-  return toHex((upper << 128n) | lower, { size: 32 });
-}
 
 const stakingAbi = parseAbi([
   "function stake(uint256 amount)",
@@ -88,6 +76,8 @@ const stakingAbi = parseAbi([
 
 interface ProgramConfig {
   ready: boolean;
+  walletManagedSponsorship?: boolean;
+  paymasterServiceUrl?: string;
   chainId: number;
   paymaster: Address | null;
   signerAddress?: Address | null;
@@ -113,10 +103,6 @@ interface TokenChoice {
 type OperationType = "transfer" | "swap" | "stake";
 type StakeActionType = "stake" | "unstake" | "relockAll" | "withdrawMatured";
 
-function decimal(value: bigint | undefined): string {
-  return (value ?? 0n).toString();
-}
-
 export function PaymasterPortfolioTransfer() {
   const { address, chainId, isConnected } = useAccount();
   const publicClient = usePublicClient({ chainId: base.id });
@@ -124,8 +110,19 @@ export function PaymasterPortfolioTransfer() {
   const { switchChainAsync } = useSwitchChain();
   const { tokens, refetch } = usePortfolio();
 
-  const [config, setConfig] = useState<ProgramConfig | null>(null);
-  const [configError, setConfigError] = useState("");
+  const configQuery = useQuery({
+    queryKey: ["base-paymaster-config", address],
+    queryFn: async (): Promise<ProgramConfig> => {
+      const response = await fetch(`/api/paymaster/config${address ? `?wallet=${address}` : ""}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Program configuration is unavailable.");
+      return response.json();
+    },
+    retry: false,
+  });
+  const config = configQuery.data;
+  const configError = configQuery.error instanceof Error ? configQuery.error.message : "";
   const [operationType, setOperationType] = useState<OperationType>("transfer");
 
   // Token selection (shared across Transfer / Swap / Stake)
@@ -160,7 +157,22 @@ export function PaymasterPortfolioTransfer() {
   const [upgradeStep, setUpgradeStep] = useState("");
   const [error, setError] = useState("");
   const [txHash, setTxHash] = useState<Hex | null>(null);
-  const [walletBytecode, setWalletBytecode] = useState<Hex | null>(null);
+  const [pendingBatch, setPendingBatch] = useState<PendingSponsoredBatch | null>(null);
+  const walletCodeQuery = useQuery({
+    queryKey: ["base-wallet-delegation", address],
+    queryFn: async () =>
+      (await publicClient!.getBytecode({ address: address! }))?.toLowerCase() ?? "0x",
+    enabled: !!publicClient && !!address,
+    retry: false,
+  });
+  const walletBytecode = walletCodeQuery.data ?? null;
+  const walletSupportQuery = useQuery({
+    queryKey: ["base-wallet-sponsorship", address, chainId, walletClient?.uid],
+    queryFn: () => inspectWalletSponsorship(walletClient!, address!),
+    enabled: !!walletClient && !!address && chainId === base.id,
+    retry: false,
+    staleTime: 0,
+  });
   const [customPaymasterAddress, setCustomPaymasterAddress] = useState<Address | null>(() => {
     try {
       const saved = localStorage.getItem(PAYMASTER_STORAGE_KEY);
@@ -188,26 +200,6 @@ export function PaymasterPortfolioTransfer() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!publicClient || !address) {
-      setWalletBytecode(null);
-      return;
-    }
-    let active = true;
-    publicClient
-      .getBytecode({ address })
-      .then((code) => {
-        if (active) setWalletBytecode((code?.toLowerCase() as Hex | undefined) ?? "0x");
-      })
-      .catch(() => {
-        if (active) setWalletBytecode(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [address, publicClient]);
-
-  // Fall back to SPONSORED_REWARD_PAYMASTER_ON_BASE so live on-chain status loads immediately on Base
   const activePaymasterAddress: Address = useMemo(
     () => customPaymasterAddress ?? config?.paymaster ?? SPONSORED_REWARD_PAYMASTER_ON_BASE,
     [customPaymasterAddress, config?.paymaster]
@@ -227,10 +219,29 @@ export function PaymasterPortfolioTransfer() {
     : null;
   const isMetaMaskDelegator = walletBytecode === METAMASK_DESIGNATOR;
   const isSimple7702Delegator = walletBytecode === SIMPLE_7702_DESIGNATOR;
-  // Shown before the user tries. No browser wallet can currently complete a sponsored operation;
-  // see sponsoredAccountProblem for the reason per wallet type.
-  const walletAccountProblem =
-    address && walletBytecode !== null ? sponsoredAccountProblem(walletBytecode) : null;
+  const walletAccountProblem = !isConnected
+    ? "Connect your wallet to check Lumsian sponsorship support."
+    : chainId !== base.id
+      ? "Switch your wallet to Base Mainnet to check sponsorship support."
+      : !walletClient
+        ? "Waiting for the connected wallet client."
+        : configQuery.isPending || statusQuery.isPending
+          ? "Checking the Lumsian sponsorship configuration…"
+          : statusQuery.isError
+            ? "Could not read the attached paymaster on Base. Refresh its state."
+            : walletCodeQuery.isError
+              ? "Could not read your Base account delegation. Retry the wallet support check."
+              : !config?.ready || !config.walletManagedSponsorship || config.chainId !== base.id
+                ? "The Lumsian wallet-managed sponsorship service is not configured."
+                : activePaymasterAddress.toLowerCase() !== config.paymaster?.toLowerCase()
+                  ? "Attach the active Lumsian program paymaster before requesting sponsorship."
+                  : config.signerAddress?.toLowerCase() !== paymasterStatus?.signer.toLowerCase()
+                    ? "The sponsorship service signer does not match the attached paymaster."
+                    : walletSponsorshipProblem(
+                        walletBytecode,
+                        walletSupportQuery.data ?? null,
+                        paymasterStatus?.entryPoint
+                      );
   const needsV07PaymasterUpgrade =
     isMetaMaskDelegator &&
     chainId === base.id &&
@@ -245,28 +256,6 @@ export function PaymasterPortfolioTransfer() {
     if (walletBytecode && walletBytecode !== "0x") return "Custom Delegated / Smart Account";
     return "EOA / Standard Browser Wallet";
   }, [isConnected, address, isMetaMaskDelegator, isSimple7702Delegator, walletBytecode]);
-
-  useEffect(() => {
-    const query = address ? `?wallet=${address}` : "";
-    let active = true;
-    fetch(`/api/paymaster/config${query}`, { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Program configuration is unavailable.");
-        return response.json() as Promise<ProgramConfig>;
-      })
-      .then((value) => {
-        if (active) {
-          setConfig(value);
-          setConfigError("");
-        }
-      })
-      .catch((cause: unknown) => {
-        if (active) setConfigError(cause instanceof Error ? cause.message : "Program unavailable.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [address]);
 
   const choices = useMemo(
     () =>
@@ -834,178 +823,39 @@ export function PaymasterPortfolioTransfer() {
         }
       }
 
-      // Only MetaMask's 7702 Smart Account runs on the reward paymaster's EntryPoint (v0.7).
-      const code = (await publicClient.getBytecode({ address }))?.toLowerCase();
-      const accountProblem = sponsoredAccountProblem(code);
-      if (accountProblem) throw new Error(accountProblem);
-
-      const account = await toSmartAccount({
-        client: publicClient,
-        entryPoint: {
-          abi: entryPoint07Abi,
-          address: entryPoint07Address,
-          version: "0.7",
-        },
-        async getAddress() {
-          return address;
-        },
-        async getFactoryArgs() {
-          return { factory: undefined, factoryData: undefined };
-        },
-        async encodeCalls(innerCalls) {
-          if (innerCalls.length === 1) {
-            const single = innerCalls[0]!;
-            const packed = encodePacked(
-              ["address", "uint256", "bytes"],
-              [single.to, single.value ?? 0n, single.data ?? "0x"]
-            );
-            return encodeFunctionData({
-              abi: metamaskDelegatorAbi,
-              functionName: "execute",
-              args: ["0x0000000000000000000000000000000000000000000000000000000000000000", packed],
-            });
-          }
-          const batchData = encodeAbiParameters(
-            [
-              {
-                type: "tuple[]",
-                components: [
-                  { name: "target", type: "address" },
-                  { name: "value", type: "uint256" },
-                  { name: "callData", type: "bytes" },
-                ],
-              },
-            ],
-            [
-              innerCalls.map((item) => ({
-                target: item.to,
-                value: item.value ?? 0n,
-                callData: item.data ?? "0x",
-              })),
-            ]
-          );
-          return encodeFunctionData({
-            abi: metamaskDelegatorAbi,
-            functionName: "execute",
-            args: ["0x0100000000000000000000000000000000000000000000000000000000000000", batchData],
-          });
-        },
-        async getStubSignature() {
-          return "0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c";
-        },
-        async signMessage({ message }) {
-          return walletClient.signMessage({ account: address, message });
-        },
-        async signTypedData(typedData) {
-          return walletClient.signTypedData({
-            ...(typedData as Parameters<typeof walletClient.signTypedData>[0]),
-            account: address,
-          });
-        },
-        async signUserOperation(parameters) {
-          const senderAddr = parameters.sender ?? address;
-          const accountGasLimits = packUints(
-            parameters.verificationGasLimit ?? 0n,
-            parameters.callGasLimit ?? 0n
-          );
-          const gasFees = packUints(
-            parameters.maxPriorityFeePerGas ?? 0n,
-            parameters.maxFeePerGas ?? 0n
-          );
-          const paymasterAndData: Hex = parameters.paymaster
-            ? concat([
-                parameters.paymaster,
-                toHex(parameters.paymasterVerificationGasLimit ?? 0n, { size: 16 }),
-                toHex(parameters.paymasterPostOpGasLimit ?? 0n, { size: 16 }),
-                parameters.paymasterData ?? "0x",
-              ])
-            : "0x";
-          return walletClient.signTypedData({
-            account: address,
-            domain: {
-              name: "EIP7702StatelessDeleGator",
-              version: "1",
-              chainId: parameters.chainId ?? base.id,
-              verifyingContract: senderAddr,
-            },
-            types: {
-              PackedUserOperation: [
-                { name: "sender", type: "address" },
-                { name: "nonce", type: "uint256" },
-                { name: "initCode", type: "bytes" },
-                { name: "callData", type: "bytes" },
-                { name: "accountGasLimits", type: "bytes32" },
-                { name: "preVerificationGas", type: "uint256" },
-                { name: "gasFees", type: "bytes32" },
-                { name: "paymasterAndData", type: "bytes" },
-                { name: "entryPoint", type: "address" },
-              ],
-            },
-            primaryType: "PackedUserOperation",
-            message: {
-              sender: senderAddr,
-              nonce: parameters.nonce,
-              initCode: "0x",
-              callData: parameters.callData,
-              accountGasLimits,
-              preVerificationGas: parameters.preVerificationGas ?? 0n,
-              gasFees,
-              paymasterAndData,
-              entryPoint: entryPoint07Address,
-            },
-          });
-        },
-      });
-
-      const smartClient = createSmartAccountClient({
-        account,
-        chain: base,
-        // Fee estimation needs a public RPC: the bundler proxy only allows ERC-4337 methods.
-        client: publicClient,
-        bundlerTransport: http(`${window.location.origin}/api/paymaster/bundler`),
-        paymaster: {
-          getPaymasterStubData: async () => ({
-            paymaster: targetPaymaster,
-            paymasterData: `0x${"00".repeat(71)}` as Hex,
-            paymasterVerificationGasLimit: 140_000n,
-            paymasterPostOpGasLimit: 110_000n,
-          }),
-          getPaymasterData: async (operation) => {
-            const response = await fetch("/api/paymaster/sign", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                paymaster: targetPaymaster,
-                sender: operation.sender,
-                nonce: decimal(operation.nonce),
-                callData: operation.callData,
-                factory: operation.factory,
-                factoryData: operation.factoryData,
-                callGasLimit: decimal(operation.callGasLimit),
-                verificationGasLimit: decimal(operation.verificationGasLimit),
-                preVerificationGas: decimal(operation.preVerificationGas),
-                maxFeePerGas: decimal(operation.maxFeePerGas),
-                maxPriorityFeePerGas: decimal(operation.maxPriorityFeePerGas),
-                paymasterVerificationGasLimit: decimal(
-                  operation.paymasterVerificationGasLimit ?? 140_000n
-                ),
-                paymasterPostOpGasLimit: decimal(operation.paymasterPostOpGasLimit ?? 110_000n),
-              }),
-            });
-            const result = (await response.json()) as { error?: string; paymasterData?: Hex };
-            if (!response.ok || !result.paymasterData) {
-              throw new Error(result.error ?? "Sponsorship declined.");
-            }
-            return {
-              paymaster: targetPaymaster,
-              paymasterData: result.paymasterData,
-              paymasterVerificationGasLimit: operation.paymasterVerificationGasLimit ?? 140_000n,
-              paymasterPostOpGasLimit: operation.paymasterPostOpGasLimit ?? 110_000n,
-            };
-          },
-        },
-      });
-      const hash = await smartClient.sendTransaction({ calls });
+      if (pendingBatch)
+        throw new Error("Check the submitted batch before sending another operation.");
+      if (
+        !config?.ready ||
+        !config.walletEligible ||
+        !config.walletManagedSponsorship ||
+        targetPaymaster.toLowerCase() !== config.paymaster?.toLowerCase()
+      )
+        throw new Error("The active Lumsian program is not ready for this wallet.");
+      const freshStatus = await readPaymasterStatus(publicClient, targetPaymaster);
+      if (freshStatus.signer.toLowerCase() !== config.signerAddress?.toLowerCase())
+        throw new Error(
+          "The sponsor signer does not match the paymaster. Refresh its configuration."
+        );
+      const code = (await publicClient.getBytecode({ address }))?.toLowerCase() ?? "0x";
+      const check = await inspectWalletSponsorship(walletClient, address);
+      const problem = walletSponsorshipProblem(code, check, freshStatus.entryPoint);
+      if (problem) throw new Error(problem);
+      const batch = await submitWalletSponsoredBatch(
+        walletClient,
+        address,
+        targetPaymaster,
+        calls,
+        window.location.origin
+      );
+      setPendingBatch(batch);
+      const confirmed = await confirmWalletSponsoredBatch(walletClient, publicClient, batch);
+      setPendingBatch(null);
+      const hash = confirmed.transactionHash;
+      if (!confirmed.sponsored)
+        setError(
+          "Operation confirmed without a verified Lumsian reward. Check the receipt before sending anything again."
+        );
       setTxHash(hash);
       refetch();
       void queryClient.invalidateQueries({
@@ -1013,6 +863,27 @@ export function PaymasterPortfolioTransfer() {
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Sponsored operation failed.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function checkSubmittedBatch() {
+    if (!pendingBatch || !walletClient || !publicClient) return;
+    setPending(true);
+    setError("");
+    try {
+      const confirmed = await confirmWalletSponsoredBatch(walletClient, publicClient, pendingBatch);
+      setTxHash(confirmed.transactionHash);
+      setPendingBatch(null);
+      if (!confirmed.sponsored)
+        setError(
+          "Operation confirmed without a verified Lumsian reward. Do not repeat it; check the receipt."
+        );
+      refetch();
+      void queryClient.invalidateQueries({ queryKey: ["base-paymaster-status"] });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Batch status unavailable.");
     } finally {
       setPending(false);
     }
@@ -1031,7 +902,8 @@ export function PaymasterPortfolioTransfer() {
               Sponsored Portfolio Operations
             </CardTitle>
             <CardDescription className="max-w-3xl text-sm leading-relaxed text-slate-600">
-              Inspect Base portfolio assets and preview transfer, swap, and staking operations.
+              Transfer, swap, or stake held Base tokens through a compatible wallet. ETH gas is
+              sponsored, and successful operations receive the configured MRWD reward.
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1193,8 +1065,43 @@ export function PaymasterPortfolioTransfer() {
 
           <div className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-amber-900">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
-            <span>{walletAccountProblem ?? SPONSORSHIP_UNAVAILABLE_REASONS}</span>
+            <span>
+              {walletAccountProblem ??
+                "Your wallet reports Base sponsorship support. Rewards are verified from the confirmed receipt."}
+            </span>
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            disabled={!walletClient || pending || walletSupportQuery.isFetching}
+            onClick={() => {
+              void walletSupportQuery.refetch();
+              void walletCodeQuery.refetch();
+              void configQuery.refetch();
+              void statusQuery.refetch();
+            }}
+          >
+            Check wallet sponsorship support
+          </Button>
+          {address && (
+            <details className="mt-3">
+              <summary className="cursor-pointer">Wallet sponsorship diagnostics</summary>
+              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-white p-3 font-mono text-[11px]">
+                {JSON.stringify(
+                  {
+                    account: address,
+                    connectedChainId: chainId,
+                    baseDelegation: walletBytecode,
+                    check: walletSupportQuery.data ?? null,
+                    delegationError: walletCodeQuery.isError ? "Base RPC request failed" : null,
+                  },
+                  null,
+                  2
+                )}
+              </pre>
+            </details>
+          )}
         </div>
 
         <Tabs
@@ -1573,7 +1480,13 @@ export function PaymasterPortfolioTransfer() {
           </div>
           <Button
             onClick={() => void executeSponsoredOperation()}
-            disabled={!canSubmit || walletBytecode === null || walletAccountProblem !== null}
+            disabled={
+              !canSubmit ||
+              walletBytecode === null ||
+              walletAccountProblem !== null ||
+              pendingBatch !== null ||
+              walletSupportQuery.isFetching
+            }
             className="rounded-xl bg-gradient-to-r from-purple-700 via-fuchsia-600 to-pink-600 px-5 font-semibold text-white shadow-md hover:from-purple-800 hover:via-fuchsia-700 hover:to-pink-700"
           >
             {pending
@@ -1586,6 +1499,17 @@ export function PaymasterPortfolioTransfer() {
           </Button>
         </div>
 
+        {pendingBatch && (
+          <div role="status" className="space-y-2 text-sm">
+            <p>
+              Submitted wallet batch: {pendingBatch.id}. Check its status before sending another
+              operation.
+            </p>
+            <Button variant="outline" disabled={pending} onClick={() => void checkSubmittedBatch()}>
+              Check submitted operation
+            </Button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-sm text-rose-700">
             {error}
@@ -1593,7 +1517,7 @@ export function PaymasterPortfolioTransfer() {
         )}
         {txHash && (
           <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-700">
-            Sponsored operation submitted:{" "}
+            Operation confirmed on Base:{" "}
             <a
               className="inline-flex items-center gap-1 font-mono underline"
               target="_blank"

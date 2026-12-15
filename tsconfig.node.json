@@ -35,6 +35,7 @@
     "tailwind.config.ts",
     "src/lib/base-rpc.ts",
     "scripts/add-fba-liquidity.ts",
-    "api/**/*.ts"
+    "api/**/*.ts",
+    "server/src/routes/paymaster-service.ts"
   ]
 }

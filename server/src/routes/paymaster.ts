@@ -1,3 +1,4 @@
+import { mountPaymasterWebService, LUMSIAN_SPONSOR, publicSponsorshipError } from "./paymaster-service.js"
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -495,10 +496,21 @@ export function mountPaymasterRoutes(app: Hono, config: PaymasterEnvConfig): voi
     return allowedWallets.has(normalized)
   }
 
+  mountPaymasterWebService(app, {
+    ready,
+    paymaster,
+    entryPoint: async address => await client.readContract({ address, abi: paymasterAbi, functionName: 'entryPoint' }),
+  })
+
   app.get('/api/paymaster/config', (c) => {
+    c.header('Cache-Control', 'no-store')
     const walletQuery = c.req.query('wallet') ?? ''
     return c.json({
       ready,
+      readiness: 'configuration',
+      sponsor: LUMSIAN_SPONSOR,
+      paymasterServiceUrl: '/api/paymaster/service',
+      walletManagedSponsorship: true,
       chainId: base.id,
       entryPoint: entryPointV07,
       entryPointV07,
@@ -781,7 +793,7 @@ export function mountPaymasterRoutes(app: Hono, config: PaymasterEnvConfig): voi
         validUntil: validUntil.toString(),
       })
     } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : 'Sponsorship declined' }, 400)
+      return c.json({ error: publicSponsorshipError(error) }, 400)
     }
   })
 }

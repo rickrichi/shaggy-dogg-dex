@@ -21,7 +21,13 @@ desktop/
 release/
 .desktop-build/
 scripts/
-server/
+# Include only the shared paymaster adapter used by the Vercel function.
+server/*
+!server/src/
+server/src/*
+!server/src/routes/
+server/src/routes/*
+!server/src/routes/paymaster-service.ts
 supabase/
 coverage/
 dist/

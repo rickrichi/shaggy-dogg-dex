@@ -4,7 +4,61 @@ import react from '@vitejs/plugin-react-swc'  // ⚡ Using SWC for 5x faster bui
 import checker from 'vite-plugin-checker'
 import fs from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { BASE_PUBLIC_RPC_URLS } from './src/lib/base-rpc'
+
+// CLI uploads may not have Git metadata. A source fingerprint still identifies the
+// paymaster implementation actually built, including uncommitted deployment changes.
+function buildInfoPlugin(): Plugin {
+  return {
+    name: "shaggy-build-info",
+    apply: "build",
+    generateBundle() {
+      const git = (...args: string[]) => {
+        try {
+          return execFileSync("git", args, {
+            cwd: __dirname,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+          }).trim();
+        } catch {
+          return null;
+        }
+      };
+      const files = [
+        "src/lib/paymaster/accounts.ts",
+        "src/lib/paymaster/wallet-sponsorship.ts",
+        "src/components/paymaster/PaymasterPortfolioTransfer.tsx",
+        "api/paymaster/[...path].ts",
+        "api/_paymaster-service.ts",
+        "server/src/routes/paymaster-service.ts",
+      ];
+      const hash = createHash("sha256");
+      for (const file of files)
+        hash
+          .update(file)
+          .update("\0")
+          .update(fs.readFileSync(path.join(__dirname, file), "utf8").replace(/\r\n/g, "\n"))
+          .update("\0");
+      const changes = git("status", "--porcelain", "--untracked-files=all", "--", ...files);
+      this.emitFile({
+        type: "asset",
+        fileName: "build-info.json",
+        source: JSON.stringify(
+          {
+            builtAt: new Date().toISOString(),
+            commit: process.env.VERCEL_GIT_COMMIT_SHA || git("rev-parse", "HEAD"),
+            paymasterSourcesDirty: changes === null ? null : changes.length > 0,
+            paymasterSourceSha256: hash.digest("hex"),
+          },
+          null,
+          2
+        ),
+      });
+    },
+  };
+}
 
 const SITE_ORIGIN = 'https://dex.lumsian.com'
 const SEO_ROUTES = [
@@ -201,6 +255,7 @@ export default defineConfig(({ mode }) => {
         tsDecorators: true,
       }),
       seoRoutesPlugin(),
+      buildInfoPlugin(),
       // Type checking in dev mode
       checker({
         typescript: {

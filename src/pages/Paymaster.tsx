@@ -19,7 +19,6 @@ import { LaunchpadNav } from "@/components/launchpad/LaunchpadNav";
 import { PaymasterOperationsConsole } from "@/components/paymaster/PaymasterOperationsConsole";
 import { PaymasterPortfolioTransfer } from "@/components/paymaster/PaymasterPortfolioTransfer";
 import { Badge } from "@/components/ui/badge";
-import { SPONSORSHIP_UNAVAILABLE } from "@/lib/paymaster/accounts";
 import {
   BASE_ENTRYPOINT_V07,
   MRWD_ON_BASE,
@@ -108,8 +107,9 @@ export default function Paymaster() {
               </h1>
 
               <p className="text-sm leading-relaxed text-slate-600 md:text-base">
-                {SPONSORSHIP_UNAVAILABLE} Inspect the Base paymaster’s ETH deposit, reward pool, and
-                sponsorship policy below.
+                Transfer, swap, or stake held Base tokens through a compatible wallet. The paymaster
+                sponsors ETH gas and rewards successful operations with MRWD. Check wallet support
+                below.
               </p>
             </div>
 
