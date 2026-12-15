@@ -395,8 +395,9 @@ export default function Arbitrage() {
   const rawSymbol = routeSymbol || searchParams.get("symbol");
   const cleanSymbol = rawSymbol ? rawSymbol.replace("-", "/").toUpperCase() : "ETH/USD";
 
-  const [activeArbitrageTab, setActiveArbitrageTab] = useState<string>(canonicalTab);
-  const [selectedMatrixSymbol, setSelectedMatrixSymbol] = useState<string>(cleanSymbol);
+  // The route is the source of truth for both the visible tab and selected pair.
+  const activeArbitrageTab = canonicalTab;
+  const selectedMatrixSymbol = cleanSymbol;
 
   // Auto-normalize bare /arbitrage or /launchpad/arbitrage to /arbitrage/matrix
   useEffect(() => {
@@ -413,24 +414,10 @@ export default function Arbitrage() {
     }
   }, [location.pathname, navigate, routeTab, basePath]);
 
-  // Keep state synced when route param changes (e.g. Back/Forward button)
-  useEffect(() => {
-    if (canonicalTab && canonicalTab !== activeArbitrageTab) {
-      setActiveArbitrageTab(canonicalTab);
-    }
-  }, [canonicalTab, activeArbitrageTab]);
-
-  useEffect(() => {
-    if (cleanSymbol && cleanSymbol !== selectedMatrixSymbol) {
-      setSelectedMatrixSymbol(cleanSymbol);
-    }
-  }, [cleanSymbol, selectedMatrixSymbol]);
-
   // Tab navigation updates the real URL path (e.g. /arbitrage/matrix, /arbitrage/cedefi/ETH-USDC)
   const handleTabChange = useCallback(
     (newTab: string) => {
       const canonical = TAB_ALIASES[newTab] || newTab;
-      setActiveArbitrageTab(canonical);
       const urlSegment = TAB_URL_PATHS[canonical] || canonical;
       if (canonical === "cedefi") {
         const symbolSlug = (selectedMatrixSymbol || "ETH/USD").replace("/", "-");
@@ -445,7 +432,6 @@ export default function Arbitrage() {
   // Sync when symbol changes
   const handleSelectSymbol = useCallback(
     (symbol: string) => {
-      setSelectedMatrixSymbol(symbol);
       const symbolSlug = symbol.replace("/", "-");
       navigate(`${basePath}/cedefi/${symbolSlug}`);
     },
@@ -455,8 +441,6 @@ export default function Arbitrage() {
   // When clicking "Load Pair" on any row in the Matrix
   const handleSelectPairFromMatrix = useCallback(
     (symbol: string) => {
-      setSelectedMatrixSymbol(symbol);
-      setActiveArbitrageTab("cedefi");
       const symbolSlug = symbol.replace("/", "-");
       navigate(`${basePath}/cedefi/${symbolSlug}`);
       window.scrollTo({ top: 0, behavior: "smooth" });

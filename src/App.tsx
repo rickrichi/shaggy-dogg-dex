@@ -1,12 +1,13 @@
 // src/App.tsx
 import { lazy, Suspense, useEffect, useState } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
 
 import { RainbowKitProvider } from "@rainbow-me/rainbowkit";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster as Sonner } from "sonner";
 import { WagmiProvider } from "wagmi";
 
+import { AppRouter } from "./components/AppRouter";
 import { Layout } from "./components/Layout";
 import { ThemeProvider } from "./components/theme-provider";
 import { Toaster } from "./components/ui/toaster";
@@ -312,7 +313,7 @@ const App = (): JSX.Element => {
 
   return (
     <Providers>
-      <BrowserRouter>
+      <AppRouter>
         <AppRoutes />
 
         {/* Keep diagnostics in page flow so they cannot cover wallet or deployment actions. */}
@@ -324,7 +325,7 @@ const App = (): JSX.Element => {
             <ApiDiagnostic />
           </aside>
         )}
-      </BrowserRouter>
+      </AppRouter>
     </Providers>
   );
 };
