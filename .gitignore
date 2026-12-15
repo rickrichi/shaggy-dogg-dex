@@ -109,3 +109,6 @@ data/agents.sqlite*
 
 # Private notes; files already tracked under docs/ stay tracked
 /docs/
+
+# Persistent unattended flash-executor journals, locks and emergency stop files
+.flash-executor-state/
