@@ -20,6 +20,8 @@ export interface DailyPnl {
   reverted: number;
   profitByQuote: Record<string, number>;
   lossWei: string;
+  successCostWei?: string;
+  unpricedGas?: number;
 }
 export interface BaseSend {
   t: string;
@@ -46,6 +48,14 @@ export interface ArbInsights {
   updatedAt: string;
   complete: boolean;
   pnl: Record<string, DailyPnl[]>;
+  payouts?: Array<{
+    chain: string;
+    tx: string;
+    t: string;
+    quote: string;
+    amount: number;
+    gasCostWei: string | null;
+  }>;
   baseSends: BaseSend[];
   lossSplit: SplitCounts & { total: number; byBuilder: Record<string, SplitCounts> };
   builderRouting: {
@@ -107,6 +117,42 @@ function windowOf(iso: string, now: number): Array<"today" | "7d" | "all"> {
     ...(t >= now - 7 * dayMs ? (["7d"] as const) : []),
     "all" as const,
   ];
+}
+
+export function RecordedPayouts({ payouts }: { payouts: ArbInsights["payouts"] }) {
+  if (!payouts?.length) return null;
+  return (
+    <div className="rounded-md border p-3">
+      <h4 className="font-semibold">Recorded token payouts</h4>
+      <p className="text-xs text-muted-foreground">
+        Amounts paid out before transaction costs. These payouts have already been sent; there is no
+        separate claim balance.
+      </p>
+      <ul className="mt-2 space-y-1 font-mono text-xs">
+        {payouts.map((p) => (
+          <li key={p.chain + p.tx} className="flex flex-wrap gap-x-3">
+            <span>{p.chain === "base" ? "Base" : "Ethereum"}</span>
+            <strong>
+              {p.amount.toLocaleString(undefined, { maximumFractionDigits: 18 })} {p.quote}
+            </strong>
+            <a
+              className="underline"
+              href={`https://${p.chain === "base" ? "basescan.org" : "etherscan.io"}/tx/${p.tx}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View payout receipt
+            </a>
+            <span className="text-muted-foreground">
+              {p.gasCostWei === null
+                ? "cost pending verification"
+                : `gas ${Number(formatEther(BigInt(p.gasCostWei))).toPrecision(4)} ETH`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export function RevenueCard({
@@ -241,8 +287,8 @@ export function RevenueCard({
               {bots.map(([bot, a]) => (
                 <tr key={bot} className="border-t">
                   <td className="py-1 pr-3 font-sans">
-                    {bot === "backrun" ? "Ethereum backrun bot" : `${bot} arbitrage bot`} (profit −
-                    gas lost)
+                    {bot === "backrun" ? "Ethereum backrun bot" : `${bot} arbitrage bot`} (payouts −
+                    transaction costs)
                   </td>
                   {(["today", "7d", "all"] as const).map((w) => (
                     <td key={w} className={net(a[w]) < 0 ? "text-red-600" : ""}>
@@ -262,15 +308,19 @@ export function RevenueCard({
             </tbody>
           </table>
         </div>
+        <RecordedPayouts payouts={insights?.payouts} />
         <p className="text-xs text-muted-foreground">
           DEX fees are read from chain data since {FEES_LIVE_SINCE.slice(0, 10)} (payments to the
           fee wallet from the /swap fee contract and from Uniswap v4 in other wallets&apos; swaps).
           {fees.isPending && " Loading fee payments…"}
           {fees.isError && " Fee payments could not be loaded right now."}
           {!!fees.data?.failed && " One chain's explorer did not answer; its fees are missing."} Bot
-          profit is converted at the current ETH price; tokens without a price are counted as
-          unpriced.
+          token payouts and transaction costs are converted at the current ETH price; tokens without
+          a price are counted as unpriced.
           {insights && !insights.complete && " Bot history is still loading."}
+          {Object.values(insights?.pnl ?? {}).some((days) =>
+            days.some((d) => (d.unpricedGas ?? 0) > 0)
+          ) && " P&L is provisional: some historical transaction costs still need verification."}
         </p>
       </CardContent>
     </Card>
@@ -375,37 +425,41 @@ export function EthereumLossCard({ insights }: { insights: ArbInsights }) {
       <CardHeader className="pb-2">
         <CardTitle className="flex flex-wrap items-center gap-2 text-base">
           Ethereum: why backruns lose
-          <Badge variant="outline">{s.total} lost auctions with a known winner</Badge>
+          <Badge variant="outline">{s.total} verified same-route payment comparisons</Badge>
           {!insights.complete && <Badge variant="secondary">history loading</Badge>}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         <div className="grid gap-2 sm:grid-cols-3">
           <div className="rounded-lg border p-2">
-            <div className="text-xs text-muted-foreground">We outbid the winner, still lost</div>
+            <div className="text-xs text-muted-foreground">Our recorded bid ≥ observed payment</div>
             <div className="text-lg font-semibold">
               {s.outbidButLost} <span className="text-xs">{pct(s.outbidButLost)}</span>
             </div>
             <div className="text-xs text-muted-foreground">
-              The block&apos;s builder never used our bundle: a routing problem, not price.
+              Payment alone does not establish delivery, timing or why the bundle missed.
             </div>
           </div>
           <div className="rounded-lg border p-2">
-            <div className="text-xs text-muted-foreground">Profit floor held our bid down</div>
+            <div className="text-xs text-muted-foreground">
+              Observed payment within modeled budget
+            </div>
             <div className="text-lg font-semibold">
               {s.floorLimited} <span className="text-xs">{pct(s.floorLimited)}</span>
             </div>
             <div className="text-xs text-muted-foreground">
-              Bidding our whole surplus would have won.
+              A model comparison, not proof that a larger bid would have landed.
             </div>
           </div>
           <div className="rounded-lg border p-2">
-            <div className="text-xs text-muted-foreground">Rival paid more than we could</div>
+            <div className="text-xs text-muted-foreground">
+              Observed payment above modeled budget
+            </div>
             <div className="text-lg font-semibold">
               {s.outpriced} <span className="text-xs">{pct(s.outpriced)}</span>
             </div>
             <div className="text-xs text-muted-foreground">
-              They found more value: routes and venues we do not trade.
+              Different costs, refund terms or execution conditions may explain the difference.
             </div>
           </div>
         </div>
@@ -415,9 +469,9 @@ export function EthereumLossCard({ insights }: { insights: ArbInsights }) {
               <thead className="font-sans text-muted-foreground">
                 <tr>
                   <th className="py-1 pr-2">Block builder</th>
-                  <th className="pr-2">Outbid, lost</th>
-                  <th className="pr-2">Floor-limited</th>
-                  <th>Outpriced</th>
+                  <th className="pr-2">Bid ≥ payment</th>
+                  <th className="pr-2">Within budget</th>
+                  <th>Above budget</th>
                 </tr>
               </thead>
               <tbody>
@@ -434,7 +488,7 @@ export function EthereumLossCard({ insights }: { insights: ArbInsights }) {
           </div>
         )}
         <div className="rounded-lg border p-2 text-xs">
-          <div className="font-semibold">Builder routing fix (bundles name 18 builders)</div>
+          <div className="font-semibold">Historical builder-scoped submissions</div>
           {r.since ? (
             <p>
               Since {r.since.slice(0, 16).replace("T", " ")} UTC: {r.scopedAccepted} accepted with
@@ -446,7 +500,10 @@ export function EthereumLossCard({ insights }: { insights: ArbInsights }) {
               , {notIncluded} not included.
             </p>
           ) : (
-            <p className="text-muted-foreground">No builder-scoped bundles sent yet.</p>
+            <p className="text-muted-foreground">
+              No builder-scoped submissions recorded. Current submissions may inherit the
+              prerequisite’s builder permissions.
+            </p>
           )}
         </div>
       </CardContent>
@@ -584,6 +641,7 @@ export function EquityFunnelCard({
   const profitUsd = (bot: string) => {
     let usdSum = 0;
     for (const d of insights?.pnl[bot] ?? []) {
+      if (ethUsd !== null) usdSum -= Number(formatEther(BigInt(d.successCostWei ?? "0"))) * ethUsd;
       for (const [q, v] of Object.entries(d.profitByQuote)) {
         const sym = q.toUpperCase();
         if (STABLE.has(sym)) usdSum += v;

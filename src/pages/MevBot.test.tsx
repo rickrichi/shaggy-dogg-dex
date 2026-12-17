@@ -1070,7 +1070,7 @@ describe("MEV-Share backrun card", () => {
     expect(screen.getByText(/Accepted-bundle outcome audit: current session 2/)).toBeTruthy();
     expect(screen.getByText(/1 still profitable; builder\/bid lost/)).toBeTruthy();
     expect(screen.getByText(/Lifetime 5/)).toBeTruthy();
-    expect(screen.getByText(/1 inconclusive after audit failures/)).toBeTruthy();
+    expect(screen.getByText(/1 inconclusive/)).toBeTruthy();
     expect(
       screen.getByText(/Reliability: current session 1 retries · 1 RPC errors · 0 queue drops/)
     ).toBeTruthy();

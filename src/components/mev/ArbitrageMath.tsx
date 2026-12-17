@@ -118,6 +118,7 @@ export function ArbitrageMathCard({
     const profitUsd = (bot: string) => {
       let total = 0;
       for (const d of insights?.pnl[bot] ?? []) {
+        if (ethUsd !== null) total -= Number(formatEther(BigInt(d.successCostWei ?? "0"))) * ethUsd;
         for (const [q, v] of Object.entries(d.profitByQuote)) {
           const sym = q.toUpperCase();
           if (STABLE.has(sym)) total += v;

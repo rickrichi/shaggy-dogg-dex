@@ -210,6 +210,7 @@ interface HintKindStats {
   seen: number;
   landed: number;
   notLanded: number;
+  unobservable?: number;
   sent: number;
   sentLanded: number;
   rate: number | null;
@@ -279,8 +280,9 @@ export function HintLanding({ h }: { h: HintLandingSummary | undefined }) {
       <div>
         <strong className="text-foreground">Which hints land:</strong>{" "}
         {h.totals.seen.toLocaleString()} hints tracked since{" "}
-        {h.since.slice(0, 16).replace("T", " ")} UTC · {resolved.toLocaleString()} resolved ·{" "}
-        {h.totals.landed.toLocaleString()} landed (
+        {h.since.slice(0, 16).replace("T", " ")} UTC · {resolved.toLocaleString()} measurable
+        outcomes · {h.totals.unobservable?.toLocaleString() ?? "0"} unobservable (excluded from
+        rates) · {h.totals.landed.toLocaleString()} landed (
         {pct(resolved ? h.totals.landed / resolved : null)}) within {h.windowBlocks} blocks · we
         sent on {h.totals.sent.toLocaleString()}, of which {h.totals.sentLanded.toLocaleString()}{" "}
         user txs landed. When busy, the last evaluator slot went to likelier kinds{" "}
@@ -460,7 +462,7 @@ const MISS_LABEL: Record<MissOutcome, string> = {
   competitor_backran: "competitor moved our route first",
   would_have_succeeded: "still profitable; builder/bid lost",
   would_have_reverted: "stale or no longer profitable",
-  inconclusive: "inconclusive after audit failures",
+  inconclusive: "inconclusive",
 };
 
 export interface CompetitorLoss {
