@@ -29,6 +29,7 @@ import { UNISWAP_V3_QUOTER_V2_BASE } from "@/config/contracts";
 import { ARB_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
 import { useLiveAccounts } from "@/hooks/useLiveAccounts";
+import { type KrakenTriangularRoute, useKrakenScanner } from "@/providers/KrakenScannerProvider";
 
 import { KrakenTriangleJournal } from "./KrakenTriangleJournal";
 import { LiveVenueComparison } from "./LiveVenueComparison";
@@ -116,33 +117,26 @@ export function CeDeFiStudio({
   } = useLiveAccounts();
   const fetchKrakenAccount = refreshAccounts;
 
-  interface KrakenTriangularRoute {
-    id: string;
-    asset: string;
-    direction: "FORWARD" | "REVERSE";
-    route: string;
-    capitalUsdc: number;
-    expectedUsdcOut: number;
-    netProfitUsdc: number;
-    netBps: number;
-    netProfitPct: string;
-    isProfitable: boolean;
-    legs: Array<{ action: string; pair: string; price: number; vol: number }>;
-  }
-
-  const [krakenTriangularOpps, setKrakenTriangularOpps] = useState<KrakenTriangularRoute[]>([]);
-  const [isScanningTriangular, setIsScanningTriangular] = useState(false);
+  const {
+    enabled: isAutoSnipeKraken,
+    setEnabled: setIsAutoSnipeKraken,
+    capital: snipeCapitalUsdc,
+    setCapital: setSnipeCapitalUsdc,
+    opportunities: krakenTriangularOpps,
+    scanning: isScanningTriangular,
+    error: scanError,
+    lastSuccessAt,
+    scan: scanKrakenTriangular,
+  } = useKrakenScanner();
   const [isExecutingKrakenTrade, setIsExecutingKrakenTrade] = useState(false);
   const triangleIntent = useRef<{ routeId: string; requestId: string } | null>(null);
   const triangleInFlight = useRef(false);
-  const [isAutoSnipeKraken, setIsAutoSnipeKraken] = useState(false);
   const [lastSnipeLog, setLastSnipeLog] = useState<string | null>(null);
   const [krakenTradingPerm, setKrakenTradingPerm] = useState<{
     trading_enabled: boolean;
     reason: string;
     details?: string;
   } | null>(null);
-  const [snipeCapitalUsdc, setSnipeCapitalUsdc] = useState<number>(25.0);
 
   const fetchTradingPermissions = useCallback(async () => {
     try {
@@ -155,23 +149,6 @@ export function CeDeFiStudio({
       // quiet fail
     }
   }, []);
-
-  const scanKrakenTriangular = useCallback(async () => {
-    setIsScanningTriangular(true);
-    try {
-      const res = await fetch(
-        `${ARB_API_URL}/api/kraken/triangular/scan?capital_usdc=${snipeCapitalUsdc}`
-      );
-      if (res.ok) {
-        const json = await res.json();
-        setKrakenTriangularOpps(json.opportunities || []);
-      }
-    } catch {
-      // quiet fail
-    } finally {
-      setIsScanningTriangular(false);
-    }
-  }, [snipeCapitalUsdc]);
 
   const handleExecuteKrakenTrade = useCallback(
     async (route: KrakenTriangularRoute) => {
@@ -235,21 +212,11 @@ export function CeDeFiStudio({
     [krakenTradingPerm, fetchKrakenAccount, scanKrakenTriangular]
   );
 
-  // Periodic high-frequency order book sweep when Auto-Snipe is active (3,500ms)
-  useEffect(() => {
-    if (!isAutoSnipeKraken) return;
-    const interval = setInterval(() => {
-      scanKrakenTriangular();
-    }, 3500);
-    return () => clearInterval(interval);
-  }, [isAutoSnipeKraken, scanKrakenTriangular]);
-
   useEffect(() => {
     // Kraken permissions and scans come from the local crypto-arb backend only.
     if (!ARB_PRIVATE_API) return;
     fetchTradingPermissions();
-    scanKrakenTriangular();
-  }, [fetchTradingPermissions, scanKrakenTriangular]);
+  }, [fetchTradingPermissions]);
 
   const quoteAsset = selectedSymbol.split("/")[1] || "USD";
   const sub: Subscription = useMemo(
@@ -431,6 +398,19 @@ export function CeDeFiStudio({
         </CardHeader>
 
         <CardContent className="space-y-4">
+          <p className="text-xs text-slate-300">
+            Automatic scanning keeps your setting and continues across pages while this app is open.
+            Browser suspension or closing the app stops browser-based scans. Trades require
+            confirmation.
+          </p>
+          {scanError && (
+            <p role="alert" className="text-xs text-amber-200">
+              {scanError}{" "}
+              {isAutoSnipeKraken
+                ? "Automatic scanning remains ON and will retry."
+                : "Try again when the scanner service is available."}
+            </p>
+          )}
           {/* Permission Status Alert */}
           {krakenTradingPerm && !krakenTradingPerm.trading_enabled ? (
             <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 p-3.5 text-xs text-amber-200">
@@ -472,7 +452,13 @@ export function CeDeFiStudio({
                   Live Scanned Kraken Triangular Loops ({krakenTriangularOpps.length} Routes)
                 </span>
                 <Badge className="border-emerald-500/40 bg-emerald-950/60 font-mono text-[10px] text-emerald-300">
-                  {isAutoSnipeKraken ? "⚡ 3.5s Scan Active" : "Manual scan"}
+                  {scanError
+                    ? "Scan unavailable"
+                    : isAutoSnipeKraken
+                      ? lastSuccessAt
+                        ? "⚡ 3.5s Scan Active"
+                        : "Waiting for first scan"
+                      : "Manual scan"}
                 </Badge>
               </div>
               <div className="flex items-center gap-2">
@@ -728,8 +714,8 @@ export function CeDeFiStudio({
                 onClick={onBackToMatrix}
                 className="mt-1 h-auto min-h-9 w-full whitespace-normal border-emerald-200 bg-emerald-50/70 py-1.5 text-center text-xs font-bold text-emerald-800 hover:bg-emerald-100"
               >
-                <ArrowLeft className="mr-1.5 size-3.5 shrink-0 text-emerald-600" />← Browse Other Pairs in
-                Pair Matrix
+                <ArrowLeft className="mr-1.5 size-3.5 shrink-0 text-emerald-600" />← Browse Other
+                Pairs in Pair Matrix
               </Button>
             )}
           </CardContent>

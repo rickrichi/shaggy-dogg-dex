@@ -12,6 +12,7 @@ import { Layout } from "./components/Layout";
 import { ThemeProvider } from "./components/theme-provider";
 import { Toaster } from "./components/ui/toaster";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { KrakenScannerProvider } from "./providers/KrakenScannerProvider";
 import { wagmiConfig } from "./wagmi";
 
 import "@rainbow-me/rainbowkit/styles.css";
@@ -211,7 +212,7 @@ export const Providers = ({ children }: RouterWrapperProps): JSX.Element => (
           <TooltipProvider>
             <Sonner />
             <Toaster />
-            {children}
+            <KrakenScannerProvider>{children}</KrakenScannerProvider>
           </TooltipProvider>
         </RainbowKitProvider>
       </QueryClientProvider>

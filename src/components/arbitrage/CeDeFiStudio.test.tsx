@@ -1,5 +1,7 @@
 import { render, screen } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { KrakenScannerProvider } from "@/providers/KrakenScannerProvider";
 
 import { CeDeFiStudio } from "./CeDeFiStudio";
 
@@ -30,12 +32,19 @@ vi.mock("./LiveVenueComparison", () => ({ LiveVenueComparison: () => null }));
 vi.mock("./KrakenTriangleJournal", () => ({ KrakenTriangleJournal: () => null }));
 
 beforeEach(() => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
   stream.isLive = false;
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
 it("says a live stream has no quotes for an unlisted pair instead of spinning forever", () => {
   stream.isLive = true;
-  render(<CeDeFiStudio initialSymbol="DOGE/XYZ" />);
+  render(
+    <KrakenScannerProvider>
+      <CeDeFiStudio initialSymbol="DOGE/XYZ" />
+    </KrakenScannerProvider>
+  );
   expect(
     screen.getByText(/No exchange is streaming DOGE\/XYZ\. Choose one of the listed pairs\./)
   ).toBeVisible();
@@ -43,6 +52,10 @@ it("says a live stream has no quotes for an unlisted pair instead of spinning fo
 });
 
 it("keeps the connecting state until the stream is live", () => {
-  render(<CeDeFiStudio initialSymbol="DOGE/XYZ" />);
+  render(
+    <KrakenScannerProvider>
+      <CeDeFiStudio initialSymbol="DOGE/XYZ" />
+    </KrakenScannerProvider>
+  );
   expect(screen.getByText("Connecting to exchange WebSockets...")).toBeVisible();
 });
