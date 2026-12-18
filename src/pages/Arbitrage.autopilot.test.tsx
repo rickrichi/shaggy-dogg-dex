@@ -1,6 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppRouter } from "@/components/AppRouter";
@@ -214,20 +214,26 @@ describe("spot matrix terminal channel", () => {
     });
   });
   it("qualifies fresh exchange data even while the Base scan is still waiting", async () => {
-    feed.blockBase = true;
-    showAutopilot();
-    feed.snapshot = {
-      type: "snapshot",
-      ts: Date.now(),
-      seq: 2,
-      notional: 1000,
-      venues: [],
-      opportunities: [opp("BTC/USD", 100)],
-    };
-    fireEvent.click(screen.getByRole("button", { name: "Pair Matrix" }));
-    expect(
-      await screen.findByText(/100-PAIR SIGNAL: BTC\/USD/, {}, { timeout: 4500 })
-    ).toBeInTheDocument();
+    vi.useFakeTimers();
+    try {
+      feed.blockBase = true;
+      showAutopilot();
+      feed.snapshot = {
+        type: "snapshot",
+        ts: Date.now(),
+        seq: 2,
+        notional: 1000,
+        venues: [],
+        opportunities: [opp("BTC/USD", 100)],
+      };
+      fireEvent.click(screen.getByRole("button", { name: "Pair Matrix" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2800);
+      });
+      expect(screen.getByText(/100-PAIR SIGNAL: BTC\/USD/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("reports stale exchange snapshots without qualifying their cached positive rows", async () => {
     feed.snapshot = {

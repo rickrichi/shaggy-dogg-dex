@@ -251,39 +251,41 @@ describe("fetchLiveBotQuotes (Uniswap V3)", () => {
 
   it.each([
     [
-      "no WETH/USDC tier quotes",
-      () => ({
-        multicall: withStage1(vi.fn()).mockResolvedValueOnce(
-          fullSearchRound({ weth2Usdc: () => null })
-        ),
-      }),
+      "independent WETH/USDC quote fails",
+      fullSearchRound({ weth2Usdc: () => null }),
+      [v3(parseUnits("2390", 6)), v3(parseUnits("2389", 6)), ok(30n)],
     ],
     [
-      "Aerodrome has no pool",
-      () => ({
-        multicall: withStage1(vi.fn()).mockResolvedValueOnce(
-          fullSearchRound({ pool: ok(`0x${"0".repeat(40)}`) })
-        ),
-      }),
+      "Aerodrome pool is missing",
+      fullSearchRound({ pool: ok(`0x${"0".repeat(40)}`) }),
+      [v3(parseUnits("2390", 6)), v3(parseUnits("2389", 6))],
     ],
     [
-      "an intermediate leg fails",
-      () => ({
-        multicall: withStage1(vi.fn())
-          .mockResolvedValueOnce(fullSearchRound({}))
-          .mockResolvedValueOnce([failed, v3(1n), ok(30n)]),
-      }),
+      "Aerodrome quote fails",
+      fullSearchRound({ aero: failed }),
+      [v3(parseUnits("2390", 6)), v3(parseUnits("2389", 6)), ok(30n)],
     ],
     [
-      "the Aerodrome fee cannot be read",
-      () => ({
-        multicall: withStage1(vi.fn())
-          .mockResolvedValueOnce(fullSearchRound({}))
-          .mockResolvedValueOnce([v3(1n), v3(1n), failed]),
-      }),
+      "Aerodrome fee fails",
+      fullSearchRound({}),
+      [v3(parseUnits("2390", 6)), v3(parseUnits("2389", 6)), failed],
     ],
-  ])("returns null when %s, so the bot skips the tick", async (_label, makeClient) => {
-    expect(await fetchLiveBotQuotes(makeClient(), VENUES, 1)).toBeNull();
+  ])("retains the complete triangular path when %s", async (_reason, search, prefixes) => {
+    const client = {
+      multicall: withStage1(vi.fn()).mockResolvedValueOnce(search).mockResolvedValueOnce(prefixes),
+    };
+    expect((await fetchLiveBotQuotes(client, VENUES, 1))?.triangularTerminalWei).toBe(
+      parseEther("0.99")
+    );
+  });
+
+  it("rejects a missing triangular prefix", async () => {
+    const client = {
+      multicall: withStage1(vi.fn())
+        .mockResolvedValueOnce(fullSearchRound({}))
+        .mockResolvedValueOnce([failed, v3(1n), ok(30n)]),
+    };
+    expect(await fetchLiveBotQuotes(client, VENUES, 1)).toBeNull();
   });
 
   it("returns null when the RPC fails, and never quotes a zero size", async () => {

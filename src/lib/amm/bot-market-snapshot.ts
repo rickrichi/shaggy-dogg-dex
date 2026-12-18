@@ -339,7 +339,7 @@ export async function fetchLiveBotQuotes(
 
   const chosen = best as { path: V3Path; out: bigint } | null;
   const uni = uniswap as { fee: number; out: bigint } | null;
-  if (!chosen || !uni || !positive(aeroOut) || !aeroPool || aeroPool === ZERO_ADDRESS) return null;
+  if (!chosen) return null;
 
   // The path's middle token is the winning candidate; look it up for its decimals.
   const midCandidate = survivors.find((c) => c.address === chosen.path.tokens[2]);
@@ -366,7 +366,7 @@ export async function fetchLiveBotQuotes(
           address: venues.aerodromeFactory,
           abi: AERODROME_FACTORY_ABI as Abi,
           functionName: "getFee",
-          args: [aeroPool, false],
+          args: [aeroPool ?? ZERO_ADDRESS, false],
         },
       ],
     });
@@ -377,19 +377,28 @@ export async function fetchLiveBotQuotes(
   const midMid = quotedAmount(second[1]);
   const feeResult = second[2];
   const aeroFeeBps = feeResult?.status === "success" ? (feeResult.result as bigint) : undefined;
-  if (!positive(usdcMid) || !positive(midMid) || aeroFeeBps === undefined) return null;
+  if (!positive(usdcMid) || !positive(midMid)) return null;
 
-  const aerodromeFeeRate = Number(aeroFeeBps) / 10_000; // Aerodrome fees are in basis points
-  if (!(aerodromeFeeRate >= 0 && aerodromeFeeRate < 0.1)) return null;
-  const uniswapFeeRate = uni.fee / 1_000_000; // V3 fees are in hundredths of a basis point
+  const rawAeroFee = aeroFeeBps === undefined ? NaN : Number(aeroFeeBps) / 10_000;
+  const hasAeroReference =
+    positive(aeroOut) &&
+    !!aeroPool &&
+    aeroPool !== ZERO_ADDRESS &&
+    rawAeroFee >= 0 &&
+    rawAeroFee < 0.1;
+  // An unrelated cross-venue reference must never suppress a complete triangular path.
+  // Zero prices explicitly make the legacy spread model unavailable.
+  const aerodromeFeeRate = hasAeroReference ? rawAeroFee : 0;
+  const uniswapFeeRate = (uni?.fee ?? f1) / 1_000_000; // V3 fees are in hundredths of a basis point
 
   const usdc1 = Number(formatUnits(usdcMid, 6));
   // Each candidate has its own decimals (cbBTC=8, USDT=6, most others=18) -- getting this wrong
   // would be off by orders of magnitude, not a rounding error.
   const mid1 = Number(formatUnits(midMid, midCandidate.decimals));
   const weth2 = Number(formatUnits(chosen.out, 18));
-  const uniswapExecutionPrice = Number(formatUnits(uni.out, 6)) / tradeWeth;
-  const aerodromeExecutionPrice = Number(formatUnits(aeroOut, 6)) / tradeWeth;
+  const uniswapExecutionPrice = Number(formatUnits(uni?.out ?? usdcMid, 6)) / tradeWeth;
+  const aerodromeExecutionPrice =
+    hasAeroReference && aeroOut ? Number(formatUnits(aeroOut, 6)) / tradeWeth : 0;
 
   return {
     quotedAtMs,
@@ -410,7 +419,7 @@ export async function fetchLiveBotQuotes(
     triangularTerminalWeth: weth2,
     triangularTerminalWei: chosen.out,
     uniswapEthPrice: uniswapExecutionPrice / (1 - uniswapFeeRate),
-    uniswapFeeTier: uni.fee,
+    uniswapFeeTier: uni?.fee ?? f1,
     uniswapFeeRate,
     aerodromeEthPrice: aerodromeExecutionPrice / (1 - aerodromeFeeRate),
     aerodromeFeeRate,

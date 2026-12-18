@@ -128,6 +128,13 @@ import {
 import { ShaggyDoggQuantAiEngine } from "@/lib/amm/quant-ai-engine";
 import { routeSwapCall } from "@/lib/amm/smart-routing";
 import { screenSpotMatrix } from "@/lib/amm/spot-matrix-screen";
+import {
+  loadTriangularSnapshot,
+  triangularQuoteEstimate,
+  type TriangularSnapshot,
+  triangularSnapshotFresh,
+  walletFundedTriangularDefault,
+} from "@/lib/amm/triangular-quote";
 import { createBaseReadTransport } from "@/lib/base-rpc";
 import { LAUNCHPAD_ARTIFACTS } from "@/lib/launchpad/artifacts";
 
@@ -283,7 +290,7 @@ const PAGE_META = {
     icon: TrendingUp,
     category: "Atomic 3-Hop Cyclical Swap",
     subtitle:
-      "Atomic cyclical swap path routing across WETH → USDC → [best of 8 candidates] → WETH liquidity pools on Base Uniswap V3 and Aerodrome.",
+      "Base Uniswap V3 cycles: screen 8 middle assets, fully quote up to 3 shortlisted candidates, and return WETH to your wallet.",
     documentTitle: "📐 Triangular Arbitrage | Shaggy Dogg Arbitrage",
   },
   dualpool: {
@@ -583,28 +590,107 @@ export default function Arbitrage() {
   // TAB 1: Triangular Arbitrage State & Execution
   // ──────────────────────────────────────────────────────────────────────────
   const [triInitialWeth, setTriInitialWeth] = useState<number>(1.0);
+  const [triAutoSize, setTriAutoSize] = useState(true);
   const [triWethUsdcPrice, setTriWethUsdcPrice] = useState<number>(3450.0);
   const [triUsdcMidRate, setTriUsdcMidRate] = useState<number>(1.002);
   const [triMidWethRate, setTriMidWethRate] = useState<number>(1 / 3445.0);
   // Which candidate the live scan actually picked this tick; drives the dynamic "Leg 2/3" labels.
   const [triMidSymbol, setTriMidSymbol] = useState<string>("cbBTC");
-  // True while the three rates above are exactly what the live quote returned (already
-  // fee-inclusive); flips false the moment any of them is hand-edited, so the modeled estimate
-  // below applies an assumed pool fee only to rates that don't already have one baked in.
-  const [triRatesAreLive, setTriRatesAreLive] = useState<boolean>(false);
+  // Editing a rate explicitly switches from executable live pricing to a separate model.
+  const [triModeled, setTriModeled] = useState(false);
+  const [triRefresh, setTriRefresh] = useState(0);
+  const [triNow, setTriNow] = useState(Date.now());
+  const [triQuote, setTriQuote] = useState<
+    { status: "loading" | "unavailable" } | { status: "ready"; snapshot: TriangularSnapshot }
+  >({ status: "loading" });
+  const triLiveSnapshot =
+    !triModeled &&
+    triQuote.status === "ready" &&
+    triangularSnapshotFresh(triQuote.snapshot, triInitialWeth, Math.max(triNow, Date.now()))
+      ? triQuote.snapshot
+      : null;
+  useEffect(() => {
+    if (activeArbitrageTab !== "triangular" || triModeled) return;
+    let cancelled = false,
+      pending = false;
+    setTriQuote({ status: "loading" });
+    const refresh = async () => {
+      if (pending || cancelled) return;
+      pending = true;
+      try {
+        const snapshot = await loadTriangularSnapshot(
+          BASE_QUOTE_CLIENT,
+          BASE_AAVE_POOL,
+          BOT_QUOTE_VENUES,
+          triInitialWeth
+        );
+        if (cancelled) return;
+        setTriNow(Date.now());
+        setTriQuote({ status: "ready", snapshot });
+        setTriWethUsdcPrice(snapshot.quote.wethUsdcPrice);
+        setTriUsdcMidRate(snapshot.quote.usdcMidRate);
+        setTriMidWethRate(snapshot.quote.midWethRate);
+        setTriMidSymbol(snapshot.quote.midAsset.symbol);
+      } catch {
+        if (!cancelled) setTriQuote({ status: "unavailable" });
+      } finally {
+        pending = false;
+      }
+    };
+    const debounce = setTimeout(() => void refresh(), 250);
+    const poll = setInterval(() => void refresh(), 10000);
+    const clock = setInterval(() => setTriNow(Date.now()), 1000);
+    return () => {
+      cancelled = true;
+      clearTimeout(debounce);
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [activeArbitrageTab, triInitialWeth, triModeled, triRefresh]);
   const triFeeBps = 30; // 0.30%, assumed per hop only when modeling rates you typed in yourself
   const [triSlippageBps, setTriSlippageBps] = useState<number>(50); // 0.50%
   const [isExecutingTri, setIsExecutingTri] = useState<boolean>(false);
 
+  const { data: triNativeBalance } = useQuery({
+    queryKey: ["triangular-native-balance", address],
+    queryFn: () => BASE_QUOTE_CLIENT.getBalance({ address: address! }),
+    enabled: activeArbitrageTab === "triangular" && isConnected && isBaseNetwork && !!address,
+    refetchInterval: 10000,
+  });
+  const triWalletDefault =
+    typeof triNativeBalance === "bigint"
+      ? walletFundedTriangularDefault(triNativeBalance, gasPriceData ?? 6000000n)
+      : null;
+  const triDefaultWei = triWalletDefault?.amountWei;
+  useEffect(() => {
+    if (
+      !triAutoSize ||
+      isExecutingTri ||
+      !isConnected ||
+      !isBaseNetwork ||
+      triDefaultWei === undefined
+    )
+      return;
+    setTriInitialWeth(Number(formatEther(triDefaultWei)));
+  }, [triAutoSize, isExecutingTri, isConnected, isBaseNetwork, triDefaultWei]);
+  const triUnderfunded =
+    typeof triNativeBalance === "bigint" && Number(formatEther(triNativeBalance)) <= triInitialWeth;
   const triangularResult = useMemo(() => {
     try {
+      if (!triModeled) return triLiveSnapshot ? triangularQuoteEstimate(triLiveSnapshot) : null;
+      if (
+        ![triInitialWeth, triWethUsdcPrice, triUsdcMidRate, triMidWethRate].every(
+          (x) => Number.isFinite(x) && x > 0
+        )
+      )
+        return null;
       return ShaggyDoggQuantAiEngine.calculateCrossDexTriangularArbitrage({
         initialWeth: triInitialWeth,
         wethUsdcPrice: triWethUsdcPrice,
         usdcMidRate: triUsdcMidRate,
         midWethRate: triMidWethRate,
         midSymbol: triMidSymbol,
-        poolFeeBps: triRatesAreLive ? 0 : triFeeBps,
+        poolFeeBps: triFeeBps,
         gasCostUsd: 0.08,
       });
     } catch {
@@ -616,12 +702,13 @@ export default function Arbitrage() {
     triUsdcMidRate,
     triMidWethRate,
     triMidSymbol,
-    triRatesAreLive,
+    triModeled,
+    triLiveSnapshot,
   ]);
 
-  /** live: the bot's on-chain quote of the full path; the button uses the inputs on this tab. */
+  /** Reprice the entered size on one block before constructing the exact wallet request. */
   const handleExecuteLiveTriangular = useCallback(
-    async (live?: LiveBotQuotes, maySubmit?: () => boolean) => {
+    async (maySubmit?: () => boolean) => {
       if (maySubmit && !maySubmit()) return;
       if (!isConnected || !address) {
         toast.error("Please connect your Web3 wallet to execute live triangular arbitrage.");
@@ -632,40 +719,44 @@ export default function Arbitrage() {
         if (switchChain) switchChain({ chainId: BASE_CHAIN_ID });
         return;
       }
-      if (triInitialWeth <= 0) {
-        toast.error("Enter a valid initial capital amount.");
+      if (
+        !Number.isFinite(triInitialWeth) ||
+        triInitialWeth <= 0 ||
+        !Number.isInteger(triSlippageBps) ||
+        triSlippageBps < 0 ||
+        triSlippageBps > 10000
+      ) {
+        toast.error("Enter a positive finite ETH amount and integer slippage from 0 to 10000 bps.");
         return;
       }
 
       setIsExecutingTri(true);
       isAutoDispatchingRef.current = true;
-      const toastId = toast.loading("Broadcasting Live Triangular Arbitrage on Base...");
+      const toastId = toast.loading("Checking fresh triangular route and network fees...");
 
       try {
         const amountIn = parseEther(triInitialWeth.toString());
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-
-        // Trade exactly a quoted Uniswap V3 path at this size: the bot's quote if it was taken at
-        // this size, otherwise a fresh one.
-        const quote =
-          live && live.tradeWeth === triInitialWeth
-            ? live
-            : await fetchLiveBotQuotes(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES, triInitialWeth);
-        if (!quote) {
+        const balance = await BASE_QUOTE_CLIENT.getBalance({ address });
+        if (balance <= amountIn) {
+          toast.error("Insufficient native ETH for the entered capital plus gas.", { id: toastId });
           addTerminalLog(
-            "danger",
-            "🛡️ [HELD] No live Uniswap V3 route found through any candidate middle asset. Nothing sent."
+            "warn",
+            "[HELD] Triangular swaps spend native ETH from your wallet. Reduce the size or fund ETH; this path does not flash-borrow."
           );
-          toast.error("No live Uniswap V3 route", {
-            id: toastId,
-            description: "Nothing was sent.",
-          });
           return;
         }
+        const snapshot = await loadTriangularSnapshot(
+          BASE_QUOTE_CLIENT,
+          BASE_AAVE_POOL,
+          BOT_QUOTE_VENUES,
+          triInitialWeth
+        );
+        const { context, quote } = snapshot;
         const route = quote.triangularPath;
         const quotedOut = quote.triangularTerminalWei;
-        const targetWei = baseProfitBudget("WETH", minNetProfitTarget, quote.wethUsdcPrice).target;
-        const gasPriceWei = await BASE_QUOTE_CLIENT.getGasPrice();
+        const targetWei = baseProfitBudget("WETH", minNetProfitTarget, context.ethUsd).target;
+        const gasPriceWei = context.gasPriceWei;
         const screenFeeWei = buffered(MEASURED_GAS_UNITS.triangular * gasPriceWei);
         // Never accept less than the input + profit target + gas: a slippage-only minimum can sit
         // below the input and let a thin edge turn into a loss.
@@ -711,8 +802,25 @@ export default function Arbitrage() {
           return;
         }
 
-        if (fullCallFeeWei !== undefined) updateForensicFullFee(quote, fullCallFeeWei);
+        if (fullCallFeeWei !== undefined) {
+          updateForensicFullFee(quote, fullCallFeeWei);
+          const latestBalance = await BASE_QUOTE_CLIENT.getBalance({ address });
+          if (latestBalance < amountIn + buffered(fullCallFeeWei)) {
+            toast.error("Insufficient native ETH for capital plus buffered network fees.", {
+              id: toastId,
+            });
+            return;
+          }
+        }
 
+        const canonical = await BASE_QUOTE_CLIENT.getBlock({ blockNumber: context.blockNumber });
+        if (
+          canonical.hash !== context.blockHash ||
+          !triangularSnapshotFresh(snapshot, triInitialWeth)
+        ) {
+          toast.error("Triangular quote changed or expired; refresh required.", { id: toastId });
+          return;
+        }
         // Pre-Flight Simulation (eth_call): required; the simulated request is what gets signed.
         let request;
         try {
@@ -743,7 +851,7 @@ export default function Arbitrage() {
           return;
         }
 
-        if (maySubmit && !maySubmit()) {
+        if (!triangularSnapshotFresh(snapshot, triInitialWeth) || (maySubmit && !maySubmit())) {
           toast.dismiss(toastId);
           addTerminalLog(
             "warn",
@@ -879,25 +987,19 @@ export default function Arbitrage() {
     };
   }, [dualUnits, isCrossDexTab]);
 
-  // Start the manual tabs from live Base rates (1 WETH size) instead of placeholder numbers.
+  // Seed only the separate Cross-DEX model; the triangular panel has size-matched pinned quotes.
   const [liveRatesStatus, setLiveRatesStatus] = useState<"loading" | "live" | "unavailable">(
     "loading"
   );
   useEffect(() => {
+    if (activeArbitrageTab !== "dualpool") return;
     let cancelled = false;
     fetchLiveBotQuotes(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES, 1).then((live) => {
       if (cancelled) return;
-      if (!live) {
+      if (!live || live.aerodromeEthPrice <= 0 || live.uniswapEthPrice <= 0) {
         setLiveRatesStatus("unavailable");
         return;
       }
-      setTriWethUsdcPrice(Number(live.wethUsdcPrice.toFixed(2)));
-      // Unrounded: a candidate's USDC rate can sit well below 1 (e.g. cbBTC around 1e-5), where
-      // fixed decimal places would keep only a digit or two of precision.
-      setTriUsdcMidRate(live.usdcMidRate);
-      setTriMidWethRate(live.midWethRate);
-      setTriMidSymbol(live.midAsset.symbol);
-      setTriRatesAreLive(true);
       setDualPoolAPrice(Number(live.uniswapEthPrice.toFixed(2)));
       setDualPoolBPrice(Number(live.aerodromeEthPrice.toFixed(2)));
       setLiveRatesStatus("live");
@@ -905,7 +1007,7 @@ export default function Arbitrage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeArbitrageTab]);
   const [isExecutingSpread, setIsExecutingSpread] = useState<boolean>(false);
 
   const dualPoolResult = useMemo(() => {
@@ -2244,7 +2346,7 @@ export default function Arbitrage() {
             const current = botParamsRef.current;
             let submitted: Address | undefined;
             if (evalResult.strategy === "TRIANGULAR" && live) {
-              submitted = await current.handleExecuteLiveTriangular(live, maySubmit);
+              submitted = await current.handleExecuteLiveTriangular(maySubmit);
             } else if (evalResult.strategy === "CROSS_DEX" && crossDexQuote) {
               submitted = await current.handleExecuteAtomicSpread(
                 Number(formatEther(crossDexQuote.principal)),
@@ -3236,22 +3338,47 @@ export default function Arbitrage() {
                     Triangular Cycle: WETH ➔ USDC ➔ {triMidSymbol} ➔ WETH
                   </CardTitle>
                   <CardDescription>
-                    Cyclic 3-hop swap on Base Uniswap V3 SwapRouter02 (
-                    {UNISWAP_V3_ROUTER_BASE.substring(0, 10)}...), best live fee tiers. Arbitrage
-                    capital returns directly to your wallet in the same transaction.
+                    Native ETH funds a 3-hop swap on Base Uniswap V3 SwapRouter02 (
+                    {UNISWAP_V3_ROUTER_BASE.substring(0, 10)}...), full fee-tier quotes for up to 3
+                    shortlisted middle assets. The output returns to your wallet as WETH.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
-                      <Label htmlFor="initialWeth">Initial Capital (ETH / WETH)</Label>
+                      <Label htmlFor="initialWeth">Initial Capital (native ETH)</Label>
+                      <p className="text-[11px] text-slate-500">
+                        Wallet-funded ETH in; WETH out.{" "}
+                        {typeof triNativeBalance === "bigint"
+                          ? `Available: ${formatEther(triNativeBalance)} ETH before gas.`
+                          : "Native ETH balance is checked before signing."}
+                      </p>
                       <Input
                         id="initialWeth"
                         type="number"
-                        step="0.1"
+                        min={0}
+                        step="0.000001"
                         value={triInitialWeth}
-                        onChange={(e) => setTriInitialWeth(parseFloat(e.target.value) || 0)}
+                        disabled={isExecutingTri}
+                        onChange={(e) => {
+                          setTriAutoSize(false);
+                          setTriInitialWeth(parseFloat(e.target.value) || 0);
+                        }}
                       />
+                      <p className="text-[11px] text-slate-500">
+                        {triAutoSize ? "Wallet-funded default" : "Manual amount"}
+                        {triWalletDefault
+                          ? `: ${formatEther(triWalletDefault.reserveWei)} ETH reserved for fees; size capped at 1 ETH.`
+                          : ": connect on Base to size from your ETH balance."}
+                      </p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!triWalletDefault || isExecutingTri}
+                        onClick={() => setTriAutoSize(true)}
+                      >
+                        Use wallet-funded default
+                      </Button>
                     </div>
 
                     <div className="space-y-2">
@@ -3259,32 +3386,55 @@ export default function Arbitrage() {
                       <Input
                         id="slippage"
                         type="number"
-                        value={triSlippageBps}
-                        onChange={(e) => setTriSlippageBps(parseInt(e.target.value) || 50)}
+                        disabled={isExecutingTri}
+                        value={Number.isFinite(triSlippageBps) ? triSlippageBps : ""}
+                        min={0}
+                        max={10000}
+                        step={1}
+                        onChange={(e) =>
+                          setTriSlippageBps(e.target.value === "" ? NaN : Number(e.target.value))
+                        }
                       />
                       <p className="text-[11px] text-gray-500">
-                        50 bps = 0.50% slippage protection
+                        {Number.isFinite(triSlippageBps) ? triSlippageBps : "—"} bps ={" "}
+                        {Number.isFinite(triSlippageBps) ? (triSlippageBps / 100).toFixed(2) : "—"}%
+                        output tolerance; the profit floor also applies.
                       </p>
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-500">
-                    {liveRatesStatus === "live"
-                      ? "Rates loaded from live Base quotes (1 WETH size). Edit to model other prices."
-                      : liveRatesStatus === "loading"
-                        ? "Loading live Base rates..."
-                        : "Live Base rates unavailable: these are placeholder numbers, not market prices."}
+                  <p className="text-xs text-slate-500" role="status">
+                    {triModeled
+                      ? "Modeled rates you entered. This estimate is not executable."
+                      : triLiveSnapshot
+                        ? `Live quote for ${triLiveSnapshot.quote.tradeWeth} ETH at Base block #${
+                            triLiveSnapshot.context.blockNumber
+                          }; refreshes every 10 seconds. Pool fees and price impact are included.`
+                        : triQuote.status === "loading"
+                          ? "Loading a pinned live quote for the entered size..."
+                          : "Fresh live quote unavailable. No executable estimate is shown."}
                   </p>
+                  <Button
+                    variant="outline"
+                    disabled={isExecutingTri}
+                    onClick={() => {
+                      setTriModeled(false);
+                      setTriRefresh((n) => n + 1);
+                    }}
+                  >
+                    {triModeled ? "Use live quotes" : "Refresh live quote"}
+                  </Button>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div className="space-y-2">
                       <Label htmlFor="wethPrice">Leg 1: WETH/USDC ($)</Label>
                       <Input
                         id="wethPrice"
                         type="number"
+                        disabled={isExecutingTri}
                         value={triWethUsdcPrice}
                         onChange={(e) => {
                           setTriWethUsdcPrice(parseFloat(e.target.value) || 0);
-                          setTriRatesAreLive(false);
+                          setTriModeled(true);
                         }}
                       />
                     </div>
@@ -3294,10 +3444,11 @@ export default function Arbitrage() {
                         id="usdcMid"
                         type="number"
                         step="0.000001"
+                        disabled={isExecutingTri}
                         value={triUsdcMidRate}
                         onChange={(e) => {
                           setTriUsdcMidRate(parseFloat(e.target.value) || 0);
-                          setTriRatesAreLive(false);
+                          setTriModeled(true);
                         }}
                       />
                     </div>
@@ -3307,10 +3458,11 @@ export default function Arbitrage() {
                         id="midWeth"
                         type="number"
                         step="0.000001"
+                        disabled={isExecutingTri}
                         value={triMidWethRate}
                         onChange={(e) => {
                           setTriMidWethRate(parseFloat(e.target.value) || 0);
-                          setTriRatesAreLive(false);
+                          setTriModeled(true);
                         }}
                       />
                     </div>
@@ -3320,11 +3472,12 @@ export default function Arbitrage() {
                     <Alert className="border-rose-200 bg-rose-50 text-rose-900">
                       <AlertTriangle className="size-4 text-rose-600" />
                       <AlertTitle className="text-xs font-bold uppercase tracking-wider">
-                        Unrestricted Live Execution Active
+                        Profit-Checked Wallet Execution
                       </AlertTitle>
                       <AlertDescription className="text-xs">
-                        Submitting will trigger a live transaction on Base Mainnet directly from
-                        your wallet. The router automatically returns profits to you.
+                        A fresh route must cover your ${minNetProfitTarget.toFixed(2)} minimum net
+                        profit and network fees before requesting a wallet signature. Successful
+                        output is WETH; reverted transactions can still spend gas.
                       </AlertDescription>
                     </Alert>
                   )}
@@ -3338,7 +3491,11 @@ export default function Arbitrage() {
                   <CardTitle className="text-lg text-gray-900">
                     Yield Breakdown & Execution
                   </CardTitle>
-                  <CardDescription>Multi-hop fee drag & net return</CardDescription>
+                  <CardDescription>
+                    {triModeled
+                      ? "Modeled return with assumed 0.30% per-hop fees and $0.08 gas"
+                      : "Live output after pool fees and price impact; L1 fees checked before signing"}
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {triangularResult && (
@@ -3356,13 +3513,15 @@ export default function Arbitrage() {
                         </span>
                       </div>
                       <div className="flex justify-between text-gray-500">
-                        <span>Base L2 Gas:</span>
+                        <span>{triModeled ? "Assumed gas:" : "Buffered L2 gas estimate:"}</span>
                         <span className="font-mono text-slate-700">
-                          -${triangularResult.gasCostUsd.toFixed(2)} USD
+                          -${triangularResult.gasCostUsd.toFixed(4)} USD
                         </span>
                       </div>
                       <div className="flex items-center justify-between border-t pt-2 text-sm">
-                        <span className="font-bold text-gray-900">Net Profit Margin:</span>
+                        <span className="font-bold text-gray-900">
+                          {triModeled ? "Modeled Net:" : "Estimated Net (L2 screening):"}
+                        </span>
                         <span
                           className={`font-mono text-lg font-black ${
                             triangularResult.arbitrageDetected
@@ -3378,17 +3537,42 @@ export default function Arbitrage() {
                     </div>
                   )}
 
+                  <p className="text-xs text-slate-600">
+                    {triModeled
+                      ? "Switch to live quotes to check execution."
+                      : !triLiveSnapshot
+                        ? "Waiting for a fresh size-matched quote."
+                        : triUnderfunded
+                          ? "Insufficient native ETH for the entered size plus gas."
+                          : triangularResult &&
+                              triangularResult.netProfit * triLiveSnapshot.context.ethUsd <
+                                minNetProfitTarget
+                            ? "Quote is below the minimum net profit; execution is held."
+                            : "Execution requires the minimum profit plus verified L2 and L1 fees. Wallet signing is required."}
+                  </p>
                   <div className="space-y-2 pt-2">
                     <Button
                       onClick={() => handleExecuteLiveTriangular()}
-                      disabled={isExecutingTri || !isConnected || !isBaseNetwork}
+                      disabled={
+                        triUnderfunded ||
+                        isExecutingTri ||
+                        !isConnected ||
+                        !isBaseNetwork ||
+                        !triLiveSnapshot ||
+                        !triangularResult ||
+                        !Number.isInteger(triSlippageBps) ||
+                        triSlippageBps < 0 ||
+                        triSlippageBps > 10000 ||
+                        triangularResult.netProfit * triLiveSnapshot.context.ethUsd <
+                          minNetProfitTarget
+                      }
                       className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-purple-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-purple-700 hover:to-rose-700"
                       size="lg"
                     >
                       {isExecutingTri ? (
                         <>
                           <Loader2 className="mr-2 size-4 animate-spin" />
-                          Broadcasting to Base...
+                          Checking route and fees...
                         </>
                       ) : (
                         <>
