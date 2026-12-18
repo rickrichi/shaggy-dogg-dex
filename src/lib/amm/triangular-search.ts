@@ -1,0 +1,339 @@
+import {
+  type Abi,
+  type Address,
+  formatEther,
+  formatUnits,
+  parseEther,
+  type PublicClient,
+} from "viem";
+
+import { UNISWAP_V3_QUOTER_V2_ABI } from "@/config/abis";
+
+import {
+  type BotQuoteVenues,
+  encodeV3Path,
+  type LiveBotQuotes,
+  type TriangularCandidate,
+  type V3Path,
+} from "./bot-market-snapshot";
+import { bufferedGasFee, MEASURED_GAS_UNITS } from "./gas-cost";
+import { V3_FEE_TIERS } from "./uniswap-v3";
+
+export interface TriangularSearchRow {
+  candidate: TriangularCandidate;
+  direction: "WETH_USDC_MID_WETH" | "WETH_MID_USDC_WETH";
+  principal: bigint;
+  path: V3Path;
+  amounts: readonly [bigint, bigint, bigint, bigint];
+  netAfterL2Wei: bigint;
+}
+export interface TriangularSearch {
+  requestedMaxWeth: number;
+  effectiveMaxWei: bigint;
+  sizesWei: readonly bigint[];
+  candidates: number;
+  routesScreened: number;
+  fullPathsVerified: number;
+  quoteCalls: number;
+  rpcRetries: number;
+  rpcUnavailable: number;
+  rows: readonly TriangularSearchRow[];
+  quote: LiveBotQuotes | null;
+}
+type ReadClient = Pick<PublicClient, "multicall">;
+interface SearchCall {
+  address: Address;
+  abi: Abi;
+  functionName: string;
+  args: readonly unknown[];
+}
+/** Bound RPC concurrency: providers often reject a single large HTTP batch. */
+function transportFailure(error: unknown) {
+  let current = error;
+  let transient = false;
+  for (let depth = 0; current && typeof current === "object" && depth < 10; depth++) {
+    const e = current as {
+      name?: string;
+      shortMessage?: string;
+      message?: string;
+      cause?: unknown;
+      code?: number;
+    };
+    const message = e.shortMessage ?? e.message ?? "";
+    if (/Reverted|ZeroData/.test(e.name ?? "") || /execution reverted/i.test(message)) return false;
+    if (
+      /HttpRequest|Timeout|Socket|LimitExceeded|ResourceNotFound|InternalRpc|UnknownRpc/.test(
+        e.name ?? ""
+      ) ||
+      [429, -32005, -32016, -32603].includes(e.code ?? 0) ||
+      /header not found|requested resource not found|rate limit|too many requests|quota|timed out|batch.*limit/i.test(
+        message
+      )
+    )
+      transient = true;
+    current = e.cause;
+  }
+  return transient;
+}
+async function readSearchContracts(
+  client: ReadClient,
+  contracts: readonly SearchCall[],
+  rpc: { retries: number; unavailable: number }
+) {
+  const results: Array<{ status: string; result?: unknown }> = [];
+  const chunk = 12;
+  for (let offset = 0; offset < contracts.length; offset += chunk * 2) {
+    const groups = [
+      contracts.slice(offset, offset + chunk),
+      contracts.slice(offset + chunk, offset + chunk * 2),
+    ].filter((g) => g.length);
+    const batches = await Promise.all(
+      groups.map(async (group) => {
+        const first = await client.multicall({
+          allowFailure: true,
+          batchSize: 8192,
+          contracts: group,
+        });
+        const retry = first
+          .map((r, i) => ({ r, i }))
+          .filter(({ r }) => r.status === "failure" && transportFailure(r.error));
+        if (retry.length) {
+          rpc.retries += retry.length;
+          const retried = await client.multicall({
+            allowFailure: true,
+            batchSize: 8192,
+            contracts: retry.map(({ i }) => group[i]!),
+          });
+          retry.forEach(({ i }, j) => {
+            first[i] = retried[j]!;
+          });
+        }
+        rpc.unavailable += first.filter(
+          (r) => r.status === "failure" && transportFailure(r.error)
+        ).length;
+        return first;
+      })
+    );
+    for (const batch of batches) results.push(...batch);
+  }
+  return results;
+}
+interface State {
+  candidate: TriangularCandidate;
+  direction: TriangularSearchRow["direction"];
+  principal: bigint;
+  tokens: V3Path["tokens"];
+  amounts: bigint[];
+  fees: number[];
+}
+const tiers = V3_FEE_TIERS.map((t) => t.fee);
+const amountOut = (r: { status: string; result?: unknown } | undefined) => {
+  const out = r?.status === "success" && Array.isArray(r.result) ? r.result[0] : undefined;
+  return typeof out === "bigint" && out > 0n ? out : null;
+};
+export function triangularSearchSizes(maxWei: bigint) {
+  return [...new Set([maxWei, maxWei / 2n, maxWei / 4n, maxWei / 8n].filter((x) => x > 0n))];
+}
+/** Requires a block-pinned client. Each triangle uses three distinct pools. For monotone pool
+ * outputs, retaining the largest intermediate output per hop maximizes terminal token output.
+ * This avoids enumerating every fee combination. Complete paths are quoted again before ranking;
+ * actual router fees and simulation remain mandatory at dispatch. Gas-varying alternatives are
+ * not exhaustively enumerated by this screening search.
+ */
+export async function searchTriangularCycles(
+  client: ReadClient,
+  venues: BotQuoteVenues,
+  requestedMaxWeth: number,
+  gasPriceWei: bigint,
+  availableWei?: bigint
+): Promise<TriangularSearch> {
+  if (!Number.isFinite(requestedMaxWeth) || requestedMaxWeth <= 0)
+    throw new Error("A positive maximum ETH amount is required.");
+  const requestedWei = parseEther(String(requestedMaxWeth));
+  const maxWei =
+    availableWei !== undefined && availableWei < requestedWei ? availableWei : requestedWei;
+  const sizesWei = triangularSearchSizes(maxWei);
+  const seen = new Set<string>();
+  const candidates = venues.candidates.filter((c) => {
+    const key = c.address.toLowerCase();
+    if (key === venues.weth.toLowerCase() || key === venues.usdc.toLowerCase() || seen.has(key))
+      return false;
+    seen.add(key);
+    return true;
+  });
+  if (gasPriceWei < 0n) throw new Error("Invalid gas price.");
+  const rpc = { retries: 0, unavailable: 0 };
+  const quotedAtMs = Date.now();
+  let states: State[] = sizesWei.flatMap((principal) =>
+    candidates.flatMap((candidate) => [
+      {
+        candidate,
+        principal,
+        direction: "WETH_USDC_MID_WETH" as const,
+        tokens: [venues.weth, venues.usdc, candidate.address, venues.weth] as V3Path["tokens"],
+        amounts: [principal],
+        fees: [],
+      },
+      {
+        candidate,
+        principal,
+        direction: "WETH_MID_USDC_WETH" as const,
+        tokens: [venues.weth, candidate.address, venues.usdc, venues.weth] as V3Path["tokens"],
+        amounts: [principal],
+        fees: [],
+      },
+    ])
+  );
+  const routesScreened = states.length;
+  let quoteCalls = 0;
+  for (let leg = 0; leg < 3 && states.length; leg++) {
+    const indices = new Map<string, number>();
+    const calls: Array<{
+      address: Address;
+      abi: Abi;
+      functionName: string;
+      args: readonly unknown[];
+    }> = [];
+    const byState = states.map((state) =>
+      tiers.map((fee) => {
+        const from = state.tokens[leg]!,
+          to = state.tokens[leg + 1]!,
+          input = state.amounts[leg]!;
+        const key = `${from.toLowerCase()}/${to.toLowerCase()}/${input}/${fee}`;
+        if (!indices.has(key)) {
+          indices.set(key, calls.length);
+          calls.push({
+            address: venues.uniswapV3Quoter,
+            abi: UNISWAP_V3_QUOTER_V2_ABI as Abi,
+            functionName: "quoteExactInputSingle",
+            args: [{ tokenIn: from, tokenOut: to, amountIn: input, fee, sqrtPriceLimitX96: 0n }],
+          });
+        }
+        return indices.get(key)!;
+      })
+    );
+    quoteCalls += calls.length;
+    const results = await readSearchContracts(client, calls, rpc);
+    const next: State[] = [];
+    states.forEach((state, i) => {
+      let best: { out: bigint; fee: number } | null = null;
+      byState[i]!.forEach((index, j) => {
+        const out = amountOut(results[index]);
+        if (out !== null && (!best || out > best.out)) best = { out, fee: tiers[j]! };
+      });
+      if (best) {
+        const selected = best as { out: bigint; fee: number };
+        next.push({
+          ...state,
+          amounts: [...state.amounts, selected.out],
+          fees: [...state.fees, selected.fee],
+        });
+      }
+    });
+    states = next;
+  }
+  const paths = states.map((s) => ({
+    tokens: s.tokens,
+    fees: s.fees as unknown as V3Path["fees"],
+  }));
+  const full = states.length
+    ? await readSearchContracts(
+        client,
+        paths.map((path, i) => ({
+          address: venues.uniswapV3Quoter,
+          abi: UNISWAP_V3_QUOTER_V2_ABI as Abi,
+          functionName: "quoteExactInput",
+          args: [encodeV3Path(path.tokens, path.fees), states[i]!.principal],
+        })),
+        rpc
+      )
+    : [];
+  quoteCalls += paths.length;
+  const fee = bufferedGasFee(MEASURED_GAS_UNITS.triangular * gasPriceWei);
+  const rows: TriangularSearchRow[] = [];
+  states.forEach((state, i) => {
+    const out = amountOut(full[i]);
+    if (out === null) return;
+    rows.push({
+      candidate: state.candidate,
+      direction: state.direction,
+      principal: state.principal,
+      path: paths[i]!,
+      amounts: [state.principal, state.amounts[1]!, state.amounts[2]!, out],
+      netAfterL2Wei: out - state.principal - fee,
+    });
+  });
+  rows.sort((a, b) =>
+    a.netAfterL2Wei === b.netAfterL2Wei ? 0 : a.netAfterL2Wei > b.netAfterL2Wei ? -1 : 1
+  );
+  const winner = rows[0];
+  let quote: LiveBotQuotes | null = null;
+  if (winner) {
+    const reverse = winner.direction === "WETH_MID_USDC_WETH";
+    const decimals = reverse
+      ? [18, winner.candidate.decimals, 6, 18]
+      : [18, 6, winner.candidate.decimals, 18];
+    const amounts = winner.amounts.map((a, i) => Number(formatUnits(a, decimals[i]!)));
+    const legRates = [
+      amounts[1]! / amounts[0]!,
+      amounts[2]! / amounts[1]!,
+      amounts[3]! / amounts[2]!,
+    ] as const;
+    const usdc = reverse ? amounts[2]! : amounts[1]!;
+    const mid = reverse ? amounts[1]! : amounts[2]!;
+    quote = {
+      quotedAtMs,
+      tradeWeth: Number(formatEther(winner.principal)),
+      intermediateAmounts: winner.amounts,
+      diagnostics: {
+        candidateCount: candidates.length,
+        rankedCandidates: candidates.map((c) => c.symbol),
+        fullyQuotedCandidates: [...new Set(rows.map((r) => r.candidate.symbol))],
+        direction: winner.direction,
+        referenceProbeUsdc: "none; size-matched",
+        paths: states
+          .map((state, i) => ({
+            path: paths[i]!,
+            amountOut: state.principal === winner.principal ? amountOut(full[i]) : null,
+          }))
+          .filter((_p, i) => states[i]!.principal === winner.principal),
+      },
+      midAsset: winner.candidate,
+      triangularPath: winner.path,
+      triangularTerminalWeth: amounts[3]!,
+      triangularTerminalWei: winner.amounts[3],
+      legRates,
+      wethUsdcPrice: usdc / amounts[0]!,
+      usdcMidRate: mid / usdc,
+      midWethRate: amounts[3]! / mid,
+      uniswapEthPrice: 0,
+      uniswapFeeTier: winner.path.fees[0],
+      uniswapFeeRate: winner.path.fees[0] / 1000000,
+      aerodromeEthPrice: 0,
+      aerodromeFeeRate: 0,
+      uniswapExecutionPrice: 0,
+      aerodromeExecutionPrice: 0,
+    };
+  }
+  return {
+    requestedMaxWeth,
+    effectiveMaxWei: maxWei > 0n ? maxWei : 0n,
+    sizesWei,
+    candidates: candidates.length,
+    routesScreened,
+    fullPathsVerified: rows.length,
+    quoteCalls: quoteCalls + rpc.retries,
+    rpcRetries: rpc.retries,
+    rpcUnavailable: rpc.unavailable,
+    rows,
+    quote,
+  };
+}
+
+export function triangularRouteSymbols(
+  quote: LiveBotQuotes
+): readonly [string, string, string, string] {
+  return quote.diagnostics?.direction === "WETH_MID_USDC_WETH"
+    ? ["WETH", quote.midAsset.symbol, "USDC", "WETH"]
+    : ["WETH", "USDC", quote.midAsset.symbol, "WETH"];
+}

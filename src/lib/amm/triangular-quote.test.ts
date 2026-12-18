@@ -63,3 +63,24 @@ describe("wallet-funded triangular defaults", () => {
     expect(result.amountWei + result.reserveWei).toBeLessThanOrEqual(parseEther("1"));
   });
 });
+
+it("accepts a smaller selected size only within the recorded requested and funded caps", () => {
+  const selected = {
+    ...snapshot,
+    quote: {
+      ...snapshot.quote,
+      tradeWeth: 0.25,
+      intermediateAmounts: [parseEther("0.25"), 1n, 1n, parseEther("0.2505")],
+    },
+    search: { requestedMaxWeth: 1, effectiveMaxWei: parseEther("0.5") },
+  } as TriangularSnapshot;
+  expect(triangularSnapshotFresh(selected, 1, now)).toBe(true);
+  expect(triangularSnapshotFresh(selected, 2, now)).toBe(false);
+  expect(
+    triangularSnapshotFresh(
+      { ...selected, search: { ...selected.search!, effectiveMaxWei: parseEther("0.1") } },
+      1,
+      now
+    )
+  ).toBe(false);
+});

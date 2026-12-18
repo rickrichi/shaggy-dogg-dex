@@ -284,3 +284,32 @@ describe("profitability diagnostics panel", () => {
     expect(await screen.findByText(/Trading size is unchanged/)).toBeInTheDocument();
   });
 });
+
+it("labels reverse-cycle tokens and decimals in the forensic report", () => {
+  const { quote, context } = fixture();
+  const btc = "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf" as Address;
+  const reversePath = { tokens: [weth, btc, usdc, weth], fees: [100, 500, 100] } as const;
+  const reversed: LiveBotQuotes = {
+    ...quote,
+    midAsset: { symbol: "cbBTC", address: btc, decimals: 8 },
+    triangularPath: reversePath,
+    triangularTerminalWei: parseEther("0.251"),
+    intermediateAmounts: [
+      parseEther("0.25"),
+      parseUnits("0.01", 8),
+      parseUnits("501", 6),
+      parseEther("0.251"),
+    ],
+    diagnostics: {
+      ...quote.diagnostics,
+      direction: "WETH_MID_USDC_WETH",
+      referenceProbeUsdc: "none; size-matched",
+      paths: [{ path: reversePath, amountOut: parseEther("0.251") }],
+    },
+  };
+  const report = buildProfitabilityReport(reversed, context, venues, null, 0.1, 50);
+  expect(report.route).toBe("WETH → cbBTC → USDC → WETH");
+  expect(report.legs[0]?.amountOut).toBe("0.01");
+  expect(report.legs[1]?.amountIn).toBe("0.01");
+  expect(report.legs[1]?.amountOut).toBe("501");
+});

@@ -5,6 +5,7 @@ import { UNISWAP_V3 } from "@/config/contracts";
 
 import { type BotQuoteVenues, encodeV3Path, type LiveBotQuotes } from "./bot-market-snapshot";
 import { MEASURED_GAS_UNITS, screeningGasUsd } from "./gas-cost";
+import { triangularRouteSymbols } from "./triangular-search";
 
 type QuoteReader = Pick<PublicClient, "multicall" | "readContract">;
 const poolAbi = parseAbi(["function ADDRESSES_PROVIDER() view returns (address)"]);
@@ -233,8 +234,11 @@ export function buildProfitabilityReport(
   const net = gross - gasUsd;
   const difference = engineNetUsd === null ? null : engineNetUsd - net;
   const consistent = difference === null ? null : Math.abs(difference) <= 0.000001;
-  const names = ["WETH", "USDC", quote.midAsset.symbol, "WETH"];
-  const decimals = [18, 6, quote.midAsset.decimals, 18] as const;
+  const names = triangularRouteSymbols(quote);
+  const decimals: readonly [number, number, number, number] =
+    quote.diagnostics.direction === "WETH_MID_USDC_WETH"
+      ? [18, quote.midAsset.decimals, 6, 18]
+      : [18, 6, quote.midAsset.decimals, 18];
   const pathQuotes = quote.diagnostics.paths;
   const usablePaths = pathQuotes.filter((p) => p.amountOut !== null && p.amountOut > 0n).length;
   return {
@@ -338,7 +342,9 @@ export function buildProfitabilityReport(
     limitations: [
       "Pool fees and price impact are already included in exact-input output and cannot be isolated as separate USD costs from these quotes.",
       "Gas is a buffered L2 screening estimate; L1 data and operator fees require the complete execution call. Total net profit is unknown until that check.",
-      "Only the ranked top three candidates receive full fee-tier search, in one direction at one configured size. This is not a global optimum.",
+      quote.diagnostics.referenceProbeUsdc === "none; size-matched"
+        ? "All configured candidates and both directions are screened at several sizes. Each hop retains its largest quoted output, followed by full-path verification. Gas-varying fee-path alternatives are not exhaustively enumerated."
+        : "Only the ranked top three candidates receive full fee-tier search, in one direction at one configured size. This is not a global optimum.",
       "Oracle values are the Aave protocol values at the recorded block; stablecoins are not assumed to equal one USD.",
       "Slippage buffer is an output tolerance, not an additional charge already paid. Simulation and realized profit are separate observations.",
     ],

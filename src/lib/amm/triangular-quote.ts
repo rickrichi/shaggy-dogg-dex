@@ -1,10 +1,12 @@
 import { type Address, formatEther, type Hex, type PublicClient } from "viem";
 
-import { type BotQuoteVenues, fetchLiveBotQuotes, type LiveBotQuotes } from "./bot-market-snapshot";
+import { type BotQuoteVenues, type LiveBotQuotes } from "./bot-market-snapshot";
 import { bufferedGasFee, MEASURED_GAS_UNITS, screeningGasUsd } from "./gas-cost";
 import { fetchForensicScanContext, type ForensicScanContext } from "./profitability-forensics";
+import { searchTriangularCycles, type TriangularSearch } from "./triangular-search";
 
 export interface TriangularSnapshot {
+  search?: TriangularSearch;
   context: ForensicScanContext;
   quote: LiveBotQuotes;
 }
@@ -18,7 +20,10 @@ export function triangularSnapshotFresh(
   return (
     Number.isFinite(size) &&
     size > 0 &&
-    snapshot.quote.tradeWeth === size &&
+    (snapshot.search
+      ? snapshot.search.requestedMaxWeth === size &&
+        snapshot.quote.intermediateAmounts[0] <= snapshot.search.effectiveMaxWei
+      : snapshot.quote.tradeWeth === size) &&
     blockAge >= -1 &&
     blockAge <= 30 &&
     quoteAge >= -1000 &&
@@ -34,13 +39,12 @@ export async function loadTriangularSnapshot(
   },
   pool: Address,
   venues: BotQuoteVenues,
-  size: number
+  size: number,
+  options: { balanceWei?: bigint | undefined } = {}
 ): Promise<TriangularSnapshot> {
   if (!Number.isFinite(size) || size <= 0) throw new Error("Enter a positive finite ETH amount.");
   const context = await fetchForensicScanContext(client, pool, venues);
-  const quote = await fetchLiveBotQuotes(context.client, venues, size);
-  if (!quote) throw new Error("No complete live Uniswap V3 triangular route.");
-  const snapshot = { context, quote };
+  const snapshot = await scanTriangularWithContext(context, venues, size, options.balanceWei);
   const canonical = await client.getBlock({ blockNumber: context.blockNumber });
   if (canonical.hash !== context.blockHash || !triangularSnapshotFresh(snapshot, size))
     throw new Error("Triangular quote block changed or became stale; refresh required.");
@@ -73,4 +77,24 @@ export function walletFundedTriangularDefault(balanceWei: bigint, gasPriceWei: b
   const capped = available < 1000000000000000000n ? available : 1000000000000000000n;
   // Round down to six ETH decimals so conversion into the numeric input cannot overspend.
   return { amountWei: (capped / 1000000000000n) * 1000000000000n, reserveWei };
+}
+
+export async function scanTriangularWithContext(
+  context: ForensicScanContext,
+  venues: BotQuoteVenues,
+  maxWeth: number,
+  balanceWei?: bigint
+): Promise<TriangularSnapshot> {
+  const reserve = walletFundedTriangularDefault(balanceWei ?? 0n, context.gasPriceWei).reserveWei;
+  const available =
+    balanceWei === undefined ? undefined : balanceWei > reserve ? balanceWei - reserve : 0n;
+  const search = await searchTriangularCycles(
+    context.client,
+    venues,
+    maxWeth,
+    context.gasPriceWei,
+    available
+  );
+  if (!search.quote) throw new Error("No complete funded Uniswap V3 triangular route.");
+  return { context, quote: search.quote, search };
 }

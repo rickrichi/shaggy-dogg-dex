@@ -91,12 +91,13 @@ export interface QuoteSearchDiagnostics {
   readonly candidateCount: number;
   readonly rankedCandidates: readonly string[];
   readonly fullyQuotedCandidates: readonly string[];
-  readonly direction: "WETH_USDC_MID_WETH";
+  readonly direction: "WETH_USDC_MID_WETH" | "WETH_MID_USDC_WETH";
   readonly referenceProbeUsdc: string;
   readonly paths: ReadonlyArray<{ path: V3Path; amountOut: bigint | null }>;
 }
 
 export interface LiveBotQuotes {
+  readonly legRates?: readonly [number, number, number];
   readonly quotedAtMs: number;
   readonly intermediateAmounts: readonly [bigint, bigint, bigint, bigint];
   readonly diagnostics: QuoteSearchDiagnostics;

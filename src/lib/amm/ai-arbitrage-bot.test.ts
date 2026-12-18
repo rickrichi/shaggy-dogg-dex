@@ -168,3 +168,58 @@ describe("AiArbitrageBotEngine - Anti-Loss & Auto-Pilot Rules", () => {
     expect(evaluation.confidenceScore).toBeGreaterThanOrEqual(95);
   });
 });
+
+it("uses the selected reverse-cycle principal and route instead of the maximum capital model", () => {
+  const config: BotConfig = {
+    minNetProfitUsd: 0.1,
+    maxSlippageBps: 50,
+    maxGasCeilingGwei: 0.01,
+    strategies: { triangular: true, crossDex: false, flashLoan: false },
+    tradeCapitalEth: 1,
+    flashBorrowUsdc: 0,
+    vipTier: 0,
+  };
+  const market: MarketSnapshot = {
+    wethUsdcPrice: 0,
+    usdcMidRate: 0,
+    midWethRate: 0,
+    uniswapEthPrice: 0,
+    aerodromeEthPrice: 0,
+    valuationEthUsd: 2000,
+    currentGasGwei: 0.006,
+    timestamp: Date.now(),
+    gasCostUsd: { triangular: 0.01, crossDex: 0, flashLoan: 0 },
+    triangularQuote: {
+      principal: parseUnits("0.25", 18),
+      amountOut: parseUnits("0.251", 18),
+      route: "WETH->cbBTC->USDC->WETH",
+    },
+  };
+  const result = AiArbitrageBotEngine.evaluateMarketOpportunity(config, market);
+  expect(result.qualified).toBe(true);
+  expect(result.projectedNetProfitUsd).toBeCloseTo(1.99);
+  expect(result.executionPlan?.inputAmount).toBe("0.25 ETH");
+  expect(result.summary).toContain("WETH ➔ cbBTC ➔ USDC ➔ WETH");
+});
+
+it.each([NaN, Infinity, -1])("holds an invalid profit target %s", (minNetProfitUsd) => {
+  const config: BotConfig = {
+    minNetProfitUsd,
+    maxSlippageBps: 50,
+    maxGasCeilingGwei: 0.01,
+    strategies: { triangular: true, crossDex: false, flashLoan: false },
+    tradeCapitalEth: 1,
+    flashBorrowUsdc: 0,
+    vipTier: 0,
+  };
+  const market: MarketSnapshot = {
+    wethUsdcPrice: 2000,
+    usdcMidRate: 1,
+    midWethRate: 0.001,
+    uniswapEthPrice: 0,
+    aerodromeEthPrice: 0,
+    currentGasGwei: 0.006,
+    timestamp: Date.now(),
+  };
+  expect(AiArbitrageBotEngine.evaluateMarketOpportunity(config, market).qualified).toBe(false);
+});

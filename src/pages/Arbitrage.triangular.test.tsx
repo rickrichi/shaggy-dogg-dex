@@ -23,9 +23,19 @@ vi.mock("viem", async (original) => {
     createPublicClient: (options: Parameters<typeof actual.createPublicClient>[0]) => ({
       ...actual.createPublicClient(options),
       getBalance: async () => fixture.balance,
+      getBlock: async () => ({
+        number: 123n,
+        hash: `0x${"11".repeat(32)}`,
+        timestamp: BigInt(Math.floor(Date.now() / 1000)),
+      }),
+      simulateContract: async (request: unknown) => ({ request }),
     }),
   };
 });
+vi.mock("@/lib/amm/gas-cost", async (original) => ({
+  ...(await original<typeof import("@/lib/amm/gas-cost")>()),
+  exactCallFeeWei: async () => 100n,
+}));
 vi.mock("sonner", () => ({
   toast: {
     loading: () => "tri-test",
@@ -85,6 +95,8 @@ beforeEach(() => {
   fixture.error.mockReset();
   fixture.output = "0.99";
   fixture.write.mockReset();
+  fixture.write.mockResolvedValue(`0x${"22".repeat(32)}`);
+  fixture.balance = parseEther("0.01");
   fixture.load.mockReset();
   fixture.load.mockImplementation(async (_client, _pool, _venues, size: number) => {
     const principal = parseEther(String(size));
@@ -116,33 +128,33 @@ afterEach(() => vi.unstubAllGlobals());
 describe("triangular live panel", () => {
   it("quotes the entered size and displays full-path output without extra pool fees", async () => {
     show();
-    expect(await screen.findByText("0.99000 WETH")).toBeInTheDocument();
+    expect(await screen.findByText("0.99000000 WETH")).toBeInTheDocument();
     expect(screen.getByText("-$0.0068 USD")).toBeInTheDocument();
-    expect(screen.getByText(/Live quote for 1 ETH at Base block #123/)).toBeInTheDocument();
+    expect(screen.getByText(/Best live quote: 1 ETH at Base block #123/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Execute Live Triangular Cycle/ })).toBeDisabled();
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Initial Capital (native ETH)" }), {
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Maximum Capital (native ETH)" }), {
       target: { value: "2" },
     });
     await waitFor(() => expect(fixture.load.mock.calls.at(-1)?.[3]).toBe(2));
-    expect(await screen.findByText("1.98000 WETH")).toBeInTheDocument();
+    expect(await screen.findByText("1.98000000 WETH")).toBeInTheDocument();
     expect(fixture.write).not.toHaveBeenCalled();
   });
   it("labels edited rates as a model and requires switching back to live quotes", async () => {
     fixture.output = "1.02";
     show();
-    await screen.findByText(/Live quote for 1 ETH/);
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Leg 1: WETH/USDC ($)" }), {
+    await screen.findByText(/Best live quote: 1 ETH/);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Leg 1: WETH/USDC" }), {
       target: { value: "4000" },
     });
     expect(screen.getByText(/Modeled rates you entered/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Execute Live Triangular Cycle/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Use live quotes" }));
-    expect(await screen.findByText(/Live quote for 1 ETH/)).toBeInTheDocument();
+    expect(await screen.findByText(/Best live quote: 1 ETH/)).toBeInTheDocument();
   });
   it("preserves zero slippage and blocks invalid bounds", async () => {
     fixture.output = "1.02";
     show();
-    await screen.findByText(/Live quote for 1 ETH/);
+    await screen.findByText(/Best live quote: 1 ETH/);
     const slippage = screen.getByRole("spinbutton", { name: "Slippage Tolerance (BPS)" });
     fireEvent.change(slippage, { target: { value: "0" } });
     expect(slippage).toHaveValue(0);
@@ -162,7 +174,7 @@ describe("triangular live panel", () => {
 it("holds a positive-looking route when native ETH cannot fund its principal", async () => {
   fixture.output = "1.02";
   show();
-  await screen.findByText(/Live quote for 1 ETH/);
+  await screen.findByText(/Best live quote: 1 ETH/);
   fireEvent.click(screen.getByRole("button", { name: /Execute Live Triangular Cycle/ }));
   await waitFor(() =>
     expect(fixture.error).toHaveBeenCalledWith(
@@ -171,13 +183,13 @@ it("holds a positive-looking route when native ETH cannot fund its principal", a
     )
   );
   expect(fixture.write).not.toHaveBeenCalled();
-  expect(fixture.load).toHaveBeenCalledTimes(1);
+  expect(fixture.load).toHaveBeenCalledTimes(2);
 });
 
 it("sizes the default from wallet ETH, preserves manual amounts, and can restore automatic sizing", async () => {
   fixture.queryBalance = parseEther("0.013387714652194259");
   show();
-  const capital = screen.getByRole("spinbutton", { name: "Initial Capital (native ETH)" });
+  const capital = screen.getByRole("spinbutton", { name: "Maximum Capital (native ETH)" });
   await waitFor(() => expect(capital).toHaveValue(0.013287));
   await waitFor(() => expect(fixture.load.mock.calls.at(-1)?.[3]).toBe(0.013287));
   fireEvent.change(capital, { target: { value: "0.005" } });
@@ -186,4 +198,74 @@ it("sizes the default from wallet ETH, preserves manual amounts, and can restore
   expect(capital).toHaveValue(0.005);
   fireEvent.click(screen.getByRole("button", { name: "Use wallet-funded default" }));
   await waitFor(() => expect(capital).toHaveValue(0.0199));
+});
+
+it("shows a smaller reverse-cycle winner and applies the user's explicit dollar target", async () => {
+  fixture.queryBalance = parseEther("2");
+  const original = fixture.load.getMockImplementation()!;
+  fixture.load.mockImplementation(async (...args: unknown[]) => {
+    const snapshot = await original(...args);
+    const principal = parseEther("0.25"),
+      output = parseEther("0.2505");
+    const candidate = {
+      symbol: "cbBTC",
+      address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+      decimals: 8,
+    };
+    const path = {
+      tokens: [
+        "0x4200000000000000000000000000000000000006",
+        candidate.address,
+        "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "0x4200000000000000000000000000000000000006",
+      ],
+      fees: [100, 500, 100],
+    };
+    snapshot.quote = {
+      ...snapshot.quote,
+      tradeWeth: 0.25,
+      triangularTerminalWei: output,
+      midAsset: candidate,
+      triangularPath: path,
+      intermediateAmounts: [principal, 1000000n, 501000000n, output],
+      legRates: [0.04, 50100, 0.0005],
+      diagnostics: { direction: "WETH_MID_USDC_WETH" },
+    };
+    snapshot.search = {
+      requestedMaxWeth: 1,
+      effectiveMaxWei: parseEther("1"),
+      sizesWei: [parseEther("1"), parseEther("0.5"), principal, parseEther("0.125")],
+      candidates: 8,
+      routesScreened: 64,
+      fullPathsVerified: 1,
+      rows: [
+        {
+          candidate,
+          direction: "WETH_MID_USDC_WETH",
+          principal,
+          path,
+          amounts: snapshot.quote.intermediateAmounts,
+          netAfterL2Wei: parseEther("0.0004966025"),
+        },
+      ],
+    };
+    return snapshot;
+  });
+  show();
+  expect(
+    await screen.findByText("Triangular Cycle: WETH ➔ cbBTC ➔ USDC ➔ WETH")
+  ).toBeInTheDocument();
+  expect(screen.getByText(/64 routes screened/)).toBeInTheDocument();
+  expect(screen.getByRole("spinbutton", { name: "Leg 1: WETH/cbBTC" })).toBeInTheDocument();
+  const execute = screen.getByRole("button", { name: /Execute Live Triangular Cycle/ });
+  expect(execute).toBeDisabled();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Minimum Net Profit (USD)" }), {
+    target: { value: "0.10" },
+  });
+  expect(execute).not.toBeDisabled();
+  expect(fixture.write).not.toHaveBeenCalled();
+  fixture.balance = parseEther("2");
+  fireEvent.click(execute);
+  await waitFor(() => expect(fixture.write).toHaveBeenCalled());
+  expect(fixture.write.mock.calls[0]?.[0].value).toBe(parseEther("0.25"));
 });

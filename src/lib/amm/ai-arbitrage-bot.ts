@@ -36,7 +36,11 @@ export interface MarketSnapshot {
   /** Independent Aave oracle USD values; swap rates remain execution rates. */
   readonly valuationEthUsd?: number;
   readonly usdcUsd?: number;
-  readonly triangularQuote?: { readonly principal: bigint; readonly amountOut: bigint };
+  readonly triangularQuote?: {
+    readonly principal: bigint;
+    readonly amountOut: bigint;
+    readonly route?: string;
+  };
   readonly wethUsdcPrice: number;
   readonly usdcMidRate: number;
   readonly midWethRate: number;
@@ -157,6 +161,20 @@ export class AiArbitrageBotEngine {
     const timestampStr = new Date(market.timestamp).toISOString();
     const evalId = `eval-${market.timestamp}-${Math.random().toString(36).substring(2, 7)}`;
 
+    if (!Number.isFinite(config.minNetProfitUsd) || config.minNetProfitUsd < 0) {
+      return {
+        id: evalId,
+        timestamp: timestampStr,
+        qualified: false,
+        strategy: "NONE",
+        grossSpreadPct: 0,
+        projectedNetProfitUsd: 0,
+        estimatedGasCostUsd: 0,
+        confidenceScore: 0,
+        summary: "Execution held: invalid minimum profit target",
+        disqualificationReason: "Enter a finite nonnegative profit target.",
+      };
+    }
     // 1. Gas Price Ceiling Guard (Pre-Flight Check)
     if (market.currentGasGwei > config.maxGasCeilingGwei) {
       return {
@@ -221,46 +239,61 @@ export class AiArbitrageBotEngine {
     // 2. Evaluate Strategy A: Triangular Arbitrage
     if (config.strategies.triangular) {
       try {
-        const triResult = ShaggyDoggQuantAiEngine.calculateCrossDexTriangularArbitrage({
-          initialWeth: config.tradeCapitalEth,
-          wethUsdcPrice: market.wethUsdcPrice,
-          usdcMidRate: market.usdcMidRate,
-          midWethRate: market.midWethRate,
-          midSymbol: market.midSymbol ?? "MID",
-          poolFeeBps: market.triangularFeesIncluded ? 0 : 30, // flat 0.30% only for modelled rates
-          gasCostUsd: market.gasCostUsd?.triangular ?? 0.08,
-        });
-
+        const exact = market.triangularQuote;
+        const triResult = exact
+          ? null
+          : ShaggyDoggQuantAiEngine.calculateCrossDexTriangularArbitrage({
+              initialWeth: config.tradeCapitalEth,
+              wethUsdcPrice: market.wethUsdcPrice,
+              usdcMidRate: market.usdcMidRate,
+              midWethRate: market.midWethRate,
+              midSymbol: market.midSymbol ?? "MID",
+              poolFeeBps: market.triangularFeesIncluded ? 0 : 30,
+              gasCostUsd: market.gasCostUsd?.triangular ?? 0.08,
+            });
         const valuation = market.valuationEthUsd ?? market.wethUsdcPrice;
-        const grossWeth = market.triangularQuote
-          ? Number(
-              formatUnits(market.triangularQuote.amountOut - market.triangularQuote.principal, 18)
-            )
-          : triResult.grossProfit;
+        const principal = exact ? Number(formatUnits(exact.principal, 18)) : config.tradeCapitalEth;
+        const terminal = exact
+          ? Number(formatUnits(exact.amountOut, 18))
+          : triResult!.terminalCapital;
+        const gasUsd = market.gasCostUsd?.triangular ?? 0.08;
+        if (
+          !(principal > 0) ||
+          !(valuation > 0) ||
+          !Number.isFinite(terminal) ||
+          !Number.isFinite(gasUsd) ||
+          gasUsd < 0
+        )
+          throw new Error("Invalid triangular accounting.");
+        const grossWeth = exact
+          ? Number(formatUnits(exact.amountOut - exact.principal, 18))
+          : triResult!.grossProfit;
         const grossUsd = grossWeth * valuation;
-        const netUsd = grossUsd - triResult.gasCostUsd;
-        const grossSpreadPct = (grossWeth / config.tradeCapitalEth) * 100;
+        const netUsd = grossUsd - gasUsd;
+        const grossSpreadPct = (grossWeth / principal) * 100;
+        const route =
+          exact?.route ?? triResult?.pairRoute ?? `WETH->USDC->${market.midSymbol ?? "MID"}->WETH`;
         candidates.push({
           strategy: "TRIANGULAR",
           netProfitUsd: netUsd,
           grossSpreadPct,
-          gasUsd: triResult.gasCostUsd,
-          confidence: triResult.arbitrageDetected ? 97.5 : 45.0,
-          summary: `Triangular ${triResult.pairRoute.replace(/->/g, " ➔ ")} (${config.tradeCapitalEth} WETH)`,
+          gasUsd,
+          confidence: netUsd > 0 ? 97.5 : 45.0,
+          summary: `Triangular ${route.replace(/->/g, " ➔ ")} (${principal} WETH)`,
           breakdown: {
             grossProfitUsd: grossUsd,
             flashLoanFeeUsd: 0,
-            estimatedGasUsd: triResult.gasCostUsd,
+            estimatedGasUsd: gasUsd,
             netProfitUsd: netUsd,
             minProfitFloorUsd: config.minNetProfitUsd,
-            returnOnCapitalBps: (netUsd / (config.tradeCapitalEth * valuation)) * 10_000,
+            returnOnCapitalBps: (netUsd / (principal * valuation)) * 10_000,
           },
           plan: {
             targetRouter: UNISWAP_V3_SWAP_ROUTER_02,
             action: "exactInput",
             inputAsset: "WETH",
-            inputAmount: `${config.tradeCapitalEth} ETH`,
-            minExpectedOut: `${(triResult.terminalCapital * (1 - config.maxSlippageBps / 10_000)).toFixed(5)} WETH`,
+            inputAmount: `${principal} ETH`,
+            minExpectedOut: `${(terminal * (1 - config.maxSlippageBps / 10_000)).toFixed(5)} WETH`,
           },
         });
       } catch {

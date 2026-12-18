@@ -34,6 +34,7 @@ export interface AmmSlippageResult {
 }
 
 export interface CrossDexArbitrageInput {
+  readonly valuationEthUsd?: number;
   readonly wethUsdcPrice: number;
   readonly usdcMidRate: number;
   readonly midWethRate: number;
@@ -235,7 +236,7 @@ export class ShaggyDoggQuantAiEngine {
     const termWeth = mid * midWethRate * feeFactor;
 
     const grossProfit = termWeth - initialWeth;
-    const gasWeth = gasCostUsd / wethUsdcPrice;
+    const gasWeth = gasCostUsd / (input.valuationEthUsd ?? wethUsdcPrice);
     const netProfit = grossProfit - gasWeth;
     const roiBps = (netProfit / initialWeth) * 10000.0;
     const arbitrageDetected = netProfit > 0.0;
