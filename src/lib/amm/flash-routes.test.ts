@@ -2,7 +2,11 @@
 import { decodeFunctionData, parseEther, parseUnits } from "viem";
 import { describe, expect, it, vi } from "vitest";
 
-import { AERODROME_ROUTER_ABI, UNISWAP_V3_SWAP_ROUTER_02_ABI } from "@/config/abis";
+import {
+  AERODROME_CL_SWAP_ROUTER_ABI,
+  AERODROME_ROUTER_ABI,
+  UNISWAP_V3_SWAP_ROUTER_02_ABI,
+} from "@/config/abis";
 
 import { type BotQuoteVenues, encodeV3Path } from "./bot-market-snapshot";
 import {
@@ -14,6 +18,7 @@ import {
   flashTriangleTokens,
   quoteAtomicSpread,
   SPREAD_LEG2_BUFFER_BPS,
+  spreadVenueLabel,
   v3ExactInputStep,
 } from "./flash-routes";
 import { baseProfitBudget } from "./gas-cost";
@@ -31,6 +36,9 @@ const V: BotQuoteVenues = {
 const SELF = "0x70315019D12A11556C837970675cDC8Fa54d186b";
 const v3 = (out: bigint) => ({ status: "success" as const, result: [out, [], [], 0n] });
 const failed = { status: "failure" as const, error: new Error("no pool") };
+/** A hand-rolled multicall mock cannot satisfy viem's generic signature; the code under test only reads results. */
+type Quoter = Parameters<typeof quoteAtomicSpread>[0];
+const asQuoter = (client: { multicall: unknown }): Quoter => client as unknown as Quoter;
 
 describe("flash triangle", () => {
   it("borrows and returns the same asset, cycling through USDC/midAsset", () => {
@@ -52,7 +60,12 @@ describe("flash triangle", () => {
         )
       ),
     };
-    const cycle = await bestV3Cycle(client, V.uniswapV3Quoter, tokens, parseUnits("100", 6));
+    const cycle = await bestV3Cycle(
+      asQuoter(client),
+      V.uniswapV3Quoter,
+      tokens,
+      parseUnits("100", 6)
+    );
 
     expect(client.multicall.mock.calls[0]?.[0].contracts).toHaveLength(4 * 4 * 4);
     expect(cycle?.fees).toEqual([100, 500, 500]);
@@ -66,7 +79,9 @@ describe("flash triangle", () => {
       ),
     };
     const { tokens } = flashTriangleTokens("WETH", V, CBBTC);
-    expect(await bestV3Cycle(client, V.uniswapV3Quoter, tokens, parseEther("1"))).toBeNull();
+    expect(
+      await bestV3Cycle(asQuoter(client), V.uniswapV3Quoter, tokens, parseEther("1"))
+    ).toBeNull();
   });
 
   it("computes Aave's premium from basis points", () => {
@@ -85,14 +100,19 @@ describe("flash triangle", () => {
     const args = await feeCheckedFlashArgs(
       { asset: V.usdc, principal, owed, edge: parseUnits("7", 6), recipient: SELF },
       budget,
-      (minimum) => [v3ExactInputStep(V.uniswapV3Router, tokens, [100, 500, 500], principal, minimum, SELF)],
+      (minimum) => [
+        v3ExactInputStep(V.uniswapV3Router, tokens, [100, 500, 500], principal, minimum, SELF),
+      ],
       estimate
     );
     const minimumNet = parseUnits("6", 6) + 1n;
     expect(estimate).toHaveBeenCalledTimes(2);
     expect(args).toBe(estimate.mock.calls[1]?.[0]);
     expect(args?.[2]).toBe(minimumNet);
-    const swap = decodeFunctionData({ abi: UNISWAP_V3_SWAP_ROUTER_02_ABI, data: args![4][0]!.callData });
+    const swap = decodeFunctionData({
+      abi: UNISWAP_V3_SWAP_ROUTER_02_ABI,
+      data: args![4][0]!.callData,
+    });
     expect(swap.args?.[0]).toMatchObject({ amountOutMinimum: owed + minimumNet });
   });
 });
@@ -102,27 +122,40 @@ describe("atomic spread", () => {
 
   it("enforces the current WETH profit target and the final gas estimate on the spread's buy leg", async () => {
     const quote: AtomicSpreadQuote = {
-      sellVenue: "AERODROME", buyVenue: "UNISWAP", uniswapFee: 100,
-      usdcMid: parseUnits("2000", 6), wethOut: parseEther("1.004"),
+      sellVenue: "AERODROME",
+      buyVenue: "UNISWAP",
+      uniswapFee: 100,
+      usdcMid: parseUnits("2000", 6),
+      wethOut: parseEther("1.004"),
     };
     const budget = baseProfitBudget("WETH", 5, 2000);
     const owed = amount + flashPremium(amount, 5);
     const fee = parseEther("0.0004");
-    const loan = { asset: V.weth, principal: amount, owed, edge: parseEther("0.0032"), recipient: SELF } as const;
-    const buildSteps = (minimum: bigint) => atomicSpreadSteps(V, quote, amount, minimum, SELF, 999n);
+    const loan = {
+      asset: V.weth,
+      principal: amount,
+      owed,
+      edge: parseEther("0.0032"),
+      recipient: SELF,
+    } as const;
+    const buildSteps = (minimum: bigint) =>
+      atomicSpreadSteps(V, quote, amount, minimum, SELF, 999n);
     const estimate = vi.fn().mockResolvedValue(fee);
     const args = await feeCheckedFlashArgs(loan, budget, buildSteps, estimate);
     const minimumNet = parseEther("0.003");
     expect(args?.[2]).toBe(minimumNet);
     expect(args).toBe(estimate.mock.calls[1]?.[0]);
-    const swap = decodeFunctionData({ abi: UNISWAP_V3_SWAP_ROUTER_02_ABI, data: args![4][1]!.callData });
+    const swap = decodeFunctionData({
+      abi: UNISWAP_V3_SWAP_ROUTER_02_ABI,
+      data: args![4][1]!.callData,
+    });
     expect(swap.args?.[0]).toMatchObject({ amountOutMinimum: owed + minimumNet });
-    await expect(feeCheckedFlashArgs(
-      { ...loan, edge: minimumNet - 1n }, budget, buildSteps, estimate
-    )).resolves.toBeNull();
-    await expect(feeCheckedFlashArgs(
-      loan, baseProfitBudget("WETH", 6, 2000), buildSteps, estimate
-    )).resolves.toBeNull();
+    await expect(
+      feeCheckedFlashArgs({ ...loan, edge: minimumNet - 1n }, budget, buildSteps, estimate)
+    ).resolves.toBeNull();
+    await expect(
+      feeCheckedFlashArgs(loan, baseProfitBudget("WETH", 6, 2000), buildSteps, estimate)
+    ).resolves.toBeNull();
   });
 
   it("picks the direction that returns more WETH", async () => {
@@ -146,7 +179,7 @@ describe("atomic spread", () => {
           failed,
         ]),
     };
-    const quote = await quoteAtomicSpread(client, V, amount);
+    const quote = await quoteAtomicSpread(asQuoter(client), V, amount);
 
     expect(quote).toEqual({
       sellVenue: "UNISWAP",
@@ -188,5 +221,183 @@ describe("atomic spread", () => {
       amountIn: leg2In,
       amountOutMinimum: parseEther("1.0006"),
     });
+  });
+});
+
+describe("atomic spread through Aerodrome CL pools", () => {
+  const amount = parseEther("1");
+  const CL_QUOTER = "0x254cF9E1E6e233aa1AC962CB9B05b2cfeAaE15b0" as const;
+  const CL_ROUTER = "0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5" as const;
+  const VCL: BotQuoteVenues = {
+    ...V,
+    aerodromeCl: { quoter: CL_QUOTER, router: CL_ROUTER, tickSpacings: [1, 100] },
+  };
+  interface Call {
+    address: string;
+    functionName: string;
+    args: readonly unknown[];
+  }
+  const isSell = (c: Call) =>
+    c.functionName === "getAmountsOut"
+      ? (c.args[1] as Array<{ from: string }>)[0]!.from === V.weth
+      : (c.args[0] as { tokenIn: string }).tokenIn === V.weth;
+  /** A client that prices each call by venue: `uni` per fee tier, `vol` volatile, `cl` per tick spacing. */
+  const pricing = (p: {
+    uniSell: Record<number, bigint>;
+    uniBuy: Record<number, bigint>;
+    volSell: bigint;
+    volBuy: bigint;
+    clSell: Record<number, bigint>;
+    clBuy: Record<number, bigint>;
+  }) => ({
+    multicall: vi.fn(async ({ contracts }: { contracts: Call[] }) =>
+      contracts.map((c) => {
+        const sell = isSell(c);
+        if (c.functionName === "getAmountsOut") {
+          const out = sell ? p.volSell : p.volBuy;
+          return out > 0n ? { status: "success" as const, result: [0n, out] } : failed;
+        }
+        const params = c.args[0] as { fee?: number; tickSpacing?: number };
+        const out =
+          c.address === CL_QUOTER
+            ? (sell ? p.clSell : p.clBuy)[params.tickSpacing!]
+            : (sell ? p.uniSell : p.uniBuy)[params.fee!];
+        return out ? v3(out) : failed;
+      })
+    ),
+  });
+
+  it("asks the CL quoter for every tick spacing on both legs", async () => {
+    const client = pricing({
+      uniSell: { 500: parseUnits("2390", 6) },
+      uniBuy: { 500: parseEther("0.99") },
+      volSell: parseUnits("2370", 6),
+      volBuy: parseEther("0.99"),
+      clSell: { 100: parseUnits("2391", 6) },
+      clBuy: { 100: parseEther("0.999") },
+    });
+    await quoteAtomicSpread(asQuoter(client), VCL, amount);
+    const [leg1, leg2] = client.multicall.mock.calls.map((call) => call[0].contracts as Call[]);
+    const clSpacings = (cs: Call[]) =>
+      cs
+        .filter((c) => c.address === CL_QUOTER)
+        .map((c) => (c.args[0] as { tickSpacing: number }).tickSpacing);
+    expect(leg1).toHaveLength(4 + 1 + 2);
+    expect(clSpacings(leg1!)).toEqual([1, 100]);
+    expect(leg2).toHaveLength(1 + 2 + 4);
+    expect(clSpacings(leg2!)).toEqual([1, 100]);
+  });
+
+  it("sells into the deep CL pool when it pays more than the volatile pool", async () => {
+    const client = pricing({
+      uniSell: { 500: parseUnits("2390", 6) },
+      uniBuy: { 500: parseEther("0.9995") },
+      volSell: parseUnits("2365", 6),
+      volBuy: parseEther("0.99"),
+      clSell: { 1: parseUnits("2300", 6), 100: parseUnits("2392", 6) },
+      clBuy: { 100: parseEther("0.998") },
+    });
+    expect(await quoteAtomicSpread(asQuoter(client), VCL, amount)).toEqual({
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: parseUnits("2392", 6),
+      wethOut: parseEther("0.9995"),
+    });
+  });
+
+  it("buys back on the CL pool when that direction ends with more WETH", async () => {
+    const client = pricing({
+      uniSell: { 500: parseUnits("2390", 6) },
+      uniBuy: { 500: parseEther("0.997") },
+      volSell: parseUnits("2365", 6),
+      volBuy: parseEther("0.99"),
+      clSell: { 100: parseUnits("2380", 6) },
+      clBuy: { 1: parseEther("0.95"), 100: parseEther("1.001") },
+    });
+    expect(await quoteAtomicSpread(asQuoter(client), VCL, amount)).toEqual({
+      sellVenue: "UNISWAP",
+      buyVenue: "AERODROME_CL",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: parseUnits("2390", 6),
+      wethOut: parseEther("1.001"),
+    });
+  });
+
+  it("keeps the volatile pool as a candidate and reports no tick spacing for it", async () => {
+    const client = pricing({
+      uniSell: { 500: parseUnits("2390", 6) },
+      uniBuy: { 500: parseEther("0.99") },
+      volSell: parseUnits("2400", 6),
+      volBuy: parseEther("0.98"),
+      clSell: {},
+      clBuy: {},
+    });
+    const quote = await quoteAtomicSpread(asQuoter(client), VCL, amount);
+    expect(quote).toEqual({
+      sellVenue: "AERODROME",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      usdcMid: parseUnits("2400", 6),
+      wethOut: parseEther("0.99"),
+    });
+    expect(quote).not.toHaveProperty("aerodromeTickSpacing");
+  });
+
+  it("encodes the CL leg for the Slipstream router (selector 0xa026383e) paying the router", () => {
+    const quote: AtomicSpreadQuote = {
+      sellVenue: "UNISWAP",
+      buyVenue: "AERODROME_CL",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: parseUnits("2400", 6),
+      wethOut: parseEther("1.001"),
+    };
+    const [leg1, leg2] = atomicSpreadSteps(VCL, quote, amount, parseEther("1.0006"), SELF, 999n);
+    const leg2In = (parseUnits("2400", 6) * (10_000n - SPREAD_LEG2_BUFFER_BPS)) / 10_000n;
+    expect(leg1).toMatchObject({ target: V.uniswapV3Router, tokenIn: V.weth, amountIn: amount });
+    expect(leg2).toMatchObject({ target: CL_ROUTER, tokenIn: V.usdc, amountIn: leg2In });
+    expect(leg2!.callData.slice(0, 10)).toBe("0xa026383e");
+    const buy = decodeFunctionData({ abi: AERODROME_CL_SWAP_ROUTER_ABI, data: leg2!.callData });
+    expect(buy.args?.[0]).toEqual({
+      tokenIn: V.usdc,
+      tokenOut: V.weth,
+      tickSpacing: 100,
+      recipient: SELF,
+      deadline: 999n,
+      amountIn: leg2In,
+      amountOutMinimum: parseEther("1.0006"),
+      sqrtPriceLimitX96: 0n,
+    });
+  });
+
+  it("refuses a CL leg without the CL router or a tick spacing", () => {
+    const quote: AtomicSpreadQuote = {
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      usdcMid: parseUnits("2400", 6),
+      wethOut: parseEther("1.001"),
+    };
+    expect(() => atomicSpreadSteps(VCL, quote, amount, 1n, SELF, 999n)).toThrow(/tick spacing/);
+    expect(() =>
+      atomicSpreadSteps(V, { ...quote, aerodromeTickSpacing: 100 }, amount, 1n, SELF, 999n)
+    ).toThrow(/CL router/);
+  });
+
+  it("names the pool each leg uses", () => {
+    const quote: AtomicSpreadQuote = {
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: 1n,
+      wethOut: 1n,
+    };
+    expect(spreadVenueLabel("AERODROME_CL", quote)).toBe("Aerodrome CL (tick spacing 100)");
+    expect(spreadVenueLabel("UNISWAP", quote)).toBe("Uniswap V3 0.05%");
+    expect(spreadVenueLabel("AERODROME", quote)).toBe("Aerodrome volatile");
   });
 });

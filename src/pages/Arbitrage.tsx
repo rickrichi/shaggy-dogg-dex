@@ -36,6 +36,7 @@ import {
   type Address,
   createPublicClient,
   decodeAbiParameters,
+  formatEther,
   formatUnits,
   type Hex,
   isAddress,
@@ -71,7 +72,13 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AERODROME_ROUTER_ABI, ERC20_ABI } from "@/config/abis";
-import { UNISWAP_V3_QUOTER_V2_BASE, UNISWAP_V3_ROUTER_BASE } from "@/config/contracts";
+import {
+  AERODROME_CL_QUOTER_BASE,
+  AERODROME_CL_ROUTER_BASE,
+  AERODROME_CL_TICK_SPACINGS,
+  UNISWAP_V3_QUOTER_V2_BASE,
+  UNISWAP_V3_ROUTER_BASE,
+} from "@/config/contracts";
 import { ARB_PRIVATE_API } from "@/config/crypto-arb";
 import { BASE_MAINNET_TOKENS } from "@/config/tokens";
 import { TRIANGULAR_CANDIDATES } from "@/config/triangular-candidates";
@@ -92,6 +99,7 @@ import {
 } from "@/lib/amm/bot-market-snapshot";
 import { liveFlashPreview, routeLabel } from "@/lib/amm/flash-preview";
 import {
+  type AtomicSpreadLoan,
   atomicSpreadSteps,
   bestV3Cycle,
   feeCheckedFlashArgs,
@@ -100,6 +108,7 @@ import {
   flashTriangleTokens,
   liveAtomicSpread,
   readAavePremiumBps,
+  spreadVenueLabel,
   v3ExactInputStep,
 } from "@/lib/amm/flash-routes";
 import {
@@ -142,6 +151,34 @@ const DEFAULT_AAVE_BORROWER: Address = "0xa5b50037a8d2fda22805f750252268adaeb364
 const DEPLOYED_ATOMIC_ROUTER: Address =
   (import.meta.env.VITE_ATOMIC_ROUTER_ADDRESS as Address) ||
   "0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd";
+// Spot-matrix signals need a USD quote (USD profit targets), so only these pairs can qualify.
+const MATRIX_USD_PAIRS = PAIR_MATRIX_DATA.filter((pair) => pair.quoteAsset === "USD");
+const MATRIX_USD_HURDLES = MATRIX_USD_PAIRS.map((pair) => parseFloat(pair.minNetEdgePct)).filter(
+  Number.isFinite
+);
+function hurdleRange(hurdles: readonly number[]): string {
+  if (!hurdles.length) return "no";
+  const low = `${Math.min(...hurdles).toFixed(2)}%`;
+  const high = `${Math.max(...hurdles).toFixed(2)}%`;
+  return low === high ? low : `${low}–${high}`;
+}
+const MATRIX_HURDLE_RANGE = hurdleRange(MATRIX_USD_HURDLES);
+const EXCHANGE_LABELS: Record<string, string> = {
+  binanceus: "Binance.US",
+  bitstamp: "Bitstamp",
+  coinbase: "Coinbase",
+  gemini: "Gemini",
+  kraken: "Kraken",
+  okx: "OKX",
+};
+/** Display names of the exchanges with at least one live book in the spot feed. */
+function liveExchangeLabels(venues: ReadonlyArray<{ exchange: string; status: string }>): string[] {
+  const ids = [...new Set(venues.filter((v) => v.status === "live").map((v) => v.exchange))];
+  return ids.sort().map((id) => EXCHANGE_LABELS[id] ?? id);
+}
+
+// The auto-pilot starts a scan this often; a start is skipped while the previous scan still runs.
+const AUTOPILOT_SCAN_INTERVAL_MS = 2800;
 const LEGACY_ATOMIC_ROUTERS = new Set([
   "0x936a3d52c3037848879f3641dfbc9132aae51bdf",
   "0x871fa00692b843ddda67b7cc2d4aecdd7047eab9",
@@ -234,7 +271,7 @@ const PAGE_META = {
     icon: Bot,
     category: "Autonomous Multi-Strategy MEV",
     subtitle:
-      "Continuous background AI agent streaming Base Mainnet blocks, sweeping AMM pools, and atomically firing verified profitable trades with configured profit checks; reverted transactions can still cost gas.",
+      "Scans Base Mainnet AMM pools while this tab stays open and, with Auto-Submit on, sends only routes that pass the configured profit checks to your wallet for signing. Closing the tab stops it; reverted transactions can still cost gas.",
     documentTitle: "🤖 AI Auto-Pilot | Shaggy Dogg Arbitrage",
   },
   triangular: {
@@ -311,6 +348,11 @@ const BOT_QUOTE_VENUES: BotQuoteVenues = {
   uniswapV3Router: UNISWAP_V3_ROUTER_BASE,
   aerodromeRouter: BASE_AERODROME_ROUTER,
   aerodromeFactory: BASE_AERODROME_FACTORY,
+  aerodromeCl: {
+    quoter: AERODROME_CL_QUOTER_BASE,
+    router: AERODROME_CL_ROUTER_BASE,
+    tickSpacings: AERODROME_CL_TICK_SPACINGS,
+  },
   weth: BASE_ASSETS.WETH.address as Address,
   usdc: BASE_ASSETS.USDC.address as Address,
   candidates: TRIANGULAR_CANDIDATES,
@@ -481,6 +523,8 @@ export default function Arbitrage() {
   const [autoSubmitTrades, setAutoSubmitTrades] = useState<boolean>(false);
   const isAutoDispatchingRef = useRef<boolean>(false);
   const lastDispatchTimeRef = useRef<number>(0);
+  // Paper alerts keep their own clock so they never hold back a real Base dispatch's cooldown.
+  const lastSleepAlertTimeRef = useRef<number>(0);
 
   const [terminalLogs, setTerminalLogs] = useState<BotTerminalLog[]>([
     {
@@ -790,6 +834,41 @@ export default function Arbitrage() {
   const [dualPoolAPrice, setDualPoolAPrice] = useState<number>(3450.0);
   const [dualPoolBPrice, setDualPoolBPrice] = useState<number>(3472.0);
   const [dualUnits, setDualUnits] = useState<number>(2.0);
+  // Live atomic quote for the size on screen: the pools the atomic button would route through.
+  const [atomicRoute, setAtomicRoute] = useState<
+    | { status: "loading" }
+    | { status: "none" }
+    | { status: "ready"; quote: AtomicSpreadLoan; quotedAt: number }
+  >({ status: "loading" });
+  const isCrossDexTab = activeArbitrageTab === "dualpool";
+  useEffect(() => {
+    if (!isCrossDexTab) return; // quote only while the panel is on screen
+    if (!Number.isFinite(dualUnits) || dualUnits <= 0) {
+      setAtomicRoute({ status: "none" });
+      return;
+    }
+    let cancelled = false;
+    setAtomicRoute({ status: "loading" });
+    const timer = setTimeout(() => {
+      liveAtomicSpread(
+        BASE_QUOTE_CLIENT,
+        BOT_QUOTE_VENUES,
+        BASE_AAVE_POOL,
+        parseEther(dualUnits.toString())
+      )
+        .catch(() => null)
+        .then((quote) => {
+          if (cancelled) return;
+          setAtomicRoute(
+            quote ? { status: "ready", quote, quotedAt: Date.now() } : { status: "none" }
+          );
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [dualUnits, isCrossDexTab]);
 
   // Start the manual tabs from live Base rates (1 WETH size) instead of placeholder numbers.
   const [liveRatesStatus, setLiveRatesStatus] = useState<"loading" | "live" | "unavailable">(
@@ -1068,6 +1147,18 @@ export default function Arbitrage() {
   });
   const [isExecutingFlash, setIsExecutingFlash] = useState<boolean>(false);
   const [isDeployingRouter, setIsDeployingRouter] = useState<boolean>(false);
+
+  // A router saved in this browser (the deploy button stores it) or typed in, not the project's.
+  const isBrowserRouterOverride =
+    customBorrowerAddress.toLowerCase() !== DEPLOYED_ATOMIC_ROUTER.toLowerCase();
+  const resetToProjectRouter = useCallback(() => {
+    try {
+      localStorage.removeItem(DEFAULT_ATOMIC_ROUTER_KEY);
+    } catch {
+      /* storage blocked: the in-memory choice still changes */
+    }
+    setCustomBorrowerAddress(DEPLOYED_ATOMIC_ROUTER);
+  }, []);
 
   const isAtomicRouter = useMemo(() => {
     return (
@@ -1478,8 +1569,8 @@ export default function Arbitrage() {
   const [strategyCrossDex, setStrategyCrossDex] = useState<boolean>(true);
   const [strategyFlashLoan, setStrategyFlashLoan] = useState<boolean>(true);
   const [strategy100PairMatrix, setStrategy100PairMatrix] = useState<boolean>(true);
-  // 🌙 Autonomous Sleep Mode: Auto-clicks / auto-executes qualified opportunities without human interaction
-  const [isSleepMode, setIsSleepMode] = useState<boolean>(true);
+  // Sleep Mode: paper alerts for qualified spot-matrix spreads. It never places an order.
+  const [isSleepMode, setIsSleepMode] = useState<boolean>(false);
 
   // Terminal Channel Filter: All, Pair Matrix, or Base Flash
   const [terminalChannel, setTerminalChannel] = useState<"ALL" | "MATRIX_100" | "FLASH_BASE">(
@@ -1501,6 +1592,10 @@ export default function Arbitrage() {
 
   // CCXT Pro Live CeDeFi Stream for 100-pair order books
   const cefiStream = useCeFiArbStream({ notional: 1000, minNetBps: -1e9, symbols: null });
+  const matrixExchangeLabels = useMemo(
+    () => liveExchangeLabels(cefiStream.venues ?? []),
+    [cefiStream.venues]
+  );
 
   /**
    * Two-sided WETH/USDC spread in one transaction: flash-borrow WETH, sell it on the venue paying
@@ -1598,13 +1693,12 @@ export default function Arbitrage() {
           id: toastId,
           description: `Tx: ${hash.substring(0, 10)}...`,
         });
-        const venueName = (v: string) => (v === "UNISWAP" ? "Uniswap V3" : "Aerodrome");
         setTxHistory((prev) => [
           {
             id: `tx-${Date.now()}`,
             txHash: hash,
             type: "CROSS_DEX_SPREAD",
-            summary: `Atomic spread ${units} WETH: sell on ${venueName(quote.sellVenue)}, buy on ${venueName(quote.buyVenue)}`,
+            summary: `Atomic spread ${units} WETH: sell on ${spreadVenueLabel(quote.sellVenue, quote)}, buy on ${spreadVenueLabel(quote.buyVenue, quote)}`,
             timestamp: new Date().toLocaleTimeString(),
             status: "SUBMITTED",
             explorerUrl: `https://basescan.org/tx/${hash}`,
@@ -1876,6 +1970,14 @@ export default function Arbitrage() {
           "info",
           `[TRIANGULAR P&L #${currentBlock}] Swap delta after pool fees/impact: $${report.grossProfitAfterPoolFeesUsd.toFixed(4)} | Buffered L2 gas: $${report.gas.l2ScreeningUsd.toFixed(4)} | Net after known costs: $${report.estimatedNetAfterKnownCostsUsd.toFixed(4)} | L1/operator fees: unknown | Full execution simulation: not run. Accounting ${report.accountingConsistent === null ? "not compared" : report.accountingConsistent ? "matches" : "MISMATCH"}.`
         );
+        if (crossDexQuote) {
+          const owed = crossDexQuote.principal + crossDexQuote.premium;
+          const net = crossDexQuote.wethOut - owed;
+          addTerminalLog(
+            "info",
+            `[CROSS-DEX #${currentBlock}] Best pools: sell on ${spreadVenueLabel(crossDexQuote.sellVenue, crossDexQuote)}, buy on ${spreadVenueLabel(crossDexQuote.buyVenue, crossDexQuote)} | ${formatEther(crossDexQuote.wethOut)} WETH back vs ${formatEther(owed)} owed (${net >= 0n ? "+" : ""}${formatEther(net)} WETH before gas).`
+          );
+        }
         if (evalResult.strategy === "TRIANGULAR" && report.accountingConsistent === false) {
           addTerminalLog(
             "danger",
@@ -1977,7 +2079,7 @@ export default function Arbitrage() {
       }
 
       // ──────────────────────────────────────────────────────────────────────
-      // 100-PAIR SPOT ARBITRAGE MATRIX SWEEP (Binance • Bybit • OKX • Coinbase • Kraken)
+      // SPOT MATRIX SWEEP: live exchange spreads from the hosted read-only feed
       // ──────────────────────────────────────────────────────────────────────
       if (params.strategy100PairMatrix) {
         const liveOpps = params.cefiStream?.snapshot?.opportunities ?? [];
@@ -2041,11 +2143,11 @@ export default function Arbitrage() {
 
             if (params.isSleepMode) {
               const now = Date.now();
-              if (now - lastDispatchTimeRef.current >= 3500) {
-                lastDispatchTimeRef.current = now;
+              if (now - lastSleepAlertTimeRef.current >= 3500) {
+                lastSleepAlertTimeRef.current = now;
                 addTerminalLog(
                   "info",
-                  `🌙 [SLEEP MODE: SCANNER TICK] Qualified spread on ${matchedOpp.pair.symbol} (+${netPctFormatted}) | Buy: ${matchedOpp.buyExchange.toUpperCase()} ➔ Sell: ${matchedOpp.sellExchange.toUpperCase()}`
+                  `🌙 [SLEEP MODE: PAPER ALERT] Qualified spread on ${matchedOpp.pair.symbol} (+${netPctFormatted}) | Buy: ${matchedOpp.buyExchange.toUpperCase()} ➔ Sell: ${matchedOpp.sellExchange.toUpperCase()}`
                 );
                 addTerminalLog(
                   "warn",
@@ -2063,7 +2165,7 @@ export default function Arbitrage() {
           } else {
             addTerminalLog(
               "info",
-              `🔍 [100-PAIR MATRIX] Scanned configured spot pairs across Binance, Bybit, OKX, Coinbase, Kraken | Top: ${matchedOpp.pair.symbol} (${netPctFormatted}) | Anti-Loss Guard held (Below ${matchedOpp.pair.minNetEdgePct} hurdle).`
+              `🔍 [SPOT MATRIX] Scanned USD-quoted spot pairs across ${liveExchangeLabels(params.cefiStream?.venues ?? []).join(", ") || "the exchange feed"} | Top: ${matchedOpp.pair.symbol} (${netPctFormatted}) | Anti-Loss Guard held (Below ${matchedOpp.pair.minNetEdgePct} hurdle).`
             );
           }
         }
@@ -2072,7 +2174,7 @@ export default function Arbitrage() {
 
     // Run first tick immediately on startup
     void runScanTick();
-    const interval = setInterval(() => void runScanTick(), 2800);
+    const interval = setInterval(() => void runScanTick(), AUTOPILOT_SCAN_INTERVAL_MS);
 
     return () => {
       cancelled = true;
@@ -2112,6 +2214,9 @@ export default function Arbitrage() {
       return terminalLogs.filter(
         (l) =>
           l.message.includes("100-PAIR") ||
+          l.message.includes("SPOT MATRIX") ||
+          l.message.includes("SLEEP MODE") ||
+          l.message.includes("PAPER MODE") ||
           l.message.includes("CAPITAL") ||
           l.message.includes("Kraken")
       );
@@ -2418,7 +2523,9 @@ export default function Arbitrage() {
                   {isBotRunning ? "RUNNING" : "PAUSED"}
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  {isBotRunning ? "Scanning Base every 3.5s" : "Click Start to activate"}
+                  {isBotRunning
+                    ? `Scan starts every ${AUTOPILOT_SCAN_INTERVAL_MS / 1000}s unless the last is still running`
+                    : "Click Start to activate"}
                 </p>
               </CardContent>
             </Card>
@@ -2432,7 +2539,7 @@ export default function Arbitrage() {
                 <div className="text-xl font-black text-slate-900">
                   {botStats.scansCount.toLocaleString()}
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">AMM pool liquidity sweeps</p>
+                <p className="mt-1 text-[11px] text-slate-400">Scans started this session</p>
               </CardContent>
             </Card>
 
@@ -2560,6 +2667,24 @@ export default function Arbitrage() {
                 >
                   {customBorrowerAddress.slice(0, 6)}…{customBorrowerAddress.slice(-4)} ↗
                 </a>
+                {isBrowserRouterOverride && (
+                  <>
+                    {" "}
+                    <span
+                      className="text-amber-300"
+                      title={`Saved in this browser, not the project's router ${DEPLOYED_ATOMIC_ROUTER}. Only use it if you deployed it.`}
+                    >
+                      (this browser only, not the project router)
+                    </span>{" "}
+                    <button
+                      type="button"
+                      onClick={resetToProjectRouter}
+                      className="text-slate-300 underline hover:text-white"
+                    >
+                      Use project router
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -2640,7 +2765,9 @@ export default function Arbitrage() {
                         onChange={(e) => setMaxSlippageCap(parseFloat(e.target.value) || 0.2)}
                         className="bg-white font-mono text-xs"
                       />
-                      <p className="text-[10px] text-slate-500">{maxSlippageCap}% max impact</p>
+                      <p className="text-[10px] text-slate-500">
+                        {maxSlippageCap}% below the quote; not a price-impact cap
+                      </p>
                     </div>
 
                     <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
@@ -2710,10 +2837,15 @@ export default function Arbitrage() {
                             htmlFor="stratMatrix"
                             className="cursor-pointer font-bold text-slate-800"
                           >
-                            4. 100-Pair Spot Matrix (CeDeFi)
+                            4. Spot Matrix (CeDeFi)
                           </Label>
                           <p className="text-[10px] text-slate-500">
-                            Binance • Bybit • OKX • Coinbase • Kraken (0.08% - 0.40% hurdles)
+                            {MATRIX_USD_PAIRS.length} USD-quoted pairs can qualify (of{" "}
+                            {PAIR_MATRIX_DATA.length}) ·{" "}
+                            {matrixExchangeLabels.length
+                              ? matrixExchangeLabels.join(" • ")
+                              : "exchange feed connecting"}{" "}
+                            · {MATRIX_HURDLE_RANGE} net-edge hurdles
                           </p>
                         </div>
                         <Switch
@@ -2725,20 +2857,20 @@ export default function Arbitrage() {
                     </div>
                   </div>
 
-                  {/* 🌙 Autonomous Sleep Mode (Make Money In My Sleep) */}
+                  {/* 🌙 Sleep Mode: paper alerts only */}
                   <div className="shadow-xs rounded-xl border border-indigo-300 bg-gradient-to-r from-indigo-50/90 via-purple-50/50 to-white p-3">
                     <div className="flex items-center justify-between">
                       <div className="space-y-0.5 pr-2">
                         <div className="flex items-center gap-1.5">
                           <Moon className="size-4 animate-pulse text-indigo-600" />
                           <span className="text-xs font-black text-indigo-950">
-                            🌙 Sleep Mode: Autonomous Auto-Clicker
+                            🌙 Sleep Mode: Paper Alerts
                           </span>
                         </div>
                         <p className="text-[11px] leading-snug text-indigo-800">
-                          Automatically snatches qualified arbitrage while you sleep. Locks equity
-                          and deposits it directly into your wallet with zero manual clicks
-                          required.
+                          Logs qualified spot-matrix spreads while this tab stays open. It never
+                          places an order: cross-exchange execution needs funded accounts on both
+                          exchanges. Base routes still follow Auto-Submit below.
                         </p>
                       </div>
                       <Switch
@@ -2805,7 +2937,7 @@ export default function Arbitrage() {
                     className="w-full shrink-0 cursor-pointer bg-emerald-500 text-xs font-black text-slate-950 shadow-md hover:bg-emerald-400 sm:w-auto"
                   >
                     <Zap className="mr-1.5 size-3.5 fill-current" />
-                    {isSleepMode ? "Scanner alert active" : "Snatch That Money!"}
+                    {isSleepMode ? "Paper alert · View pair" : "View pair"}
                   </Button>
                 </div>
               )}
@@ -2837,7 +2969,7 @@ export default function Arbitrage() {
                     {isSleepMode && (
                       <Badge className="flex items-center gap-1 border-indigo-700 bg-indigo-950/80 font-mono text-[10px] text-indigo-300">
                         <Moon className="size-2.5 animate-pulse text-indigo-400" />
-                        SLEEP SCANNER: ON
+                        SLEEP ALERTS: ON (PAPER)
                       </Badge>
                     )}
                   </div>
@@ -3287,6 +3419,49 @@ export default function Arbitrage() {
                         >
                           ⚡ Sell USDC → ETH on Aerodrome
                         </Button>
+                      </div>
+                      <div
+                        className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                        data-testid="atomic-route"
+                      >
+                        <p className="font-bold uppercase tracking-wider text-slate-500">
+                          Atomic route (live quote, {dualUnits} WETH)
+                        </p>
+                        {atomicRoute.status === "ready" ? (
+                          (() => {
+                            const q = atomicRoute.quote;
+                            const owed = q.principal + q.premium;
+                            const net = q.wethOut - owed;
+                            return (
+                              <div className="mt-1 space-y-1 text-slate-700">
+                                <p>
+                                  Sell on{" "}
+                                  <span className="font-semibold">
+                                    {spreadVenueLabel(q.sellVenue, q)}
+                                  </span>
+                                  , buy back on{" "}
+                                  <span className="font-semibold">
+                                    {spreadVenueLabel(q.buyVenue, q)}
+                                  </span>
+                                </p>
+                                <p className="font-mono">
+                                  Returns {Number(formatEther(q.wethOut)).toFixed(6)} WETH vs{" "}
+                                  {Number(formatEther(owed)).toFixed(6)} owed (incl. Aave fee):{" "}
+                                  <span className={net > 0n ? "text-emerald-600" : "text-rose-600"}>
+                                    {net > 0n ? "+" : ""}
+                                    {Number(formatEther(net)).toFixed(6)} WETH before gas
+                                  </span>
+                                </p>
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <p className="mt-1 text-slate-500">
+                            {atomicRoute.status === "loading"
+                              ? "Quoting Uniswap V3 and every Aerodrome pool..."
+                              : "No atomic quote for this size."}
+                          </p>
+                        )}
                       </div>
                       <Button
                         onClick={() => handleExecuteAtomicSpread(dualUnits)}

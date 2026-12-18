@@ -9,6 +9,8 @@
 import { type Abi, type Address, encodeFunctionData, type Hex, type PublicClient } from "viem";
 
 import {
+  AERODROME_CL_QUOTER_ABI,
+  AERODROME_CL_SWAP_ROUTER_ABI,
   AERODROME_ROUTER_ABI,
   UNISWAP_V3_QUOTER_V2_ABI,
   UNISWAP_V3_SWAP_ROUTER_02_ABI,
@@ -18,7 +20,7 @@ import { type BotQuoteVenues, encodeV3Path } from "./bot-market-snapshot";
 import { feeCheckedCall } from "./gas-cost";
 import { V3_FEE_TIERS } from "./uniswap-v3";
 
-import type { baseProfitBudget} from "./gas-cost";
+import type { baseProfitBudget } from "./gas-cost";
 
 const ALL_TIERS: readonly number[] = V3_FEE_TIERS.map((tier) => tier.fee);
 
@@ -71,14 +73,24 @@ export interface V3Cycle {
   readonly amountOut: bigint;
 }
 
-export type SpreadVenue = "UNISWAP" | "AERODROME";
+/** AERODROME is the volatile (constant-product) pool; AERODROME_CL a Slipstream pool. */
+export type SpreadVenue = "UNISWAP" | "AERODROME" | "AERODROME_CL";
 
 export interface AtomicSpreadQuote {
   readonly sellVenue: SpreadVenue; // WETH -> USDC here (pays more USDC per WETH)
   readonly buyVenue: SpreadVenue; // USDC -> WETH here
   readonly uniswapFee: number; // V3 tier used for the Uniswap leg
+  readonly aerodromeTickSpacing?: number; // set when the Aerodrome leg is AERODROME_CL
   readonly usdcMid: bigint; // USDC out of the first leg
   readonly wethOut: bigint; // WETH out of the second leg
+}
+
+/** A readable name for one leg of a spread, including the pool it uses. */
+export function spreadVenueLabel(venue: SpreadVenue, quote: AtomicSpreadQuote): string {
+  if (venue === "UNISWAP") return `Uniswap V3 ${(quote.uniswapFee / 10_000).toFixed(2)}%`;
+  if (venue === "AERODROME_CL")
+    return `Aerodrome CL (tick spacing ${quote.aerodromeTickSpacing ?? "?"})`;
+  return "Aerodrome volatile";
 }
 
 export interface AtomicSpreadLoan extends AtomicSpreadQuote {
@@ -87,7 +99,12 @@ export interface AtomicSpreadLoan extends AtomicSpreadQuote {
 }
 
 type Quoter = Pick<PublicClient, "multicall">;
-interface ReadCall { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }
+interface ReadCall {
+  address: Address;
+  abi: Abi;
+  functionName: string;
+  args: readonly unknown[];
+}
 
 function quotedAmount(
   result: { status: string; result?: unknown } | undefined
@@ -190,8 +207,32 @@ export async function quoteAtomicSpread(
     functionName: "quoteExactInputSingle",
     args: [{ tokenIn: from, tokenOut: to, amountIn: amount, fee, sqrtPriceLimitX96: 0n }],
   });
+  const cl = venues.aerodromeCl;
+  const spacings = cl?.tickSpacings ?? [];
+  const clQuote = (from: Address, to: Address, amount: bigint, tickSpacing: number): ReadCall => ({
+    address: cl?.quoter ?? venues.aerodromeRouter,
+    abi: AERODROME_CL_QUOTER_ABI as Abi,
+    functionName: "quoteExactInputSingle",
+    args: [{ tokenIn: from, tokenOut: to, amountIn: amount, tickSpacing, sqrtPriceLimitX96: 0n }],
+  });
   const aeroOut = (r: { status: string; result?: unknown } | undefined) =>
     r?.status === "success" ? ((r.result as readonly bigint[]).at(-1) ?? 0n) : 0n;
+  /** Best Aerodrome pool from [volatile, ...each tick spacing] results. */
+  const bestAero = (
+    volatile: { status: string; result?: unknown } | undefined,
+    clResults: ReadonlyArray<{ status: string; result?: unknown } | undefined>
+  ): { venue: SpreadVenue; tickSpacing?: number; out: bigint } | null => {
+    let best: { venue: SpreadVenue; tickSpacing?: number; out: bigint } | null = null;
+    const v = aeroOut(volatile);
+    if (v > 0n) best = { venue: "AERODROME", out: v };
+    clResults.forEach((r, i) => {
+      const out = quotedAmount(r);
+      const tickSpacing = spacings[i];
+      if (out !== undefined && tickSpacing !== undefined && (!best || out > best.out))
+        best = { venue: "AERODROME_CL", tickSpacing, out };
+    });
+    return best;
+  };
   const bestTier = (rs: ReadonlyArray<{ status: string; result?: unknown } | undefined>) =>
     rs.reduce<{ fee: number; out: bigint } | null>((best, r, i) => {
       const out = quotedAmount(r);
@@ -203,44 +244,52 @@ export async function quoteAtomicSpread(
 
   try {
     // Leg 1 on each venue.
+    const tiers = ALL_TIERS.length;
     const first = await client.multicall({
       allowFailure: true,
       contracts: [
         ...ALL_TIERS.map((fee) => uni(weth, usdc, amountWeth, fee)),
         aero(weth, usdc, amountWeth),
+        ...spacings.map((ts) => clQuote(weth, usdc, amountWeth, ts)),
       ],
     });
-    const uniSell = bestTier(first.slice(0, ALL_TIERS.length));
-    const aeroSell = aeroOut(first[ALL_TIERS.length]);
-    if (!uniSell || aeroSell <= 0n) return null;
+    const uniSell = bestTier(first.slice(0, tiers));
+    const aeroSell = bestAero(first[tiers], first.slice(tiers + 1));
+    if (!uniSell || !aeroSell) return null;
 
     // Leg 2 on the other venue, sized by leg 1.
+    const uniLeg2In = spreadLeg2Input(uniSell.out);
     const second = await client.multicall({
       allowFailure: true,
       contracts: [
-        aero(usdc, weth, spreadLeg2Input(uniSell.out)),
-        ...ALL_TIERS.map((fee) => uni(usdc, weth, spreadLeg2Input(aeroSell), fee)),
+        aero(usdc, weth, uniLeg2In),
+        ...spacings.map((ts) => clQuote(usdc, weth, uniLeg2In, ts)),
+        ...ALL_TIERS.map((fee) => uni(usdc, weth, spreadLeg2Input(aeroSell.out), fee)),
       ],
     });
-    const viaUniThenAero = aeroOut(second[0]);
-    const uniBuy = bestTier(second.slice(1));
+    const aeroBuy = bestAero(second[0], second.slice(1, 1 + spacings.length));
+    const uniBuy = bestTier(second.slice(1 + spacings.length));
 
+    const tickSpacingOf = (pick: { tickSpacing?: number }) =>
+      pick.tickSpacing === undefined ? {} : { aerodromeTickSpacing: pick.tickSpacing };
     const candidates: AtomicSpreadQuote[] = [];
-    if (viaUniThenAero > 0n) {
+    if (aeroBuy) {
       candidates.push({
         sellVenue: "UNISWAP",
-        buyVenue: "AERODROME",
+        buyVenue: aeroBuy.venue,
         uniswapFee: uniSell.fee,
+        ...tickSpacingOf(aeroBuy),
         usdcMid: uniSell.out,
-        wethOut: viaUniThenAero,
+        wethOut: aeroBuy.out,
       });
     }
     if (uniBuy) {
       candidates.push({
-        sellVenue: "AERODROME",
+        sellVenue: aeroSell.venue,
         buyVenue: "UNISWAP",
         uniswapFee: uniBuy.fee,
-        usdcMid: aeroSell,
+        ...tickSpacingOf(aeroSell),
+        usdcMid: aeroSell.out,
         wethOut: uniBuy.out,
       });
     }
@@ -321,11 +370,48 @@ export function aerodromeStep(
   };
 }
 
+/** An Aerodrome Slipstream single-pool step paying `recipient`, reverting below `minimumOut`. */
+export function aerodromeClStep(
+  router: Address,
+  from: Address,
+  to: Address,
+  tickSpacing: number,
+  amountIn: bigint,
+  minimumOut: bigint,
+  recipient: Address,
+  deadline: bigint
+): SwapStep {
+  if (amountIn <= 0n || !Number.isInteger(tickSpacing) || tickSpacing <= 0)
+    throw new Error("Invalid Aerodrome CL step");
+  return {
+    target: router,
+    tokenIn: from,
+    amountIn,
+    callData: encodeFunctionData({
+      abi: AERODROME_CL_SWAP_ROUTER_ABI,
+      functionName: "exactInputSingle",
+      args: [
+        {
+          tokenIn: from,
+          tokenOut: to,
+          tickSpacing,
+          recipient,
+          deadline,
+          amountIn,
+          amountOutMinimum: minimumOut,
+          sqrtPriceLimitX96: 0n,
+        },
+      ],
+    }),
+  };
+}
+
 // Leg 2 spends slightly less than leg 1 was quoted to return, so a tiny adverse move between quote
 // and inclusion does not revert the whole route. The unspent USDC stays in the router (admin can
 // rescueTokens); leg 1's minimum guarantees leg 2 always has its input.
 export const SPREAD_LEG2_BUFFER_BPS = 5n;
-const spreadLeg2Input = (usdcMid: bigint) => (usdcMid * (10_000n - SPREAD_LEG2_BUFFER_BPS)) / 10_000n;
+const spreadLeg2Input = (usdcMid: bigint) =>
+  (usdcMid * (10_000n - SPREAD_LEG2_BUFFER_BPS)) / 10_000n;
 
 /** The two steps of an atomic spread, with the router (`self`) receiving every leg. */
 export function atomicSpreadSteps(
@@ -338,6 +424,20 @@ export function atomicSpreadSteps(
 ): SwapStep[] {
   const { weth, usdc } = venues;
   const leg2In = spreadLeg2Input(quote.usdcMid);
+  const clLeg = (from: Address, to: Address, amountIn: bigint, minimumOut: bigint): SwapStep => {
+    if (!venues.aerodromeCl || quote.aerodromeTickSpacing === undefined)
+      throw new Error("Aerodrome CL leg needs the CL router and the quoted tick spacing");
+    return aerodromeClStep(
+      venues.aerodromeCl.router,
+      from,
+      to,
+      quote.aerodromeTickSpacing,
+      amountIn,
+      minimumOut,
+      self,
+      deadline
+    );
+  };
   const leg =
     (venue: SpreadVenue) =>
     (from: Address, to: Address, amountIn: bigint, minimumOut: bigint): SwapStep =>
@@ -350,7 +450,9 @@ export function atomicSpreadSteps(
             minimumOut,
             self
           )
-        : aerodromeStep(venues, from, to, amountIn, minimumOut, self, deadline);
+        : venue === "AERODROME_CL"
+          ? clLeg(from, to, amountIn, minimumOut)
+          : aerodromeStep(venues, from, to, amountIn, minimumOut, self, deadline);
   return [
     leg(quote.sellVenue)(weth, usdc, amountWeth, leg2In),
     leg(quote.buyVenue)(usdc, weth, leg2In, minimumWethOut),

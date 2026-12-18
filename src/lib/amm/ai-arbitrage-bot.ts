@@ -11,9 +11,8 @@
 
 import { formatUnits, type Hex } from "viem";
 
+import { type AtomicSpreadLoan, spreadVenueLabel } from "./flash-routes";
 import { ShaggyDoggQuantAiEngine } from "./quant-ai-engine";
-
-import type { AtomicSpreadLoan } from "./flash-routes";
 
 // Uniswap V3 SwapRouter02 on Base: the router the live triangular and Uniswap spread handlers use.
 const UNISWAP_V3_SWAP_ROUTER_02 = "0x2626664c2603336E57B271c5C0b26F421741e481";
@@ -287,7 +286,7 @@ export class AiArbitrageBotEngine {
           ethUsd
         ),
         market.gasCostUsd?.crossDex ?? 0.08,
-        `Cross-DEX sell on ${quote.sellVenue}, buy on ${quote.buyVenue}`
+        `Cross-DEX sell on ${spreadVenueLabel(quote.sellVenue, quote)}, buy on ${spreadVenueLabel(quote.buyVenue, quote)}`
       );
     } else if (config.strategies.crossDex && market.crossDexQuote === undefined) {
       try {

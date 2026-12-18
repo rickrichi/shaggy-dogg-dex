@@ -70,6 +70,12 @@ export interface BotQuoteVenues {
   readonly uniswapV3Router: Address;
   readonly aerodromeRouter: Address;
   readonly aerodromeFactory: Address;
+  /** Aerodrome Slipstream (concentrated liquidity). When set, atomic spreads also price these pools. */
+  readonly aerodromeCl?: {
+    readonly quoter: Address;
+    readonly router: Address;
+    readonly tickSpacings: readonly number[];
+  };
   readonly weth: Address;
   readonly usdc: Address;
   readonly candidates: readonly TriangularCandidate[];

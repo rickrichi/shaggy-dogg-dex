@@ -626,6 +626,67 @@ export type WETHEventName = AbiEventNames<WETHABI>;
 /**
  * Uniswap V3 QuoterV2 ABI (Base Mainnet canonical concentrated liquidity quoter)
  */
+/**
+ * Aerodrome Slipstream (concentrated liquidity) QuoterV2 on Base. Pools are keyed by tick spacing,
+ * not fee; layout checked against live quotes from 0x254cF9E1E6e233aa1AC962CB9B05b2cfeAaE15b0.
+ */
+export const AERODROME_CL_QUOTER_ABI = [
+  {
+    type: "function",
+    name: "quoteExactInputSingle",
+    stateMutability: "nonpayable",
+    inputs: [
+      {
+        name: "params",
+        type: "tuple",
+        components: [
+          { name: "tokenIn", type: "address" },
+          { name: "tokenOut", type: "address" },
+          { name: "amountIn", type: "uint256" },
+          { name: "tickSpacing", type: "int24" },
+          { name: "sqrtPriceLimitX96", type: "uint160" },
+        ],
+      },
+    ],
+    outputs: [
+      { name: "amountOut", type: "uint256" },
+      { name: "sqrtPriceX96After", type: "uint160" },
+      { name: "initializedTicksCrossed", type: "uint32" },
+      { name: "gasEstimate", type: "uint256" },
+    ],
+  },
+] as const satisfies Abi;
+
+/**
+ * Aerodrome Slipstream SwapRouter on Base. Selector 0xa026383e
+ * (exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160))) is present in
+ * the deployed code at 0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5.
+ */
+export const AERODROME_CL_SWAP_ROUTER_ABI = [
+  {
+    type: "function",
+    name: "exactInputSingle",
+    stateMutability: "payable",
+    inputs: [
+      {
+        name: "params",
+        type: "tuple",
+        components: [
+          { name: "tokenIn", type: "address" },
+          { name: "tokenOut", type: "address" },
+          { name: "tickSpacing", type: "int24" },
+          { name: "recipient", type: "address" },
+          { name: "deadline", type: "uint256" },
+          { name: "amountIn", type: "uint256" },
+          { name: "amountOutMinimum", type: "uint256" },
+          { name: "sqrtPriceLimitX96", type: "uint160" },
+        ],
+      },
+    ],
+    outputs: [{ name: "amountOut", type: "uint256" }],
+  },
+] as const satisfies Abi;
+
 export const UNISWAP_V3_QUOTER_V2_ABI = [
   {
     type: "function",

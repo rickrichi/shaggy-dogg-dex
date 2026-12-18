@@ -15,7 +15,11 @@ import { UNISWAP_V3_QUOTER_V2_ABI } from "@/config/abis";
  */
 export const MEASURED_GAS_UNITS = {
   triangular: 453_000n, // SwapRouter02 multicall: 3-hop V3 exactInput + refundETH
-  crossDex: 560_000n, // flash-borrowed WETH, two swaps (V3 + Aerodrome), repay
+  // flash-borrowed WETH, two swaps (V3 + Aerodrome), repay. eth_estimateGas through the deployed
+  // router on Base, 2026-12-18: 582-640k when one leg is an Aerodrome CL pool; 593k-768k with the
+  // volatile pool (768k when the Uniswap leg used the 0.01% tier). Screening only: the fee check
+  // before signing estimates the actual route.
+  crossDex: 640_000n,
   flashLoan: 1_262_000n, // flash-borrowed asset, 3-hop V3 cycle, repay
 } as const;
 
@@ -37,7 +41,7 @@ export function baseProfitBudget(asset: "USDC" | "WETH", targetUsd: number, ethU
   const ceil = (a: bigint, b: bigint) => (a + b - 1n) / b;
   return {
     target: asset === "USDC" ? usdMicros : ceil(usdMicros * oneWeth, usdcPerWeth),
-    feeInAsset: (wei: bigint) => asset === "USDC" ? ceil(wei * usdcPerWeth, oneWeth) : wei,
+    feeInAsset: (wei: bigint) => (asset === "USDC" ? ceil(wei * usdcPerWeth, oneWeth) : wei),
   };
 }
 
