@@ -187,7 +187,7 @@ export function flashTriangleTokens(
 
 /**
  * Both directions of the WETH/USDC spread for `amountWeth` (wei): sell on one venue, buy back on the
- * other. Returns the direction that ends with more WETH, or null if either venue cannot quote.
+ * other. Returns the direction that ends with more WETH, or null when neither complete direction can quote.
  */
 export async function quoteAtomicSpread(
   client: Quoter,
@@ -255,25 +255,29 @@ export async function quoteAtomicSpread(
     });
     const uniSell = bestTier(first.slice(0, tiers));
     const aeroSell = bestAero(first[tiers], first.slice(tiers + 1));
-    if (!uniSell || !aeroSell) return null;
+    if (!uniSell && !aeroSell) return null;
 
     // Leg 2 on the other venue, sized by leg 1.
-    const uniLeg2In = spreadLeg2Input(uniSell.out);
+    const uniLeg2In = uniSell ? spreadLeg2Input(uniSell.out) : 0n;
+    const aeroBuyCalls = uniSell
+      ? [aero(usdc, weth, uniLeg2In), ...spacings.map((ts) => clQuote(usdc, weth, uniLeg2In, ts))]
+      : [];
     const second = await client.multicall({
       allowFailure: true,
       contracts: [
-        aero(usdc, weth, uniLeg2In),
-        ...spacings.map((ts) => clQuote(usdc, weth, uniLeg2In, ts)),
-        ...ALL_TIERS.map((fee) => uni(usdc, weth, spreadLeg2Input(aeroSell.out), fee)),
+        ...aeroBuyCalls,
+        ...(aeroSell
+          ? ALL_TIERS.map((fee) => uni(usdc, weth, spreadLeg2Input(aeroSell.out), fee))
+          : []),
       ],
     });
-    const aeroBuy = bestAero(second[0], second.slice(1, 1 + spacings.length));
-    const uniBuy = bestTier(second.slice(1 + spacings.length));
+    const aeroBuy = uniSell ? bestAero(second[0], second.slice(1, aeroBuyCalls.length)) : null;
+    const uniBuy = aeroSell ? bestTier(second.slice(aeroBuyCalls.length)) : null;
 
     const tickSpacingOf = (pick: { tickSpacing?: number }) =>
       pick.tickSpacing === undefined ? {} : { aerodromeTickSpacing: pick.tickSpacing };
     const candidates: AtomicSpreadQuote[] = [];
-    if (aeroBuy) {
+    if (uniSell && aeroBuy) {
       candidates.push({
         sellVenue: "UNISWAP",
         buyVenue: aeroBuy.venue,
@@ -283,7 +287,7 @@ export async function quoteAtomicSpread(
         wethOut: aeroBuy.out,
       });
     }
-    if (uniBuy) {
+    if (aeroSell && uniBuy) {
       candidates.push({
         sellVenue: aeroSell.venue,
         buyVenue: "UNISWAP",

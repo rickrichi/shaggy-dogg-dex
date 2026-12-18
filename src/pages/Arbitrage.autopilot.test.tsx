@@ -7,7 +7,7 @@ import { AppRouter } from "@/components/AppRouter";
 
 import Arbitrage from "./Arbitrage";
 
-const feed = vi.hoisted(() => ({ snapshot: null as unknown }));
+const feed = vi.hoisted(() => ({ snapshot: null as unknown, blockBase: false }));
 
 vi.mock("wagmi", () => ({
   useAccount: () => ({ address: undefined, isConnected: false, chainId: 8453 }),
@@ -37,6 +37,7 @@ vi.mock("@/lib/amm/bot-market-snapshot", async (original) => ({
 vi.mock("@/lib/amm/profitability-forensics", async (original) => ({
   ...(await original<typeof import("@/lib/amm/profitability-forensics")>()),
   fetchForensicScanContext: async () => {
+    if (feed.blockBase) return new Promise(() => {});
     throw new Error("Auto-pilot test does not access live RPC.");
   },
 }));
@@ -73,6 +74,7 @@ function showAutopilot() {
 
 beforeEach(() => {
   feed.snapshot = null;
+  feed.blockBase = false;
   window.scrollTo = vi.fn();
   stored = {};
   vi.stubGlobal("localStorage", {
@@ -185,6 +187,61 @@ describe("spot matrix terminal channel", () => {
       )
     ).toBeInTheDocument();
     expect(screen.queryByText(/OPPORTUNITY QUALIFIED/)).toBeNull();
+  });
+
+  it("clears a previous qualified banner when the next estimate no longer qualifies", async () => {
+    feed.snapshot = {
+      type: "snapshot",
+      ts: Date.now(),
+      seq: 1,
+      notional: 1000,
+      venues: [],
+      opportunities: [opp("BTC/USD", 100)],
+    };
+    showAutopilot();
+    expect(await screen.findByText(/100-PAIR SIGNAL: BTC\/USD/)).toBeInTheDocument();
+    feed.snapshot = {
+      type: "snapshot",
+      ts: Date.now(),
+      seq: 2,
+      notional: 1000,
+      venues: [],
+      opportunities: [opp("BTC/USD", -20)],
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Pair Matrix" }));
+    await waitFor(() => expect(screen.queryByText(/100-PAIR SIGNAL:/)).toBeNull(), {
+      timeout: 4500,
+    });
+  });
+  it("qualifies fresh exchange data even while the Base scan is still waiting", async () => {
+    feed.blockBase = true;
+    showAutopilot();
+    feed.snapshot = {
+      type: "snapshot",
+      ts: Date.now(),
+      seq: 2,
+      notional: 1000,
+      venues: [],
+      opportunities: [opp("BTC/USD", 100)],
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Pair Matrix" }));
+    expect(
+      await screen.findByText(/100-PAIR SIGNAL: BTC\/USD/, {}, { timeout: 4500 })
+    ).toBeInTheDocument();
+  });
+  it("reports stale exchange snapshots without qualifying their cached positive rows", async () => {
+    feed.snapshot = {
+      type: "snapshot",
+      ts: Date.now() - 20000,
+      seq: 1,
+      notional: 1000,
+      venues: [],
+      opportunities: [opp("BTC/USD", 100)],
+    };
+    showAutopilot();
+    fireEvent.click(screen.getByRole("button", { name: "Pair Matrix" }));
+    expect(await screen.findByText(/Exchange snapshot is stale/)).toBeInTheDocument();
+    expect(screen.queryByText(/100-PAIR SIGNAL:/)).toBeNull();
   });
 
   it("says the feed is still connecting when there is no snapshot", async () => {

@@ -267,6 +267,37 @@ describe("atomic spread through Aerodrome CL pools", () => {
     ),
   });
 
+  it("keeps a complete Uniswap to CL route when Aerodrome cannot quote the opposite first leg", async () => {
+    const client = pricing({
+      uniSell: { 500: parseUnits("2000", 6) },
+      uniBuy: {},
+      volSell: 0n,
+      volBuy: 0n,
+      clSell: {},
+      clBuy: { 100: parseEther("1.01") },
+    });
+    expect(await quoteAtomicSpread(asQuoter(client), VCL, amount)).toMatchObject({
+      sellVenue: "UNISWAP",
+      buyVenue: "AERODROME_CL",
+      wethOut: parseEther("1.01"),
+    });
+  });
+  it("keeps a complete CL to Uniswap route when Uniswap cannot sell first", async () => {
+    const client = pricing({
+      uniSell: {},
+      uniBuy: { 500: parseEther("1.02") },
+      volSell: 0n,
+      volBuy: 0n,
+      clSell: { 100: parseUnits("2000", 6) },
+      clBuy: {},
+    });
+    expect(await quoteAtomicSpread(asQuoter(client), VCL, amount)).toMatchObject({
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      wethOut: parseEther("1.02"),
+    });
+  });
+
   it("asks the CL quoter for every tick spacing on both legs", async () => {
     const client = pricing({
       uniSell: { 500: parseUnits("2390", 6) },

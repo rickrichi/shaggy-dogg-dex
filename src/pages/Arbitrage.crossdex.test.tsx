@@ -12,6 +12,33 @@ import type { AtomicSpreadLoan } from "@/lib/amm/flash-routes";
 
 const liveAtomicSpread = vi.fn<() => Promise<AtomicSpreadLoan | null>>();
 
+vi.mock("viem", async (original) => {
+  const actual = await original<typeof import("viem")>();
+  return {
+    ...actual,
+    createPublicClient: (options: Parameters<typeof actual.createPublicClient>[0]) => ({
+      ...actual.createPublicClient(options),
+      getBlock: async () => ({
+        number: 123n,
+        hash: `0x${"11".repeat(32)}`,
+        timestamp: BigInt(Math.floor(Date.now() / 1000)),
+      }),
+    }),
+  };
+});
+vi.mock("@/lib/amm/profitability-forensics", async (original) => ({
+  ...(await original<typeof import("@/lib/amm/profitability-forensics")>()),
+  fetchForensicScanContext: async () => ({
+    client: { multicall: async () => [], readContract: async () => 5n },
+    blockNumber: 123n,
+    blockHash: `0x${"11".repeat(32)}`,
+    blockTimestamp: BigInt(Math.floor(Date.now() / 1000)),
+    ethUsd: 2000,
+    usdcUsd: 1,
+    gasPriceWei: 6000000n,
+  }),
+}));
+
 vi.mock("wagmi", () => ({
   useAccount: () => ({ address: undefined, isConnected: false, chainId: 8453 }),
   useSwitchChain: () => ({}),
@@ -101,4 +128,22 @@ describe("Cross-DEX tab atomic route", () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(liveAtomicSpread).not.toHaveBeenCalled();
   });
+});
+
+it("evaluates a valid Cross-DEX quote when triangular quotes are unavailable", async () => {
+  liveAtomicSpread.mockResolvedValue({
+    sellVenue: "AERODROME_CL",
+    buyVenue: "UNISWAP",
+    uniswapFee: 500,
+    aerodromeTickSpacing: 100,
+    usdcMid: 2000000000n,
+    wethOut: parseEther("1.02"),
+    principal: parseEther("1"),
+    premium: parseEther("0.0005"),
+  });
+  showTab("autopilot");
+  expect(
+    await screen.findByText(/OPPORTUNITY QUALIFIED:.*Cross-DEX sell on Aerodrome CL/)
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/No live Uniswap V3 \/ Aerodrome quote this tick/)).toBeNull();
 });

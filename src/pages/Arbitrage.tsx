@@ -56,11 +56,7 @@ import {
 
 import { CeDeFiStudio } from "@/components/arbitrage/CeDeFiStudio";
 import { LiveDeskTab } from "@/components/arbitrage/LiveDeskTab";
-import {
-  type MatrixPair,
-  PAIR_MATRIX_DATA,
-  PairMatrix100,
-} from "@/components/arbitrage/PairMatrix100";
+import { PAIR_MATRIX_DATA, PairMatrix100 } from "@/components/arbitrage/PairMatrix100";
 import { ProfitabilityForensicsPanel } from "@/components/arbitrage/ProfitabilityForensicsPanel";
 import { LaunchpadNav } from "@/components/launchpad/LaunchpadNav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -131,6 +127,7 @@ import {
 } from "@/lib/amm/profitability-forensics";
 import { ShaggyDoggQuantAiEngine } from "@/lib/amm/quant-ai-engine";
 import { routeSwapCall } from "@/lib/amm/smart-routing";
+import { screenSpotMatrix } from "@/lib/amm/spot-matrix-screen";
 import { createBaseReadTransport } from "@/lib/base-rpc";
 import { LAUNCHPAD_ARTIFACTS } from "@/lib/launchpad/artifacts";
 
@@ -1623,8 +1620,13 @@ export default function Arbitrage() {
       const toastId = toast.loading("Pricing atomic Uniswap V3 / Aerodrome spread...");
       try {
         const amount = parseEther(units.toString());
-        const quote = await liveAtomicSpread(
+        const context = await fetchForensicScanContext(
           BASE_QUOTE_CLIENT,
+          BASE_AAVE_POOL,
+          BOT_QUOTE_VENUES
+        );
+        const quote = await liveAtomicSpread(
+          context.client,
           BOT_QUOTE_VENUES,
           BASE_AAVE_POOL,
           amount
@@ -1646,7 +1648,7 @@ export default function Arbitrage() {
         const edge = quote.wethOut - owed;
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
         const router = customBorrowerAddress as Address;
-        const ethUsd = Number(formatUnits(quote.usdcMid, 6)) / units;
+        const ethUsd = context.ethUsd;
         const args = await feeCheckedFlashArgs(
           { asset: BASE_ASSETS.WETH.address, principal: amount, owed, edge, recipient: address },
           baseProfitBudget("WETH", minNetProfitTarget, ethUsd),
@@ -1672,6 +1674,17 @@ export default function Arbitrage() {
           return;
         }
 
+        const canonical = await BASE_QUOTE_CLIENT.getBlock({ blockNumber: context.blockNumber });
+        if (
+          canonical.hash !== context.blockHash ||
+          Date.now() / 1000 - Number(context.blockTimestamp) > 30
+        ) {
+          addTerminalLog(
+            "warn",
+            "[HELD] Atomic spread quote block changed or became stale; rescan required."
+          );
+          return;
+        }
         let request;
         try {
           ({ request } = await (publicClient ?? BASE_QUOTE_CLIENT).simulateContract({
@@ -1813,7 +1826,13 @@ export default function Arbitrage() {
     let tickInFlight = false;
 
     const runScanTick = async () => {
-      if (tickInFlight) return; // previous tick still waiting on quotes
+      if (cancelled) return;
+      try {
+        matrixSweep(botParamsRef.current);
+      } catch {
+        setTopQualified100Pair(null);
+      }
+      if (tickInFlight) return; // Base quotes may be slow; matrix screening above still runs.
       tickInFlight = true;
       try {
         await scanTick();
@@ -1835,31 +1854,23 @@ export default function Arbitrage() {
       // SPOT MATRIX SWEEP: live exchange spreads from the hosted read-only feed
       // ──────────────────────────────────────────────────────────────────────
       if (params.strategy100PairMatrix) {
+        const result = screenSpotMatrix(
+          params.cefiStream?.snapshot,
+          PAIR_MATRIX_DATA,
+          params.minNetProfitTarget
+        );
         const liveOpps = params.cefiStream?.snapshot?.opportunities ?? [];
-        let matchedOpp: {
-          pair: MatrixPair;
-          buyExchange: string;
-          sellExchange: string;
-          netBps: number;
-          netProfitUsd: number;
-        } | null = null;
-
-        // Check if any real-time CCXT opportunities match the 100-pair matrix
-        for (const opp of liveOpps) {
-          const matrixMatch = PAIR_MATRIX_DATA.find((p) => p.symbol === opp.symbol);
-          if (!matrixMatch || matrixMatch.quoteAsset !== "USD") continue; // USD profit targets require a USD quote.
-          const hurdleBps = parseFloat(matrixMatch.minNetEdgePct) * 100;
-          if (opp.netBps >= hurdleBps) {
-            matchedOpp = {
-              pair: matrixMatch,
-              buyExchange: opp.buyExchange,
-              sellExchange: opp.sellExchange,
-              netBps: opp.netBps,
-              netProfitUsd: opp.netPnlQuote,
-            };
-            break;
-          }
-        }
+        const match = result.qualified;
+        const matchedOpp = match
+          ? {
+              pair: match.pair,
+              buyExchange: match.opp.buyExchange,
+              sellExchange: match.opp.sellExchange,
+              netBps: match.opp.netBps,
+              netProfitUsd: match.opp.netPnlQuote,
+            }
+          : null;
+        if (!matchedOpp) setTopQualified100Pair(null);
 
         // No synthetic opportunities: wait for actual exchange books.
 
@@ -1923,44 +1934,33 @@ export default function Arbitrage() {
           if (now - lastMatrixSummaryTimeRef.current >= MATRIX_SUMMARY_INTERVAL_MS) {
             lastMatrixSummaryTimeRef.current = now;
             const exchanges = liveExchangeLabels(params.cefiStream?.venues ?? []);
-            if (!params.cefiStream?.snapshot) {
+            if (result.status !== "fresh") {
               addTerminalLog(
                 "info",
-                "🔍 [SPOT MATRIX] Exchange feed connecting; no order books yet. Nothing to scan."
+                result.status === "stale"
+                  ? "🔍 [SPOT MATRIX] Exchange snapshot is stale; waiting for fresh books. No signal qualified."
+                  : "🔍 [SPOT MATRIX] Exchange feed connecting; no order books yet. Nothing to scan."
               );
             } else {
-              const usdCandidates = liveOpps
-                .map((opp) => ({
-                  opp,
-                  pair: PAIR_MATRIX_DATA.find((p) => p.symbol === opp.symbol),
-                }))
-                .filter(
-                  (c): c is { opp: (typeof liveOpps)[number]; pair: MatrixPair } =>
-                    c.pair?.quoteAsset === "USD"
-                )
-                .sort((a, b) => b.opp.netBps - a.opp.netBps);
-              const best = usdCandidates[0];
+              const best = result.best;
               addTerminalLog(
                 "info",
                 best
-                  ? `🔍 [SPOT MATRIX] ${liveOpps.length} spreads across ${exchanges.join(", ") || "the exchange feed"} | Best USD-quoted: ${best.pair.symbol} ${best.opp.buyExchange.toUpperCase()} ➔ ${best.opp.sellExchange.toUpperCase()} ${(best.opp.netBps / 100).toFixed(2)}% net after fees (hurdle ${best.pair.minNetEdgePct}) | Nothing qualified; no alert.`
-                  : `🔍 [SPOT MATRIX] ${liveOpps.length} spreads across ${exchanges.join(", ") || "the exchange feed"} | None on a USD-quoted matrix pair this scan | Nothing qualified; no alert.`
+                  ? `🔍 [SPOT MATRIX] ${liveOpps.length} spreads across ${exchanges.join(", ") || "the exchange feed"} | Best USD-quoted: ${best.pair.symbol} ${best.opp.buyExchange.toUpperCase()} ➔ ${best.opp.sellExchange.toUpperCase()} ${(best.opp.netBps / 100).toFixed(2)}% net after fees (hurdle ${best.pair.minNetEdgePct}) | Nothing qualified; no alert. Fresh fully filled USD routes: ${result.eligible}; minimum net USD ${params.minNetProfitTarget.toFixed(2)}.`
+                  : `🔍 [SPOT MATRIX] ${liveOpps.length} spreads across ${exchanges.join(", ") || "the exchange feed"} | None fresh and fully filled on a USD-quoted matrix pair this scan | Nothing qualified; no alert. Fresh fully filled USD routes: ${result.eligible}; minimum net USD ${params.minNetProfitTarget.toFixed(2)}.`
               );
             }
           }
         }
-      }
+      } else setTopQualified100Pair(null);
     };
 
     const scanTick = async () => {
       const params = botParamsRef.current;
       setBotStats((prev) => ({ ...prev, scansCount: prev.scansCount + 1 }));
-      try {
-        matrixSweep(params);
-      } catch {
-        // a malformed feed row must not stop the Base scan
-      }
 
+      if (!params.strategyTriangular && !params.strategyCrossDex && !params.strategyFlashLoan)
+        return;
       const context = await fetchForensicScanContext(
         BASE_QUOTE_CLIENT,
         BASE_AAVE_POOL,
@@ -1971,7 +1971,11 @@ export default function Arbitrage() {
       // Ranking, path quotes, intermediate outputs, oracle and flash premium share one block.
       const assetConfig = BASE_ASSETS[params.flashBorrowAsset as keyof typeof BASE_ASSETS];
       const [live, crossDexQuote, preview] = await Promise.all([
-        fetchLiveBotQuotes(context.client, BOT_QUOTE_VENUES, params.triInitialWeth),
+        params.strategyTriangular
+          ? fetchLiveBotQuotes(context.client, BOT_QUOTE_VENUES, params.triInitialWeth).catch(
+              () => null
+            )
+          : null,
         params.strategyCrossDex &&
         Number.isFinite(params.triInitialWeth) &&
         params.triInitialWeth > 0
@@ -1997,7 +2001,7 @@ export default function Arbitrage() {
       ]);
       if (cancelled) return;
 
-      if (!live) {
+      if (!live && !crossDexQuote && preview?.kind !== "route") {
         addTerminalLog(
           "warn",
           `⏸ [BLOCK #${currentBlock}] No live Uniswap V3 / Aerodrome quote this tick: AMM strategies skipped, nothing dispatched.`
@@ -2008,7 +2012,7 @@ export default function Arbitrage() {
           maxSlippageBps: Math.round(params.maxSlippageCap * 100),
           maxGasCeilingGwei: params.maxGasCeiling,
           strategies: {
-            triangular: params.strategyTriangular,
+            triangular: params.strategyTriangular && !!live,
             crossDex: params.strategyCrossDex,
             flashLoan: params.strategyFlashLoan,
           },
@@ -2022,18 +2026,26 @@ export default function Arbitrage() {
         const marketSnapshot: MarketSnapshot = {
           valuationEthUsd: context.ethUsd,
           usdcUsd: context.usdcUsd,
-          triangularQuote: {
-            principal: live.intermediateAmounts[0],
-            amountOut: live.triangularTerminalWei,
-          },
-          wethUsdcPrice: live.wethUsdcPrice,
-          usdcMidRate: live.usdcMidRate,
-          midWethRate: live.midWethRate,
-          midSymbol: live.midAsset.symbol,
-          uniswapEthPrice: live.uniswapEthPrice,
-          aerodromeEthPrice: live.aerodromeEthPrice,
-          aerodromeFeeRate: live.aerodromeFeeRate,
-          uniswapFeeRate: live.uniswapFeeRate,
+          ...(live
+            ? {
+                triangularQuote: {
+                  principal: live.intermediateAmounts[0],
+                  amountOut: live.triangularTerminalWei,
+                },
+              }
+            : {}),
+          wethUsdcPrice: live?.wethUsdcPrice ?? 0,
+          usdcMidRate: live?.usdcMidRate ?? 0,
+          midWethRate: live?.midWethRate ?? 0,
+          ...(live
+            ? {
+                midSymbol: live.midAsset.symbol,
+                aerodromeFeeRate: live.aerodromeFeeRate,
+                uniswapFeeRate: live.uniswapFeeRate,
+              }
+            : {}),
+          uniswapEthPrice: live?.uniswapEthPrice ?? 0,
+          aerodromeEthPrice: live?.aerodromeEthPrice ?? 0,
           triangularFeesIncluded: true,
           crossDexQuote,
           flashQuote:
@@ -2059,15 +2071,6 @@ export default function Arbitrage() {
           marketSnapshot
         );
 
-        const triangularEvaluation = AiArbitrageBotEngine.evaluateMarketOpportunity(
-          {
-            ...botConfig,
-            strategies: { triangular: true, crossDex: false, flashLoan: false },
-          },
-          marketSnapshot
-        );
-        const pools = await forensicPoolAddresses(context.client, live);
-        if (cancelled) return;
         const canonical = await BASE_QUOTE_CLIENT.getBlock({ blockNumber: context.blockNumber });
         if (
           canonical.hash !== context.blockHash ||
@@ -2080,28 +2083,41 @@ export default function Arbitrage() {
           return;
         }
 
-        const report = buildProfitabilityReport(
-          live,
-          context,
-          BOT_QUOTE_VENUES,
-          triangularEvaluation.breakdown?.netProfitUsd ?? null,
-          params.minNetProfitTarget,
-          Math.round(params.maxSlippageCap * 100),
-          pools,
-          {
-            qualified: params.strategyTriangular && triangularEvaluation.qualified,
-            reason: triangularEvaluation.disqualificationReason ?? triangularEvaluation.summary,
-          }
-        );
-        setForensicReports((previous) => [report, ...previous].slice(0, 50));
-        addTerminalLog(
-          "info",
-          `[FORENSICS #${currentBlock}] ${report.coverage.candidatesScreened} candidates screened; ${report.coverage.fullyQuotedCandidates.join(", ")} shortlisted; ${report.coverage.feeTierPathsAttempted} fee-tier paths (${report.coverage.usablePaths} usable). Selected ${report.route}.`
-        );
-        addTerminalLog(
-          "info",
-          `[TRIANGULAR P&L #${currentBlock}] Swap delta after pool fees/impact: $${report.grossProfitAfterPoolFeesUsd.toFixed(4)} | Buffered L2 gas: $${report.gas.l2ScreeningUsd.toFixed(4)} | Net after known costs: $${report.estimatedNetAfterKnownCostsUsd.toFixed(4)} | L1/operator fees: unknown | Full execution simulation: not run. Accounting ${report.accountingConsistent === null ? "not compared" : report.accountingConsistent ? "matches" : "MISMATCH"}.`
-        );
+        let report: ReturnType<typeof buildProfitabilityReport> | null = null;
+        if (live) {
+          const triangularEvaluation = AiArbitrageBotEngine.evaluateMarketOpportunity(
+            {
+              ...botConfig,
+              strategies: { triangular: true, crossDex: false, flashLoan: false },
+            },
+            marketSnapshot
+          );
+          const pools = await forensicPoolAddresses(context.client, live);
+          if (cancelled) return;
+          report = buildProfitabilityReport(
+            live,
+            context,
+            BOT_QUOTE_VENUES,
+            triangularEvaluation.breakdown?.netProfitUsd ?? null,
+            params.minNetProfitTarget,
+            Math.round(params.maxSlippageCap * 100),
+            pools,
+            {
+              qualified: params.strategyTriangular && triangularEvaluation.qualified,
+              reason: triangularEvaluation.disqualificationReason ?? triangularEvaluation.summary,
+            }
+          );
+          const capturedReport = report;
+          setForensicReports((previous) => [capturedReport, ...previous].slice(0, 50));
+          addTerminalLog(
+            "info",
+            `[FORENSICS #${currentBlock}] ${report.coverage.candidatesScreened} candidates screened; ${report.coverage.fullyQuotedCandidates.join(", ")} shortlisted; ${report.coverage.feeTierPathsAttempted} fee-tier paths (${report.coverage.usablePaths} usable). Selected ${report.route}.`
+          );
+          addTerminalLog(
+            "info",
+            `[TRIANGULAR P&L #${currentBlock}] Swap delta after pool fees/impact: $${report.grossProfitAfterPoolFeesUsd.toFixed(4)} | Buffered L2 gas: $${report.gas.l2ScreeningUsd.toFixed(4)} | Net after known costs: $${report.estimatedNetAfterKnownCostsUsd.toFixed(4)} | L1/operator fees: unknown | Full execution simulation: not run. Accounting ${report.accountingConsistent === null ? "not compared" : report.accountingConsistent ? "matches" : "MISMATCH"}.`
+          );
+        }
         if (crossDexQuote) {
           const owed = crossDexQuote.principal + crossDexQuote.premium;
           const net = crossDexQuote.wethOut - owed;
@@ -2110,7 +2126,7 @@ export default function Arbitrage() {
             `[CROSS-DEX #${currentBlock}] Best pools: sell on ${spreadVenueLabel(crossDexQuote.sellVenue, crossDexQuote)}, buy on ${spreadVenueLabel(crossDexQuote.buyVenue, crossDexQuote)} | ${formatEther(crossDexQuote.wethOut)} WETH back vs ${formatEther(owed)} owed (${net >= 0n ? "+" : ""}${formatEther(net)} WETH before gas).`
           );
         }
-        if (evalResult.strategy === "TRIANGULAR" && report.accountingConsistent === false) {
+        if (evalResult.strategy === "TRIANGULAR" && report?.accountingConsistent === false) {
           addTerminalLog(
             "danger",
             "[ACCOUNTING HELD] Independent output-minus-input calculation differs from engine; no dispatch."
@@ -2173,10 +2189,12 @@ export default function Arbitrage() {
               `[AUTO-DISPATCH] Checking ${evalResult.strategy} for wallet submission on Base.`
             );
             let submitted: Address | undefined;
-            if (evalResult.strategy === "TRIANGULAR") {
+            if (evalResult.strategy === "TRIANGULAR" && live) {
               submitted = await params.handleExecuteLiveTriangular(live);
-            } else if (evalResult.strategy === "CROSS_DEX") {
-              submitted = await params.handleExecuteAtomicSpread(live.tradeWeth);
+            } else if (evalResult.strategy === "CROSS_DEX" && crossDexQuote) {
+              submitted = await params.handleExecuteAtomicSpread(
+                Number(formatEther(crossDexQuote.principal))
+              );
             } else if (evalResult.strategy === "FLASH_LOAN") {
               submitted = await params.handleExecuteLiveFlashLoan();
             }
@@ -2218,6 +2236,7 @@ export default function Arbitrage() {
     return () => {
       cancelled = true;
       clearInterval(interval);
+      setTopQualified100Pair(null);
     };
   }, [isBotRunning, addTerminalLog]);
 
