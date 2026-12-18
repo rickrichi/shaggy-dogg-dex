@@ -414,7 +414,7 @@ export function aerodromeClStep(
 // and inclusion does not revert the whole route. The unspent USDC stays in the router (admin can
 // rescueTokens); leg 1's minimum guarantees leg 2 always has its input.
 export const SPREAD_LEG2_BUFFER_BPS = 5n;
-const spreadLeg2Input = (usdcMid: bigint) =>
+export const spreadLeg2Input = (usdcMid: bigint) =>
   (usdcMid * (10_000n - SPREAD_LEG2_BUFFER_BPS)) / 10_000n;
 
 /** The two steps of an atomic spread, with the router (`self`) receiving every leg. */

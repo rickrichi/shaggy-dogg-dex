@@ -1,10 +1,11 @@
 import { Route, Routes } from "react-router-dom";
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { parseEther } from "viem";
+import { decodeFunctionData, parseEther } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppRouter } from "@/components/AppRouter";
+import { AERODROME_CL_SWAP_ROUTER_ABI, UNISWAP_V3_SWAP_ROUTER_02_ABI } from "@/config/abis";
 
 import Arbitrage from "./Arbitrage";
 
@@ -21,6 +22,7 @@ vi.mock("viem", async (original) => {
     createPublicClient: (options: Parameters<typeof actual.createPublicClient>[0]) => ({
       ...actual.createPublicClient(options),
       getBlock: () => canonicalBlock(),
+      getBlockNumber: async () => 123n,
     }),
   };
 });
@@ -45,7 +47,14 @@ vi.mock("wagmi", () => ({
   }),
   useSwitchChain: () => ({}),
   useWriteContract: () => ({ writeContractAsync: wallet.write }),
-  usePublicClient: () => (wallet.connected ? { simulateContract: wallet.simulate } : undefined),
+  usePublicClient: () =>
+    wallet.connected
+      ? {
+          simulateContract: wallet.simulate,
+          readContract: async () => 0n, // no USDC allowance yet
+          waitForTransactionReceipt: async () => ({ status: "success" }),
+        }
+      : undefined,
   useWalletClient: () => ({}),
   useBlockNumber: () => ({}),
   useGasPrice: () => ({}),
@@ -62,6 +71,11 @@ vi.mock("@/lib/amm/flash-routes", async (original) => ({
   ...(await original<typeof import("@/lib/amm/flash-routes")>()),
   liveAtomicSpread: () => liveAtomicSpread(),
   feeCheckedFlashArgs: async () => [],
+}));
+const legs = vi.hoisted(() => ({ quote: vi.fn() }));
+vi.mock("@/lib/amm/cross-dex-legs", async (original) => ({
+  ...(await original<typeof import("@/lib/amm/cross-dex-legs")>()),
+  quoteSpreadLeg: (...args: unknown[]) => legs.quote(...args),
 }));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
@@ -85,6 +99,7 @@ function showTab(tab: string) {
 beforeEach(() => {
   window.scrollTo = vi.fn();
   liveAtomicSpread.mockReset();
+  legs.quote.mockReset();
   wallet.connected = false;
   wallet.write.mockReset();
   wallet.simulate.mockReset();
@@ -124,6 +139,166 @@ describe("Cross-DEX tab atomic route", () => {
     expect(panel).toHaveTextContent("buy back on Uniswap V3 0.05%");
     expect(panel).toHaveTextContent("Returns 1.998000 WETH vs 2.001000 owed");
     expect(panel).toHaveTextContent("-0.003000 WETH before gas");
+  });
+
+  it("prices the round trip from the live quote and points both buttons at its pools", async () => {
+    liveAtomicSpread.mockResolvedValue({
+      sellVenue: "UNISWAP",
+      buyVenue: "AERODROME_CL",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: 2_877_977_996n,
+      wethOut: parseEther("1.995"),
+      principal: parseEther("2"),
+      premium: parseEther("0.001"),
+    });
+    showTab("dualpool");
+    const trip = await screen.findByTestId("live-round-trip");
+    expect(trip).toHaveTextContent("Sell on Uniswap V3 0.05%:2877.98 USDC");
+    expect(trip).toHaveTextContent("Buy back on Aerodrome CL (tick spacing 100):1.995000 ETH");
+    // 2 - 1.995 = -0.005 ETH at 1,438.99 USDC per ETH.
+    expect(trip).toHaveTextContent("-0.005000 ETH (-$7.19)");
+    expect(trip).toHaveTextContent("block #123");
+    expect(screen.getByText("⚠️ SPREAD BELOW PROFIT THRESHOLD")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "⚡ Leg 1: Sell 2 ETH → USDC on Uniswap V3 0.05%" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "⚡ Leg 2: Buy ETH with USDC on Aerodrome CL (tick spacing 100)",
+      })
+    ).toBeInTheDocument();
+    // The typed-price model is labelled and uses the pools' fee rates, not a recommendation.
+    expect(screen.getByTestId("what-if-model")).toHaveTextContent(
+      "What-if model (your prices, not a quote)"
+    );
+  });
+
+  it("follows the live direction when Aerodrome pays more", async () => {
+    liveAtomicSpread.mockResolvedValue({
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: 2_900_000_000n,
+      wethOut: parseEther("2.004"),
+      principal: parseEther("2"),
+      premium: parseEther("0.001"),
+    });
+    showTab("dualpool");
+    await screen.findByTestId("live-round-trip");
+    expect(
+      screen.getByText("🛒 SELL ON AERODROME CL (TICK SPACING 100) ➔ BUY ON UNISWAP V3 0.05%")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "⚡ Leg 1: Sell 2 ETH → USDC on Aerodrome CL (tick spacing 100)",
+      })
+    ).toBeInTheDocument();
+  });
+
+  it("sends leg 1 on the quoted pool with a minimum from the click-time quote, not the typed price", async () => {
+    wallet.connected = true;
+    wallet.simulate.mockResolvedValue({ request: {} });
+    wallet.write.mockResolvedValue(`0x${"33".repeat(32)}`);
+    liveAtomicSpread.mockResolvedValue({
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: 2_900_000_000n,
+      wethOut: parseEther("2.004"),
+      principal: parseEther("2"),
+      premium: parseEther("0.001"),
+    });
+    legs.quote.mockResolvedValue(2_870_000_000n); // the pool at click time
+    showTab("dualpool");
+    await screen.findByTestId("live-round-trip");
+    // A typed model price must not reach the trade.
+    fireEvent.change(screen.getByLabelText("Aerodrome Price ($)"), { target: { value: "1000" } });
+    fireEvent.click(screen.getByRole("button", { name: /Leg 1: Sell 2 ETH/ }));
+    await waitFor(() => expect(wallet.write).toHaveBeenCalled());
+    const call = wallet.write.mock.calls[0]?.[0] as {
+      address: string;
+      functionName: string;
+      args: readonly [ReadonlyArray<`0x${string}`>];
+      value: bigint;
+    };
+    expect(call.address).toBe("0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5");
+    expect(call.functionName).toBe("multicall");
+    expect(call.value).toBe(parseEther("2"));
+    const swap = decodeFunctionData({ abi: AERODROME_CL_SWAP_ROUTER_ABI, data: call.args[0][0]! });
+    const params = swap.args?.[0] as { tickSpacing: number; amountOutMinimum: bigint };
+    expect(params.tickSpacing).toBe(100);
+    expect(params.amountOutMinimum).toBe((2_870_000_000n * 9_950n) / 10_000n);
+  });
+
+  it("sends leg 2 on Uniswap, spending what leg 1 returns now and unwrapping to ETH", async () => {
+    wallet.connected = true;
+    wallet.simulate.mockResolvedValue({ request: {} });
+    wallet.write.mockResolvedValue(`0x${"33".repeat(32)}`);
+    liveAtomicSpread.mockResolvedValue({
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: 2_900_000_000n,
+      wethOut: parseEther("2.004"),
+      principal: parseEther("2"),
+      premium: parseEther("0.001"),
+    });
+    legs.quote.mockImplementation(async (...args: unknown[]) =>
+      args[3] === "SELL" ? 2_870_000_000n : parseEther("1.99")
+    );
+    showTab("dualpool");
+    await screen.findByTestId("live-round-trip");
+    fireEvent.click(screen.getByRole("button", { name: /Leg 2: Buy ETH with USDC/ }));
+    await waitFor(() => expect(wallet.write).toHaveBeenCalled());
+    // A zero allowance means an exact approval to the swap's router first.
+    await waitFor(() => expect(wallet.write).toHaveBeenCalledTimes(2));
+    const approve = wallet.write.mock.calls[0]?.[0] as { functionName: string; args: unknown[] };
+    expect(approve.functionName).toBe("approve");
+    expect(approve.args).toEqual([
+      "0x2626664c2603336E57B271c5C0b26F421741e481",
+      (2_870_000_000n * 9_995n) / 10_000n,
+    ]);
+    const call = wallet.write.mock.calls.at(-1)?.[0] as {
+      address: string;
+      args: readonly [bigint, ReadonlyArray<`0x${string}`>];
+      value?: bigint;
+    };
+    expect(call.address).toBe("0x2626664c2603336E57B271c5C0b26F421741e481");
+    expect(call.value).toBeUndefined();
+    const [swapData, unwrapData] = call.args[1];
+    const swap = decodeFunctionData({ abi: UNISWAP_V3_SWAP_ROUTER_02_ABI, data: swapData! });
+    const params = swap.args?.[0] as { amountIn: bigint; amountOutMinimum: bigint; fee: number };
+    expect(params.fee).toBe(500);
+    expect(params.amountIn).toBe((2_870_000_000n * 9_995n) / 10_000n);
+    const unwrap = decodeFunctionData({ abi: UNISWAP_V3_SWAP_ROUTER_02_ABI, data: unwrapData! });
+    expect(unwrap.functionName).toBe("unwrapWETH9");
+    expect(unwrap.args?.[0]).toBe((parseEther("1.99") * 9_950n) / 10_000n);
+  });
+
+  it("sends nothing when the pool cannot quote at click time", async () => {
+    wallet.connected = true;
+    liveAtomicSpread.mockResolvedValue({
+      sellVenue: "UNISWAP",
+      buyVenue: "AERODROME_CL",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: 2_877_977_996n,
+      wethOut: parseEther("1.995"),
+      principal: parseEther("2"),
+      premium: parseEther("0.001"),
+    });
+    legs.quote.mockResolvedValue(null);
+    showTab("dualpool");
+    await screen.findByTestId("live-round-trip");
+    fireEvent.click(screen.getByRole("button", { name: /Leg 1: Sell 2 ETH/ }));
+    await waitFor(() => expect(legs.quote).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(wallet.simulate).not.toHaveBeenCalled();
+    expect(wallet.write).not.toHaveBeenCalled();
   });
 
   it("says so when no route quotes", async () => {

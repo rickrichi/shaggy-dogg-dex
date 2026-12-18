@@ -685,6 +685,26 @@ export const AERODROME_CL_SWAP_ROUTER_ABI = [
     ],
     outputs: [{ name: "amountOut", type: "uint256" }],
   },
+  // Periphery payments, for native ETH in (refundETH) and out (unwrapWETH9); selectors 0xac9650d8,
+  // 0x49404b7c and 0x12210e8a are present in the deployed code.
+  {
+    type: "function",
+    name: "multicall",
+    stateMutability: "payable",
+    inputs: [{ name: "data", type: "bytes[]" }],
+    outputs: [{ name: "results", type: "bytes[]" }],
+  },
+  {
+    type: "function",
+    name: "unwrapWETH9",
+    stateMutability: "payable",
+    inputs: [
+      { name: "amountMinimum", type: "uint256" },
+      { name: "recipient", type: "address" },
+    ],
+    outputs: [],
+  },
+  { type: "function", name: "refundETH", stateMutability: "payable", inputs: [], outputs: [] },
 ] as const satisfies Abi;
 
 export const UNISWAP_V3_QUOTER_V2_ABI = [

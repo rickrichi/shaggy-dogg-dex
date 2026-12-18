@@ -67,7 +67,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AERODROME_ROUTER_ABI, ERC20_ABI } from "@/config/abis";
+import { ERC20_ABI } from "@/config/abis";
 import {
   AERODROME_CL_QUOTER_BASE,
   AERODROME_CL_ROUTER_BASE,
@@ -76,7 +76,6 @@ import {
   UNISWAP_V3_ROUTER_BASE,
 } from "@/config/contracts";
 import { ARB_PRIVATE_API } from "@/config/crypto-arb";
-import { BASE_MAINNET_TOKENS } from "@/config/tokens";
 import { TRIANGULAR_CANDIDATES } from "@/config/triangular-candidates";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
 import {
@@ -92,6 +91,14 @@ import {
   type LiveBotQuotes,
   v3TriangularSwapCall,
 } from "@/lib/amm/bot-market-snapshot";
+import {
+  quoteSpreadLeg,
+  SPREAD_LEG_SLIPPAGE_BPS,
+  type SpreadLeg,
+  spreadLegCall,
+  spreadLegMinimum,
+  spreadLegVenue,
+} from "@/lib/amm/cross-dex-legs";
 import { liveFlashPreview, routeLabel } from "@/lib/amm/flash-preview";
 import {
   type AtomicSpreadLoan,
@@ -99,6 +106,7 @@ import {
   feeCheckedFlashArgs,
   type FlashArbitrageArgs,
   liveAtomicSpread,
+  spreadLeg2Input,
   spreadVenueLabel,
   v3ExactInputStep,
 } from "@/lib/amm/flash-routes";
@@ -122,7 +130,6 @@ import {
   recordForensicSimulation,
 } from "@/lib/amm/profitability-forensics";
 import { ShaggyDoggQuantAiEngine } from "@/lib/amm/quant-ai-engine";
-import { routeSwapCall } from "@/lib/amm/smart-routing";
 import { screenSpotMatrix } from "@/lib/amm/spot-matrix-screen";
 import {
   loadTriangularSnapshot,
@@ -364,11 +371,7 @@ const BOT_QUOTE_VENUES: BotQuoteVenues = {
 
 // Base reads (quotes, and simulation when the wallet client is unavailable) independent of the wallet.
 const BASE_QUOTE_CLIENT = createPublicClient({ chain: base, transport: createBaseReadTransport() });
-const BASE_ETH_TOKEN = BASE_MAINNET_TOKENS.find((t) => t.kind === "native");
 const maxBig = (a: bigint, b: bigint) => (a > b ? a : b);
-const BASE_USDC_TOKEN = BASE_MAINNET_TOKENS.find(
-  (t) => t.address.toLowerCase() === BASE_ASSETS.USDC.address.toLowerCase()
-);
 
 export const ARBITRAGE_PAGE_META: typeof PAGE_META & Record<string, ArbitragePageMeta | undefined> =
   {
@@ -966,11 +969,12 @@ export default function Arbitrage() {
   const [dualPoolAPrice, setDualPoolAPrice] = useState<number>(3450.0);
   const [dualPoolBPrice, setDualPoolBPrice] = useState<number>(3472.0);
   const [dualUnits, setDualUnits] = useState<number>(2.0);
-  // Live atomic quote for the size on screen: the pools the atomic button would route through.
+  // Live atomic quote for the size on screen: the pools the atomic button and both single-swap
+  // buttons trade. Read at one block and refreshed every 20 s while the tab is open.
   const [atomicRoute, setAtomicRoute] = useState<
     | { status: "loading" }
     | { status: "none" }
-    | { status: "ready"; quote: AtomicSpreadLoan; quotedAt: number }
+    | { status: "ready"; quote: AtomicSpreadLoan; quotedAt: number; block: bigint }
   >({ status: "loading" });
   const isCrossDexTab = activeArbitrageTab === "dualpool";
   useEffect(() => {
@@ -981,24 +985,30 @@ export default function Arbitrage() {
     }
     let cancelled = false;
     setAtomicRoute({ status: "loading" });
-    const timer = setTimeout(() => {
-      liveAtomicSpread(
-        BASE_QUOTE_CLIENT,
-        BOT_QUOTE_VENUES,
-        BASE_AAVE_POOL,
-        parseEther(dualUnits.toString())
-      )
-        .catch(() => null)
-        .then((quote) => {
-          if (cancelled) return;
+    const principal = parseEther(dualUnits.toString());
+    const quoteNow = async () => {
+      try {
+        const block = await BASE_QUOTE_CLIENT.getBlockNumber();
+        const quote = await liveAtomicSpread(
+          quoteClientAtBlock(BASE_QUOTE_CLIENT, block),
+          BOT_QUOTE_VENUES,
+          BASE_AAVE_POOL,
+          principal
+        );
+        if (!cancelled)
           setAtomicRoute(
-            quote ? { status: "ready", quote, quotedAt: Date.now() } : { status: "none" }
+            quote ? { status: "ready", quote, quotedAt: Date.now(), block } : { status: "none" }
           );
-        });
-    }, 400);
+      } catch {
+        if (!cancelled) setAtomicRoute({ status: "none" });
+      }
+    };
+    const timer = setTimeout(() => void quoteNow(), 400);
+    const refresh = setInterval(() => void quoteNow(), 20_000);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      clearInterval(refresh);
     };
   }, [dualUnits, isCrossDexTab]);
 
@@ -1006,6 +1016,8 @@ export default function Arbitrage() {
   const [liveRatesStatus, setLiveRatesStatus] = useState<"loading" | "live" | "unavailable">(
     "loading"
   );
+  // Each pool's fee for the what-if model; 0.30% until live rates arrive.
+  const [dualFeeRates, setDualFeeRates] = useState({ uniswap: 0.003, aerodrome: 0.003 });
   useEffect(() => {
     if (activeArbitrageTab !== "dualpool") return;
     let cancelled = false;
@@ -1017,6 +1029,7 @@ export default function Arbitrage() {
       }
       setDualPoolAPrice(Number(live.uniswapEthPrice.toFixed(2)));
       setDualPoolBPrice(Number(live.aerodromeEthPrice.toFixed(2)));
+      setDualFeeRates({ uniswap: live.uniswapFeeRate, aerodrome: live.aerodromeFeeRate });
       setLiveRatesStatus("live");
     });
     return () => {
@@ -1031,17 +1044,17 @@ export default function Arbitrage() {
         poolAPrice: dualPoolAPrice,
         poolBPrice: dualPoolBPrice,
         amountUnits: dualUnits,
-        poolAFeeRate: 0.003,
-        poolBFeeRate: 0.003,
+        poolAFeeRate: dualFeeRates.uniswap,
+        poolBFeeRate: dualFeeRates.aerodrome,
         l2GasUsd: 0.08,
       });
     } catch {
       return null;
     }
-  }, [dualPoolAPrice, dualPoolBPrice, dualUnits]);
+  }, [dualPoolAPrice, dualPoolBPrice, dualUnits, dualFeeRates]);
 
   const handleExecuteLiveSpreadLeg = useCallback(
-    async (venue: "UNISWAP" | "AERODROME", action: "BUY" | "SELL") => {
+    async (leg: SpreadLeg) => {
       if (!isConnected || !address) {
         toast.error("Please connect your Web3 wallet.");
         return;
@@ -1051,171 +1064,122 @@ export default function Arbitrage() {
         if (switchChain) switchChain({ chainId: BASE_CHAIN_ID });
         return;
       }
+      if (atomicRoute.status !== "ready" || !Number.isFinite(dualUnits) || dualUnits <= 0) {
+        toast.error("No live quote yet", { description: "Nothing was sent." });
+        return;
+      }
+      const route = atomicRoute.quote;
+      const venueName = spreadVenueLabel(spreadLegVenue(route, leg), route);
 
       setIsExecutingSpread(true);
       isAutoDispatchingRef.current = true;
-      const toastId = toast.loading(`Dispatching Live ${action} on ${venue} (Base)...`);
+      const toastId = toast.loading(
+        `${leg === "SELL" ? "Selling ETH" : "Buying ETH"} on ${venueName} (Base)...`
+      );
+      const held = (reason: string) => {
+        addTerminalLog("danger", `🛡️ [HELD] ${reason} Nothing sent.`);
+        toast.error("Nothing was sent", { id: toastId, description: reason });
+      };
 
       try {
-        const refPrice = venue === "UNISWAP" ? dualPoolAPrice : dualPoolBPrice;
-        const units = dualUnits;
-        const slippageBps = 50; // 0.50%
+        // Fresh quote of this exact pool at one block: it sets the input and the minimum out.
+        const units = parseEther(dualUnits.toString());
+        const block = await BASE_QUOTE_CLIENT.getBlockNumber();
+        const pinned = quoteClientAtBlock(BASE_QUOTE_CLIENT, block);
+        // Leg 2 spends what selling the units on the leg-1 pool returns now, less the atomic
+        // route's small buffer.
+        const sold =
+          leg === "BUY"
+            ? await quoteSpreadLeg(pinned, BOT_QUOTE_VENUES, route, "SELL", units)
+            : null;
+        const amountIn = leg === "SELL" ? units : sold === null ? null : spreadLeg2Input(sold);
+        const quoted =
+          amountIn === null
+            ? null
+            : await quoteSpreadLeg(pinned, BOT_QUOTE_VENUES, route, leg, amountIn);
+        if (amountIn === null || quoted === null) {
+          held(`No live quote on ${venueName} at block #${block}.`);
+          return;
+        }
+        const minimumOut = spreadLegMinimum(quoted);
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-
-        const amountInEth = parseEther(units.toString());
-        const minAmountOutUsdc = parseUnits(
-          (units * refPrice * (1 - slippageBps / 10000)).toFixed(6),
-          6
+        const call = spreadLegCall(
+          BOT_QUOTE_VENUES,
+          route,
+          leg,
+          amountIn,
+          minimumOut,
+          address,
+          deadline
+        );
+        const inText =
+          leg === "SELL" ? `${formatEther(amountIn)} ETH` : `${formatUnits(amountIn, 6)} USDC`;
+        const outText =
+          leg === "SELL" ? `${formatUnits(minimumOut, 6)} USDC` : `${formatEther(minimumOut)} ETH`;
+        addTerminalLog(
+          "info",
+          `📈 [CROSS-DEX LEG] ${inText} on ${venueName} at block #${block}; minimum out ${outText} (quote less ${Number(SPREAD_LEG_SLIPPAGE_BPS) / 100}%).`
         );
 
-        const amountInUsdc = parseUnits((units * refPrice).toFixed(6), 6);
-        const minAmountOutEth = parseEther((units * (1 - slippageBps / 10000)).toFixed(18));
-
-        const aeroRoutes = [
-          {
-            from: action === "BUY" ? BASE_ASSETS.WETH.address : BASE_ASSETS.USDC.address,
-            to: action === "BUY" ? BASE_ASSETS.USDC.address : BASE_ASSETS.WETH.address,
-            stable: false,
-            factory: BASE_AERODROME_FACTORY,
-          },
-        ];
-        const uniPath: Address[] =
-          action === "BUY"
-            ? [BASE_ASSETS.WETH.address, BASE_ASSETS.USDC.address]
-            : [BASE_ASSETS.USDC.address, BASE_ASSETS.WETH.address];
-
-        // Uniswap leg: SwapRouter02 at the quoted V3 fee tier (the bot's, or the best live one now).
-        let uniswapCall: ReturnType<typeof routeSwapCall> | null = null;
-        if (venue === "UNISWAP") {
-          const fee = (await fetchLiveBotQuotes(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES, units))
-            ?.uniswapFeeTier;
-          if (!fee || !BASE_ETH_TOKEN || !BASE_USDC_TOKEN) {
-            addTerminalLog("danger", "🛡️ [HELD] No live Uniswap V3 WETH/USDC quote. Nothing sent.");
-            toast.error("No live Uniswap V3 quote", {
-              id: toastId,
-              description: "Nothing was sent.",
-            });
-            setIsExecutingSpread(false);
-            isAutoDispatchingRef.current = false;
-            return;
-          }
-          uniswapCall = routeSwapCall(
-            { venue: "Uniswap V3", router: UNISWAP_V3_ROUTER_BASE, path: uniPath, stable: [], fee },
-            action === "BUY" ? BASE_ETH_TOKEN : BASE_USDC_TOKEN,
-            action === "BUY" ? BASE_USDC_TOKEN : BASE_ETH_TOKEN,
-            action === "BUY" ? amountInEth : amountInUsdc,
-            action === "BUY" ? minAmountOutUsdc : minAmountOutEth,
-            address,
-            deadline
-          );
-        }
-
-        // Pre-Flight Simulation (eth_call): always run, on the Base read client if the wallet's is unavailable.
+        // Pre-flight simulation (eth_call), on the Base read client if the wallet's is unavailable.
         const simClient = publicClient ?? BASE_QUOTE_CLIENT;
 
         // Selling USDC: the router can only pull it after an approval for exactly this amount.
-        if (action === "SELL") {
-          const spender = venue === "UNISWAP" ? UNISWAP_V3_ROUTER_BASE : BASE_AERODROME_ROUTER;
+        if (leg === "BUY") {
           const allowance = await simClient.readContract({
             address: BASE_ASSETS.USDC.address as Address,
             abi: ERC20_ABI,
             functionName: "allowance",
-            args: [address, spender],
+            args: [address, call.address],
           });
-          if (allowance < amountInUsdc) {
+          if (allowance < amountIn) {
             addTerminalLog(
               "info",
-              `🔐 [APPROVAL] Approving ${formatUnits(amountInUsdc, 6)} USDC for the ${venue === "UNISWAP" ? "Uniswap V3" : "Aerodrome"} router...`
+              `🔐 [APPROVAL] Approving ${formatUnits(amountIn, 6)} USDC for the ${venueName} router...`
             );
             toast.loading("Approve USDC in your wallet...", { id: toastId });
             const approveHash = await writeContractAsync({
               address: BASE_ASSETS.USDC.address as Address,
               abi: ERC20_ABI,
               functionName: "approve",
-              args: [spender, amountInUsdc],
+              args: [call.address, amountIn],
             });
             const approval = await simClient.waitForTransactionReceipt({ hash: approveHash });
             if (approval.status !== "success") throw new Error("USDC approval reverted");
-            toast.loading(`Dispatching Live ${action} on ${venue} (Base)...`, { id: toastId });
+            toast.loading(`Buying ETH on ${venueName} (Base)...`, { id: toastId });
           }
         }
-        {
-          try {
-            if (uniswapCall) {
-              await simClient.simulateContract({ ...uniswapCall, account: address });
-            } else {
-              // Aerodrome
-              if (action === "BUY") {
-                await simClient.simulateContract({
-                  address: BASE_AERODROME_ROUTER,
-                  abi: AERODROME_ROUTER_ABI,
-                  functionName: "swapExactETHForTokens",
-                  args: [minAmountOutUsdc, aeroRoutes, address, deadline],
-                  value: amountInEth,
-                  account: address,
-                });
-              } else {
-                await simClient.simulateContract({
-                  address: BASE_AERODROME_ROUTER,
-                  abi: AERODROME_ROUTER_ABI,
-                  functionName: "swapExactTokensForETH",
-                  args: [amountInUsdc, minAmountOutEth, aeroRoutes, address, deadline],
-                  account: address,
-                });
-              }
-            }
-          } catch (simErr: unknown) {
-            const revertReason =
-              (simErr as { shortMessage?: string })?.shortMessage ||
-              (simErr as Error)?.message ||
-              "Spread trade reverted";
-            addTerminalLog(
-              "danger",
-              `🛡️ [PRE-FLIGHT SIMULATION HELD] ${revertReason}. Prevented execution on ${venue}: pool price moved or insufficient balance. $0 gas spent.`
-            );
-            toast.error("Pre-Flight Simulation Reverted", {
-              id: toastId,
-              description: `On-chain simulation reverted: ${revertReason}. Wallet protected from failed gas fee.`,
-            });
-            setIsExecutingSpread(false);
-            isAutoDispatchingRef.current = false;
-            return;
-          }
+        try {
+          await simClient.simulateContract({ ...call, account: address });
+        } catch (simErr: unknown) {
+          const revertReason =
+            (simErr as { shortMessage?: string })?.shortMessage ||
+            (simErr as Error)?.message ||
+            "Spread trade reverted";
+          addTerminalLog(
+            "danger",
+            `🛡️ [PRE-FLIGHT SIMULATION HELD] ${revertReason}. Prevented execution on ${venueName}: pool price moved or insufficient balance. $0 gas spent.`
+          );
+          toast.error("Pre-Flight Simulation Reverted", {
+            id: toastId,
+            description: `On-chain simulation reverted: ${revertReason}. Wallet protected from failed gas fee.`,
+          });
+          return;
         }
 
-        let hash: Address;
-        if (uniswapCall) {
-          hash = await writeContractAsync(uniswapCall);
-        } else {
-          // Aerodrome
-          if (action === "BUY") {
-            hash = await writeContractAsync({
-              address: BASE_AERODROME_ROUTER,
-              abi: AERODROME_ROUTER_ABI,
-              functionName: "swapExactETHForTokens",
-              args: [minAmountOutUsdc, aeroRoutes, address, deadline],
-              value: amountInEth,
-            });
-          } else {
-            hash = await writeContractAsync({
-              address: BASE_AERODROME_ROUTER,
-              abi: AERODROME_ROUTER_ABI,
-              functionName: "swapExactTokensForETH",
-              args: [amountInUsdc, minAmountOutEth, aeroRoutes, address, deadline],
-            });
-          }
-        }
-
-        toast.success(`Live ${venue} ${action} trade dispatched!`, {
+        const hash = await writeContractAsync(call);
+        toast.success(`Live ${leg === "SELL" ? "sell" : "buy"} on ${venueName} dispatched!`, {
           id: toastId,
           description: `Tx: ${hash.substring(0, 10)}...`,
         });
-
         const newTx: LiveTransactionRecord = {
           id: `tx-${Date.now()}`,
           txHash: hash,
           type: "CROSS_DEX_SPREAD",
-          summary: `${action} on ${venue === "UNISWAP" ? "Uniswap V3" : venue} (${units} units)`,
+          summary:
+            leg === "SELL"
+              ? `Sell ${formatEther(amountIn)} ETH on ${venueName}`
+              : `Buy ETH with ${formatUnits(amountIn, 6)} USDC on ${venueName}`,
           timestamp: new Date().toLocaleTimeString(),
           status: "SUBMITTED",
           explorerUrl: `https://basescan.org/tx/${hash}`,
@@ -1250,9 +1214,9 @@ export default function Arbitrage() {
       address,
       isBaseNetwork,
       switchChain,
+      atomicRoute,
       dualUnits,
-      dualPoolAPrice,
-      dualPoolBPrice,
+      publicClient,
       writeContractAsync,
       addTerminalLog,
     ]
@@ -3743,6 +3707,41 @@ export default function Arbitrage() {
                       onChange={(e) => setDualUnits(parseFloat(e.target.value) || 0)}
                     />
                   </div>
+                  {dualPoolResult && (
+                    <div
+                      className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600"
+                      data-testid="what-if-model"
+                    >
+                      <p className="font-bold uppercase tracking-wider text-slate-500">
+                        What-if model (your prices, not a quote)
+                      </p>
+                      <div className="flex justify-between">
+                        <span>Gross spread:</span>
+                        <span className="font-mono">
+                          ${dualPoolResult.grossSpread.toFixed(2)} (
+                          {dualPoolResult.grossSpreadPct.toFixed(2)}%)
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>
+                          Pool fees ({(dualFeeRates.uniswap * 100).toFixed(2)}% /{" "}
+                          {(dualFeeRates.aerodrome * 100).toFixed(2)}%):
+                        </span>
+                        <span className="font-mono">
+                          ${(dualPoolResult.poolAFeeUsd + dualPoolResult.poolBFeeUsd).toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Modelled net:</span>
+                        <span className="font-mono">${dualPoolResult.netProfitUsd.toFixed(2)}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Uses only the prices typed above, with no price impact and no buy-side
+                        spread. Nothing is traded from it: the live round trip decides direction,
+                        and every swap's minimum comes from a fresh quote.
+                      </p>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             </div>
@@ -3754,130 +3753,164 @@ export default function Arbitrage() {
                   <CardDescription>Directional arbitrage recommendation</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {dualPoolResult && (
-                    <>
-                      <div className="space-y-2 rounded-xl border border-indigo-100 bg-white p-4 text-xs">
-                        <div className="flex justify-between text-gray-500">
-                          <span>Gross Spread:</span>
-                          <span className="font-mono font-bold text-gray-900">
-                            ${dualPoolResult.grossSpread.toFixed(2)} (
-                            {dualPoolResult.grossSpreadPct.toFixed(2)}%)
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-gray-500">
-                          <span>Total AMM Fees:</span>
-                          <span className="font-mono text-slate-700">
-                            ${(dualPoolResult.poolAFeeUsd + dualPoolResult.poolBFeeUsd).toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between border-t pt-2 text-sm">
-                          <span className="font-bold text-gray-900">Net Profit:</span>
-                          <span
-                            className={`font-mono text-lg font-black ${
-                              dualPoolResult.isProfitable ? "text-emerald-600" : "text-rose-600"
+                  {atomicRoute.status === "ready" ? (
+                    (() => {
+                      const q = atomicRoute.quote;
+                      const net = q.wethOut - q.principal;
+                      const usdPerEth =
+                        Number(formatUnits(q.usdcMid, 6)) / Number(formatEther(q.principal));
+                      const netUsd = Number(formatEther(net)) * usdPerEth;
+                      const sellName = spreadVenueLabel(q.sellVenue, q);
+                      const buyName = spreadVenueLabel(q.buyVenue, q);
+                      return (
+                        <>
+                          <div
+                            className="space-y-2 rounded-xl border border-indigo-100 bg-white p-4 text-xs"
+                            data-testid="live-round-trip"
+                          >
+                            <p className="font-bold uppercase tracking-wider text-slate-500">
+                              Live round trip ({formatEther(q.principal)} ETH, both swaps)
+                            </p>
+                            <div className="flex justify-between gap-3 text-gray-500">
+                              <span>Sell on {sellName}:</span>
+                              <span className="font-mono text-slate-700">
+                                {Number(formatUnits(q.usdcMid, 6)).toFixed(2)} USDC
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-3 text-gray-500">
+                              <span>Buy back on {buyName}:</span>
+                              <span className="font-mono text-slate-700">
+                                {Number(formatEther(q.wethOut)).toFixed(6)} ETH
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between border-t pt-2 text-sm">
+                              <span className="font-bold text-gray-900">Net Before Gas:</span>
+                              <span
+                                className={`font-mono text-lg font-black ${net > 0n ? "text-emerald-600" : "text-rose-600"}`}
+                              >
+                                {net > 0n ? "+" : ""}
+                                {Number(formatEther(net)).toFixed(6)} ETH ({netUsd >= 0 ? "+" : "-"}
+                                ${Math.abs(netUsd).toFixed(2)})
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-gray-400">
+                              Quoted at block #{atomicRoute.block.toString()}; refreshes every 20 s.
+                              Pool fees and price impact are included.
+                            </p>
+                          </div>
+
+                          <div
+                            className={`rounded-xl border p-4 text-center ${
+                              net > 0n
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                : "border-slate-200 bg-slate-50 text-slate-700"
                             }`}
                           >
-                            ${dualPoolResult.netProfitUsd.toFixed(2)} USD
-                          </span>
-                        </div>
-                      </div>
+                            <p className="text-xs font-bold uppercase tracking-wider">
+                              Optimal Route
+                            </p>
+                            <p className="mt-1 text-sm font-black">
+                              {net > 0n
+                                ? `🛒 SELL ON ${sellName.toUpperCase()} ➔ BUY ON ${buyName.toUpperCase()}`
+                                : "⚠️ SPREAD BELOW PROFIT THRESHOLD"}
+                            </p>
+                            {net <= 0n && (
+                              <p className="mt-1 text-[11px]">
+                                Least-losing direction: sell on {sellName}, buy back on {buyName}.
+                              </p>
+                            )}
+                          </div>
 
-                      <div
-                        className={`rounded-xl border p-4 text-center ${
-                          dualPoolResult.isProfitable
-                            ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                            : "border-slate-200 bg-slate-50 text-slate-700"
-                        }`}
-                      >
-                        <p className="text-xs font-bold uppercase tracking-wider">Optimal Route</p>
-                        <p className="mt-1 text-sm font-black">
-                          {dualPoolResult.optimalRoute === "BUY_POOL_A_SELL_POOL_B"
-                            ? "🛒 BUY UNISWAP ➔ SELL AERODROME"
-                            : dualPoolResult.optimalRoute === "BUY_POOL_B_SELL_POOL_A"
-                              ? "🛒 BUY AERODROME ➔ SELL UNISWAP"
-                              : "⚠️ SPREAD BELOW PROFIT THRESHOLD"}
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
-                        <Button
-                          onClick={() => handleExecuteLiveSpreadLeg("UNISWAP", "BUY")}
-                          disabled={isExecutingSpread || !isConnected}
-                          variant="outline"
-                          size="sm"
-                          className="h-auto min-h-9 whitespace-normal border-purple-300 py-2 text-center font-bold text-purple-900 hover:bg-purple-50"
-                        >
-                          ⚡ Sell {dualUnits} ETH → USDC on Uniswap V3
-                        </Button>
-                        <Button
-                          onClick={() => handleExecuteLiveSpreadLeg("AERODROME", "SELL")}
-                          disabled={isExecutingSpread || !isConnected}
-                          variant="outline"
-                          size="sm"
-                          className="h-auto min-h-9 whitespace-normal border-indigo-300 py-2 text-center font-bold text-indigo-900 hover:bg-indigo-50"
-                        >
-                          ⚡ Sell USDC → ETH on Aerodrome
-                        </Button>
-                      </div>
-                      <div
-                        className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
-                        data-testid="atomic-route"
-                      >
-                        <p className="font-bold uppercase tracking-wider text-slate-500">
-                          Atomic route (live quote, {dualUnits} WETH)
-                        </p>
-                        {atomicRoute.status === "ready" ? (
-                          (() => {
-                            const q = atomicRoute.quote;
-                            const owed = q.principal + q.premium;
-                            const net = q.wethOut - owed;
-                            return (
-                              <div className="mt-1 space-y-1 text-slate-700">
-                                <p>
-                                  Sell on{" "}
-                                  <span className="font-semibold">
-                                    {spreadVenueLabel(q.sellVenue, q)}
-                                  </span>
-                                  , buy back on{" "}
-                                  <span className="font-semibold">
-                                    {spreadVenueLabel(q.buyVenue, q)}
-                                  </span>
-                                </p>
-                                <p className="font-mono">
-                                  Returns {Number(formatEther(q.wethOut)).toFixed(6)} WETH vs{" "}
-                                  {Number(formatEther(owed)).toFixed(6)} owed (incl. Aave fee):{" "}
-                                  <span className={net > 0n ? "text-emerald-600" : "text-rose-600"}>
-                                    {net > 0n ? "+" : ""}
-                                    {Number(formatEther(net)).toFixed(6)} WETH before gas
-                                  </span>
-                                </p>
-                              </div>
-                            );
-                          })()
-                        ) : (
-                          <p className="mt-1 text-slate-500">
-                            {atomicRoute.status === "loading"
-                              ? "Quoting Uniswap V3 and every Aerodrome pool..."
-                              : "No atomic quote for this size."}
-                          </p>
-                        )}
-                      </div>
-                      <Button
-                        onClick={() => handleExecuteAtomicSpread(dualUnits)}
-                        disabled={isExecutingSpread || !isConnected}
-                        size="sm"
-                        className="mt-2 h-auto min-h-9 w-full whitespace-normal bg-slate-900 py-2 text-center font-bold text-white hover:bg-slate-800"
-                      >
-                        ⚛️ Run both legs atomically ({dualUnits} WETH flash loan)
-                      </Button>
-                      <p className="text-[11px] text-slate-500">
-                        The single buttons each send one swap from your wallet. The atomic route
-                        sells on the venue paying more and buys back on the other in one transaction
-                        through your AtomicFlashArbitrageRouter; it reverts unless it ends in
-                        profit.
-                      </p>
-                    </>
+                          <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
+                            <Button
+                              onClick={() => handleExecuteLiveSpreadLeg("SELL")}
+                              disabled={isExecutingSpread || !isConnected}
+                              variant="outline"
+                              size="sm"
+                              className="h-auto min-h-9 whitespace-normal border-purple-300 py-2 text-center font-bold text-purple-900 hover:bg-purple-50"
+                            >
+                              ⚡ Leg 1: Sell {dualUnits} ETH → USDC on {sellName}
+                            </Button>
+                            <Button
+                              onClick={() => handleExecuteLiveSpreadLeg("BUY")}
+                              disabled={isExecutingSpread || !isConnected}
+                              variant="outline"
+                              size="sm"
+                              className="h-auto min-h-9 whitespace-normal border-indigo-300 py-2 text-center font-bold text-indigo-900 hover:bg-indigo-50"
+                            >
+                              ⚡ Leg 2: Buy ETH with USDC on {buyName}
+                            </Button>
+                          </div>
+                        </>
+                      );
+                    })()
+                  ) : (
+                    <p
+                      role="status"
+                      className="rounded-xl border border-indigo-100 bg-white p-4 text-xs text-slate-500"
+                    >
+                      {atomicRoute.status === "loading"
+                        ? "Quoting Uniswap V3 and every Aerodrome pool on Base..."
+                        : "No live quote for this size. The swap buttons appear once one quotes."}
+                    </p>
                   )}
+                  <div
+                    className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                    data-testid="atomic-route"
+                  >
+                    <p className="font-bold uppercase tracking-wider text-slate-500">
+                      Atomic route (live quote, {dualUnits} WETH)
+                    </p>
+                    {atomicRoute.status === "ready" ? (
+                      (() => {
+                        const q = atomicRoute.quote;
+                        const owed = q.principal + q.premium;
+                        const net = q.wethOut - owed;
+                        return (
+                          <div className="mt-1 space-y-1 text-slate-700">
+                            <p>
+                              Sell on{" "}
+                              <span className="font-semibold">
+                                {spreadVenueLabel(q.sellVenue, q)}
+                              </span>
+                              , buy back on{" "}
+                              <span className="font-semibold">
+                                {spreadVenueLabel(q.buyVenue, q)}
+                              </span>
+                            </p>
+                            <p className="font-mono">
+                              Returns {Number(formatEther(q.wethOut)).toFixed(6)} WETH vs{" "}
+                              {Number(formatEther(owed)).toFixed(6)} owed (incl. Aave fee):{" "}
+                              <span className={net > 0n ? "text-emerald-600" : "text-rose-600"}>
+                                {net > 0n ? "+" : ""}
+                                {Number(formatEther(net)).toFixed(6)} WETH before gas
+                              </span>
+                            </p>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <p className="mt-1 text-slate-500">
+                        {atomicRoute.status === "loading"
+                          ? "Quoting Uniswap V3 and every Aerodrome pool..."
+                          : "No atomic quote for this size."}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    onClick={() => handleExecuteAtomicSpread(dualUnits)}
+                    disabled={isExecutingSpread || !isConnected}
+                    size="sm"
+                    className="mt-2 h-auto min-h-9 w-full whitespace-normal bg-slate-900 py-2 text-center font-bold text-white hover:bg-slate-800"
+                  >
+                    ⚛️ Run both legs atomically ({dualUnits} WETH flash loan)
+                  </Button>
+                  <p className="text-[11px] text-slate-500">
+                    Leg 1 and Leg 2 each send one swap from your wallet on the pools quoted above,
+                    with a minimum out set from a fresh quote when you click. The atomic route runs
+                    both in one transaction through your AtomicFlashArbitrageRouter; it reverts
+                    unless it ends in profit.
+                  </p>
                 </CardContent>
               </Card>
             </div>
