@@ -3,10 +3,18 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AERODROME_CL_SWAP_ROUTER_ABI, UNISWAP_V3_SWAP_ROUTER_02_ABI } from "@/config/abis";
 
-import { quoteSpreadLeg, spreadLegCall, spreadLegMinimum, spreadLegVenue } from "./cross-dex-legs";
+import {
+  quoteSpreadLeg,
+  readSpreadLegFeeRate,
+  spreadLegCall,
+  spreadLegMinimum,
+  spreadLegVenue,
+  spreadModel,
+  spreadModelSeed,
+} from "./cross-dex-legs";
 
 import type { BotQuoteVenues } from "./bot-market-snapshot";
-import type { AtomicSpreadQuote } from "./flash-routes";
+import type { AtomicSpreadLoan, AtomicSpreadQuote } from "./flash-routes";
 
 const WETH = "0x4200000000000000000000000000000000000006" as Address;
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address;
@@ -170,5 +178,108 @@ describe("Cross-DEX wallet legs", () => {
       },
     };
     expect(await quoteSpreadLeg(throwing as never, venues, uniToCl, "SELL", 2n)).toBeNull();
+  });
+});
+
+describe("what-if model", () => {
+  const loan: AtomicSpreadLoan = {
+    ...uniToCl,
+    usdcMid: 2_879_610_000n, // 2 ETH sold on Uniswap
+    wethOut: 1_995_639_000_000_000_000n, // bought back on Aerodrome CL
+    principal: 2_000_000_000_000_000_000n,
+    premium: 1_000_000_000_000_000n,
+  };
+
+  it("starts from the live round trip and reproduces its result", () => {
+    const seed = spreadModelSeed(loan, 0.0005, 0.000177)!;
+    expect(seed.uniswapFeeRate).toBe(0.0005);
+    expect(seed.aerodromeFeeRate).toBe(0.000177);
+    // Selling on Uniswap received 1,439.805 per ETH after its fee; before the fee:
+    expect(seed.uniswapPrice).toBe(Number((1439.805 / 0.9995).toFixed(2)));
+    const m = spreadModel(seed, true, 2)!;
+    // Live: 2,879.61 USDC in; buying back spends 2,878.170195 for 1.995639 ETH.
+    const live = 2879.61 - 2 * (2878.170195 / 1.995639);
+    expect(m.netUsd).toBeCloseTo(live, 1);
+    expect(m.netUsd).toBeLessThan(0);
+    expect(m.grossUsd).toBeLessThan(0); // buying back costs more than selling paid
+  });
+
+  it("maps the prices to the right venues when Aerodrome is the sell pool", () => {
+    const seed = spreadModelSeed(
+      { ...loan, sellVenue: "AERODROME_CL", buyVenue: "UNISWAP" },
+      0,
+      0
+    )!;
+    expect(seed.aerodromePrice).toBe(1439.81);
+    expect(seed.uniswapFeeRate).toBe(0);
+    expect(spreadModel(seed, false, 2)!.sellPrice).toBe(1439.81);
+  });
+
+  it("is directional: a lower sell price than buy price is a loss, never a reversed profit", () => {
+    const inputs = {
+      uniswapPrice: 1439,
+      aerodromePrice: 1440,
+      uniswapFeeRate: 0,
+      aerodromeFeeRate: 0,
+    };
+    expect(spreadModel(inputs, true, 2)!.netUsd).toBeCloseTo(-2, 9);
+    expect(spreadModel(inputs, false, 2)!.netUsd).toBeCloseTo(2, 9);
+  });
+
+  it("charges the sell fee on proceeds and the buy fee on the cost", () => {
+    const m = spreadModel(
+      { uniswapPrice: 1000, aerodromePrice: 1000, uniswapFeeRate: 0.01, aerodromeFeeRate: 0.01 },
+      true,
+      1
+    )!;
+    expect(m.netUsd).toBeCloseTo(990 - 1000 / 0.99, 9);
+    expect(m.feesUsd).toBeCloseTo(-m.netUsd, 9);
+  });
+
+  it("refuses unusable inputs", () => {
+    expect(spreadModelSeed({ ...loan, wethOut: 0n }, 0, 0)).toBeNull();
+    expect(spreadModelSeed(loan, 1, 0)).toBeNull();
+    const ok = { uniswapPrice: 1, aerodromePrice: 1, uniswapFeeRate: 0, aerodromeFeeRate: 0 };
+    expect(spreadModel(ok, true, 0)).toBeNull();
+    expect(spreadModel({ ...ok, uniswapPrice: 0 }, true, 1)).toBeNull();
+  });
+});
+
+describe("live pool fees", () => {
+  it("reads Uniswap's fee from the quoted tier without a call", async () => {
+    const readContract = vi.fn();
+    expect(await readSpreadLegFeeRate({ readContract } as never, venues, uniToCl, "SELL")).toBe(
+      0.0005
+    );
+    expect(readContract).not.toHaveBeenCalled();
+  });
+
+  it("reads a Slipstream pool's dynamic fee from the pool at the quoted tick spacing", async () => {
+    const POOL = "0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59";
+    const readContract = vi.fn(
+      async ({ functionName, args }: { functionName: string; args?: unknown[] }) => {
+        if (functionName === "factory") return "0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A";
+        if (functionName === "getPool") return args?.[2] === 100 ? POOL : zeroAddress;
+        return 177;
+      }
+    );
+    expect(await readSpreadLegFeeRate({ readContract } as never, venues, uniToCl, "BUY")).toBe(
+      0.000177
+    );
+  });
+
+  it("reads the volatile pool's fee in basis points, and returns null when unreadable", async () => {
+    const readContract = vi.fn(async ({ functionName }: { functionName: string }) =>
+      functionName === "getPool" ? "0xcDAC0d6c6C59727a65F871236188350531885C43" : 30n
+    );
+    expect(await readSpreadLegFeeRate({ readContract } as never, venues, volToUni, "SELL")).toBe(
+      0.003
+    );
+    const failing = {
+      readContract: async () => {
+        throw new Error("rpc down");
+      },
+    };
+    expect(await readSpreadLegFeeRate(failing as never, venues, volToUni, "SELL")).toBeNull();
   });
 });

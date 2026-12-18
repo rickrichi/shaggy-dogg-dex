@@ -5,7 +5,16 @@
 //   BUY:  USDC -> ETH on quote.buyVenue (the pool returning the most WETH)
 // The minimum each swap accepts comes from a fresh quote of that same pool at click time, never
 // from prices typed into the what-if model.
-import { type Abi, type Address, encodeFunctionData, type PublicClient, zeroAddress } from "viem";
+import {
+  type Abi,
+  type Address,
+  encodeFunctionData,
+  formatEther,
+  formatUnits,
+  parseAbi,
+  type PublicClient,
+  zeroAddress,
+} from "viem";
 
 import {
   AERODROME_CL_QUOTER_ABI,
@@ -16,7 +25,12 @@ import {
 } from "@/config/abis";
 
 import { type BotQuoteVenues } from "./bot-market-snapshot";
-import { type AtomicSpreadQuote, type SpreadVenue } from "./flash-routes";
+import {
+  type AtomicSpreadLoan,
+  type AtomicSpreadQuote,
+  spreadLeg2Input,
+  type SpreadVenue,
+} from "./flash-routes";
 
 export type SpreadLeg = "SELL" | "BUY";
 export const SPREAD_LEG_SLIPPAGE_BPS = 50n;
@@ -201,5 +215,151 @@ export function spreadLegCall(
     functionName: "multicall",
     args: [[swap, settle]],
     ...(nativeIn ? { value: amountIn } : {}),
+  };
+}
+
+const clQuoterAbi = parseAbi(["function factory() view returns (address)"]);
+const clFactoryAbi = parseAbi(["function getPool(address,address,int24) view returns (address)"]);
+const clPoolAbi = parseAbi(["function fee() view returns (uint24)"]);
+const volatileFactoryAbi = parseAbi([
+  "function getPool(address,address,bool) view returns (address)",
+  "function getFee(address,bool) view returns (uint256)",
+]);
+
+/**
+ * The live swap fee of the pool one leg trades, as a fraction (0.0005 = 0.05%), or null when it
+ * cannot be read. Slipstream fees are dynamic, so they are read from the pool itself.
+ */
+export async function readSpreadLegFeeRate(
+  client: Pick<PublicClient, "readContract">,
+  venues: BotQuoteVenues,
+  quote: AtomicSpreadQuote,
+  leg: SpreadLeg
+): Promise<number | null> {
+  const venue = spreadLegVenue(quote, leg);
+  if (venue === "UNISWAP") return quote.uniswapFee / 1_000_000;
+  try {
+    if (venue === "AERODROME_CL") {
+      const cl = clConfig(venues, quote);
+      const factory = await client.readContract({
+        address: cl.quoter,
+        abi: clQuoterAbi,
+        functionName: "factory",
+      });
+      const pool = await client.readContract({
+        address: factory,
+        abi: clFactoryAbi,
+        functionName: "getPool",
+        args: [venues.weth, venues.usdc, cl.tickSpacing],
+      });
+      if (pool === zeroAddress) return null;
+      const fee = await client.readContract({ address: pool, abi: clPoolAbi, functionName: "fee" });
+      return Number(fee) / 1_000_000;
+    }
+    const pool = await client.readContract({
+      address: venues.aerodromeFactory,
+      abi: volatileFactoryAbi,
+      functionName: "getPool",
+      args: [venues.weth, venues.usdc, false],
+    });
+    if (pool === zeroAddress) return null;
+    const fee = await client.readContract({
+      address: venues.aerodromeFactory,
+      abi: volatileFactoryAbi,
+      functionName: "getFee",
+      args: [pool, false],
+    });
+    return Number(fee) / 10_000; // basis points
+  } catch {
+    return null;
+  }
+}
+
+export interface SpreadModelSeed {
+  readonly uniswapPrice: number;
+  readonly aerodromePrice: number;
+  readonly uniswapFeeRate: number;
+  readonly aerodromeFeeRate: number;
+}
+
+/**
+ * Starting prices for the what-if model from the live round trip: the sell pool's price is what
+ * selling `principal` ETH receives there, the buy pool's is what buying ETH back costs there, both
+ * at the trade size and stated before the pool fee (the model charges the fee separately).
+ */
+export function spreadModelSeed(
+  quote: AtomicSpreadLoan,
+  sellFeeRate: number,
+  buyFeeRate: number
+): SpreadModelSeed | null {
+  const units = Number(formatEther(quote.principal));
+  const received = Number(formatUnits(quote.usdcMid, 6));
+  const spent = Number(formatUnits(spreadLeg2Input(quote.usdcMid), 6));
+  const bought = Number(formatEther(quote.wethOut));
+  if (!(units > 0 && received > 0 && spent > 0 && bought > 0)) return null;
+  if (!(sellFeeRate >= 0 && sellFeeRate < 1 && buyFeeRate >= 0 && buyFeeRate < 1)) return null;
+  const sellPrice = received / units / (1 - sellFeeRate);
+  const buyPrice = (spent / bought) * (1 - buyFeeRate);
+  const round = (x: number) => Number(x.toFixed(2));
+  return quote.sellVenue === "UNISWAP"
+    ? {
+        uniswapPrice: round(sellPrice),
+        aerodromePrice: round(buyPrice),
+        uniswapFeeRate: sellFeeRate,
+        aerodromeFeeRate: buyFeeRate,
+      }
+    : {
+        uniswapPrice: round(buyPrice),
+        aerodromePrice: round(sellPrice),
+        uniswapFeeRate: buyFeeRate,
+        aerodromeFeeRate: sellFeeRate,
+      };
+}
+
+export interface SpreadModelInputs {
+  readonly uniswapPrice: number;
+  readonly aerodromePrice: number;
+  readonly uniswapFeeRate: number;
+  readonly aerodromeFeeRate: number;
+}
+
+export interface SpreadModelResult {
+  readonly sellPrice: number;
+  readonly buyPrice: number;
+  readonly sellFeeRate: number;
+  readonly buyFeeRate: number;
+  /** (sell price - buy price) x units, before pool fees. Negative when buying back costs more. */
+  readonly grossUsd: number;
+  readonly feesUsd: number;
+  readonly netUsd: number;
+}
+
+/**
+ * The what-if round trip in a fixed direction: sell `units` ETH at the sell pool's price less its
+ * fee, buy the same ETH back at the buy pool's price plus its fee. Prices are before pool fees.
+ */
+export function spreadModel(
+  inputs: SpreadModelInputs,
+  sellOnUniswap: boolean,
+  units: number
+): SpreadModelResult | null {
+  const sellPrice = sellOnUniswap ? inputs.uniswapPrice : inputs.aerodromePrice;
+  const buyPrice = sellOnUniswap ? inputs.aerodromePrice : inputs.uniswapPrice;
+  const sellFeeRate = sellOnUniswap ? inputs.uniswapFeeRate : inputs.aerodromeFeeRate;
+  const buyFeeRate = sellOnUniswap ? inputs.aerodromeFeeRate : inputs.uniswapFeeRate;
+  if (!(sellPrice > 0 && buyPrice > 0 && units > 0)) return null;
+  if (!(sellFeeRate >= 0 && sellFeeRate < 1 && buyFeeRate >= 0 && buyFeeRate < 1)) return null;
+  const received = sellPrice * (1 - sellFeeRate) * units;
+  const paid = (buyPrice / (1 - buyFeeRate)) * units;
+  const grossUsd = (sellPrice - buyPrice) * units;
+  const netUsd = received - paid;
+  return {
+    sellPrice,
+    buyPrice,
+    sellFeeRate,
+    buyFeeRate,
+    grossUsd,
+    feesUsd: grossUsd - netUsd,
+    netUsd,
   };
 }

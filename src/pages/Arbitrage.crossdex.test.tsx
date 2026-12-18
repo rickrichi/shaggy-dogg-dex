@@ -72,10 +72,11 @@ vi.mock("@/lib/amm/flash-routes", async (original) => ({
   liveAtomicSpread: () => liveAtomicSpread(),
   feeCheckedFlashArgs: async () => [],
 }));
-const legs = vi.hoisted(() => ({ quote: vi.fn() }));
+const legs = vi.hoisted(() => ({ quote: vi.fn(), fee: vi.fn() }));
 vi.mock("@/lib/amm/cross-dex-legs", async (original) => ({
   ...(await original<typeof import("@/lib/amm/cross-dex-legs")>()),
   quoteSpreadLeg: (...args: unknown[]) => legs.quote(...args),
+  readSpreadLegFeeRate: (...args: unknown[]) => legs.fee(...args),
 }));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
@@ -100,6 +101,11 @@ beforeEach(() => {
   window.scrollTo = vi.fn();
   liveAtomicSpread.mockReset();
   legs.quote.mockReset();
+  legs.fee.mockReset();
+  // Live pool fees: Uniswap 0.05% on the sell side, Aerodrome CL 0.0177% on the buy side.
+  legs.fee.mockImplementation(async (...args: unknown[]) =>
+    args[3] === "SELL" ? 0.0005 : 0.000177
+  );
   wallet.connected = false;
   wallet.write.mockReset();
   wallet.simulate.mockReset();
@@ -156,8 +162,10 @@ describe("Cross-DEX tab atomic route", () => {
     const trip = await screen.findByTestId("live-round-trip");
     expect(trip).toHaveTextContent("Sell on Uniswap V3 0.05%:2877.98 USDC");
     expect(trip).toHaveTextContent("Buy back on Aerodrome CL (tick spacing 100):1.995000 ETH");
-    // 2 - 1.995 = -0.005 ETH at 1,438.99 USDC per ETH.
-    expect(trip).toHaveTextContent("-0.005000 ETH (-$7.19)");
+    // 2 - 1.995 = -0.005 ETH at 1,438.99 USDC per ETH, plus the 1.44 USDC leg 2 leaves unspent.
+    expect(trip).toHaveTextContent("ETH back vs sold:-0.005000 ETH");
+    expect(trip).toHaveTextContent("USDC kept (0.05% buffer):+1.44 USDC");
+    expect(trip).toHaveTextContent("Net Before Gas:-$5.76");
     expect(trip).toHaveTextContent("block #123");
     expect(screen.getByText("⚠️ SPREAD BELOW PROFIT THRESHOLD")).toBeInTheDocument();
     expect(
@@ -168,10 +176,17 @@ describe("Cross-DEX tab atomic route", () => {
         name: "⚡ Leg 2: Buy ETH with USDC on Aerodrome CL (tick spacing 100)",
       })
     ).toBeInTheDocument();
-    // The typed-price model is labelled and uses the pools' fee rates, not a recommendation.
-    expect(screen.getByTestId("what-if-model")).toHaveTextContent(
-      "What-if model (your prices, not a quote)"
-    );
+    // The what-if model starts from the same round trip, in the same direction, and agrees with it.
+    const model = await screen.findByTestId("what-if-model");
+    await waitFor(() => expect(model).toHaveTextContent("Sell on Uniswap at:$1439.71"));
+    expect(model).toHaveTextContent("Buy back on Aerodrome at:$1441.62");
+    expect(model).toHaveTextContent("Pool fees (0.0500% / 0.0177%)");
+    expect(model).toHaveTextContent(/Modelled net:-\$5\.7\d/);
+    expect(screen.getByLabelText("Uniswap V3 Price ($)")).toHaveValue(1439.71);
+    expect(screen.getByLabelText("Aerodrome Price ($)")).toHaveValue(1441.62);
+    // Typing a better buy price shows what it would take; nothing trades from it.
+    fireEvent.change(screen.getByLabelText("Aerodrome Price ($)"), { target: { value: "1430" } });
+    expect(model).toHaveTextContent(/Modelled net:\+\$1\d\.\d\d/);
   });
 
   it("follows the live direction when Aerodrome pays more", async () => {

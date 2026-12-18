@@ -87,17 +87,19 @@ import {
 } from "@/lib/amm/ai-arbitrage-bot";
 import {
   type BotQuoteVenues,
-  fetchLiveBotQuotes,
   type LiveBotQuotes,
   v3TriangularSwapCall,
 } from "@/lib/amm/bot-market-snapshot";
 import {
   quoteSpreadLeg,
+  readSpreadLegFeeRate,
   SPREAD_LEG_SLIPPAGE_BPS,
   type SpreadLeg,
   spreadLegCall,
   spreadLegMinimum,
   spreadLegVenue,
+  spreadModel,
+  spreadModelSeed,
 } from "@/lib/amm/cross-dex-legs";
 import { liveFlashPreview, routeLabel } from "@/lib/amm/flash-preview";
 import {
@@ -1012,46 +1014,77 @@ export default function Arbitrage() {
     };
   }, [dualUnits, isCrossDexTab]);
 
-  // Seed only the separate Cross-DEX model; the triangular panel has size-matched pinned quotes.
+  // The what-if model starts from the live round trip: the sell pool's price is what selling the
+  // units receives there, the buy pool's what buying them back costs there, each before its live
+  // pool fee. It is filled once per trade size; typed prices are kept until the size changes.
   const [liveRatesStatus, setLiveRatesStatus] = useState<"loading" | "live" | "unavailable">(
     "loading"
   );
-  // Each pool's fee for the what-if model; 0.30% until live rates arrive.
   const [dualFeeRates, setDualFeeRates] = useState({ uniswap: 0.003, aerodrome: 0.003 });
+  const modelSeededForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (activeArbitrageTab !== "dualpool") return;
+    if (!isCrossDexTab) {
+      modelSeededForRef.current = null;
+      return;
+    }
+    if (atomicRoute.status === "none" && modelSeededForRef.current !== String(dualUnits)) {
+      setLiveRatesStatus("unavailable");
+      return;
+    }
+    if (atomicRoute.status !== "ready") return;
+    const key = formatEther(atomicRoute.quote.principal);
+    if (modelSeededForRef.current === key) return;
+    modelSeededForRef.current = key;
+    const { quote, block } = atomicRoute;
     let cancelled = false;
-    fetchLiveBotQuotes(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES, 1).then((live) => {
-      if (cancelled) return;
-      if (!live || live.aerodromeEthPrice <= 0 || live.uniswapEthPrice <= 0) {
-        setLiveRatesStatus("unavailable");
-        return;
-      }
-      setDualPoolAPrice(Number(live.uniswapEthPrice.toFixed(2)));
-      setDualPoolBPrice(Number(live.aerodromeEthPrice.toFixed(2)));
-      setDualFeeRates({ uniswap: live.uniswapFeeRate, aerodrome: live.aerodromeFeeRate });
-      setLiveRatesStatus("live");
-    });
+    const pinned = quoteClientAtBlock(BASE_QUOTE_CLIENT, block);
+    Promise.all([
+      readSpreadLegFeeRate(pinned, BOT_QUOTE_VENUES, quote, "SELL"),
+      readSpreadLegFeeRate(pinned, BOT_QUOTE_VENUES, quote, "BUY"),
+    ])
+      .then(([sellFee, buyFee]) => {
+        if (cancelled) return;
+        const seed =
+          sellFee === null || buyFee === null ? null : spreadModelSeed(quote, sellFee, buyFee);
+        if (!seed) {
+          modelSeededForRef.current = null;
+          setLiveRatesStatus("unavailable");
+          return;
+        }
+        setDualPoolAPrice(seed.uniswapPrice);
+        setDualPoolBPrice(seed.aerodromePrice);
+        setDualFeeRates({ uniswap: seed.uniswapFeeRate, aerodrome: seed.aerodromeFeeRate });
+        setLiveRatesStatus("live");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          modelSeededForRef.current = null;
+          setLiveRatesStatus("unavailable");
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [activeArbitrageTab]);
+  }, [atomicRoute, isCrossDexTab, dualUnits]);
+  const modelSellsOnUniswap =
+    atomicRoute.status === "ready" ? atomicRoute.quote.sellVenue === "UNISWAP" : null;
+  const dualPoolResult = useMemo(
+    () =>
+      modelSellsOnUniswap === null
+        ? null
+        : spreadModel(
+            {
+              uniswapPrice: dualPoolAPrice,
+              aerodromePrice: dualPoolBPrice,
+              uniswapFeeRate: dualFeeRates.uniswap,
+              aerodromeFeeRate: dualFeeRates.aerodrome,
+            },
+            modelSellsOnUniswap,
+            dualUnits
+          ),
+    [dualPoolAPrice, dualPoolBPrice, dualUnits, dualFeeRates, modelSellsOnUniswap]
+  );
   const [isExecutingSpread, setIsExecutingSpread] = useState<boolean>(false);
-
-  const dualPoolResult = useMemo(() => {
-    try {
-      return ShaggyDoggQuantAiEngine.calculateDualPoolCrossDexSpread({
-        poolAPrice: dualPoolAPrice,
-        poolBPrice: dualPoolBPrice,
-        amountUnits: dualUnits,
-        poolAFeeRate: dualFeeRates.uniswap,
-        poolBFeeRate: dualFeeRates.aerodrome,
-        l2GasUsd: 0.08,
-      });
-    } catch {
-      return null;
-    }
-  }, [dualPoolAPrice, dualPoolBPrice, dualUnits, dualFeeRates]);
 
   const handleExecuteLiveSpreadLeg = useCallback(
     async (leg: SpreadLeg) => {
@@ -3671,7 +3704,7 @@ export default function Arbitrage() {
                 <CardContent className="space-y-4">
                   <p className="text-xs text-slate-500">
                     {liveRatesStatus === "live"
-                      ? "Rates loaded from live Base quotes (1 WETH size). Edit to model other prices."
+                      ? `Starting prices come from the live round trip at ${dualUnits} ETH: what selling receives on one pool and what buying back costs on the other, before each pool's live fee. Edit to model other prices.`
                       : liveRatesStatus === "loading"
                         ? "Loading live Base rates..."
                         : "Live Base rates unavailable: these are placeholder numbers, not market prices."}
@@ -3715,30 +3748,38 @@ export default function Arbitrage() {
                       <p className="font-bold uppercase tracking-wider text-slate-500">
                         What-if model (your prices, not a quote)
                       </p>
+                      <div className="flex justify-between gap-3">
+                        <span>Sell on {modelSellsOnUniswap ? "Uniswap" : "Aerodrome"} at:</span>
+                        <span className="font-mono">${dualPoolResult.sellPrice.toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <span>Buy back on {modelSellsOnUniswap ? "Aerodrome" : "Uniswap"} at:</span>
+                        <span className="font-mono">${dualPoolResult.buyPrice.toFixed(2)}</span>
+                      </div>
                       <div className="flex justify-between">
                         <span>Gross spread:</span>
-                        <span className="font-mono">
-                          ${dualPoolResult.grossSpread.toFixed(2)} (
-                          {dualPoolResult.grossSpreadPct.toFixed(2)}%)
-                        </span>
+                        <span className="font-mono">${dualPoolResult.grossUsd.toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between">
                         <span>
-                          Pool fees ({(dualFeeRates.uniswap * 100).toFixed(2)}% /{" "}
-                          {(dualFeeRates.aerodrome * 100).toFixed(2)}%):
+                          Pool fees ({(dualPoolResult.sellFeeRate * 100).toFixed(4)}% /{" "}
+                          {(dualPoolResult.buyFeeRate * 100).toFixed(4)}%):
                         </span>
-                        <span className="font-mono">
-                          ${(dualPoolResult.poolAFeeUsd + dualPoolResult.poolBFeeUsd).toFixed(2)}
-                        </span>
+                        <span className="font-mono">${dualPoolResult.feesUsd.toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between">
                         <span>Modelled net:</span>
-                        <span className="font-mono">${dualPoolResult.netProfitUsd.toFixed(2)}</span>
+                        <span
+                          className={`font-mono font-bold ${dualPoolResult.netUsd > 0 ? "text-emerald-600" : "text-rose-600"}`}
+                        >
+                          {dualPoolResult.netUsd >= 0 ? "+" : "-"}$
+                          {Math.abs(dualPoolResult.netUsd).toFixed(2)}
+                        </span>
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        Uses only the prices typed above, with no price impact and no buy-side
-                        spread. Nothing is traded from it: the live round trip decides direction,
-                        and every swap's minimum comes from a fresh quote.
+                        Follows the live direction. Untouched, it matches the live round trip; type
+                        other prices to see what it would take to profit. Nothing is traded from it:
+                        every swap's minimum comes from a fresh quote.
                       </p>
                     </div>
                   )}
@@ -3759,7 +3800,11 @@ export default function Arbitrage() {
                       const net = q.wethOut - q.principal;
                       const usdPerEth =
                         Number(formatUnits(q.usdcMid, 6)) / Number(formatEther(q.principal));
-                      const netUsd = Number(formatEther(net)) * usdPerEth;
+                      // Leg 2 spends 99.95% of leg 1's USDC; the rest stays in the wallet.
+                      const leftover = q.usdcMid - spreadLeg2Input(q.usdcMid);
+                      const leftoverUsd = Number(formatUnits(leftover, 6));
+                      const netUsd = Number(formatEther(net)) * usdPerEth + leftoverUsd;
+                      const profitable = netUsd > 0;
                       const sellName = spreadVenueLabel(q.sellVenue, q);
                       const buyName = spreadVenueLabel(q.buyVenue, q);
                       return (
@@ -3783,14 +3828,25 @@ export default function Arbitrage() {
                                 {Number(formatEther(q.wethOut)).toFixed(6)} ETH
                               </span>
                             </div>
+                            <div className="flex justify-between gap-3 text-gray-500">
+                              <span>ETH back vs sold:</span>
+                              <span className="font-mono text-slate-700">
+                                {net > 0n ? "+" : ""}
+                                {Number(formatEther(net)).toFixed(6)} ETH
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-3 text-gray-500">
+                              <span>USDC kept (0.05% buffer):</span>
+                              <span className="font-mono text-slate-700">
+                                +{leftoverUsd.toFixed(2)} USDC
+                              </span>
+                            </div>
                             <div className="flex items-center justify-between border-t pt-2 text-sm">
                               <span className="font-bold text-gray-900">Net Before Gas:</span>
                               <span
-                                className={`font-mono text-lg font-black ${net > 0n ? "text-emerald-600" : "text-rose-600"}`}
+                                className={`font-mono text-lg font-black ${profitable ? "text-emerald-600" : "text-rose-600"}`}
                               >
-                                {net > 0n ? "+" : ""}
-                                {Number(formatEther(net)).toFixed(6)} ETH ({netUsd >= 0 ? "+" : "-"}
-                                ${Math.abs(netUsd).toFixed(2)})
+                                {netUsd >= 0 ? "+" : "-"}${Math.abs(netUsd).toFixed(2)}
                               </span>
                             </div>
                             <p className="text-[11px] text-gray-400">
@@ -3801,7 +3857,7 @@ export default function Arbitrage() {
 
                           <div
                             className={`rounded-xl border p-4 text-center ${
-                              net > 0n
+                              profitable
                                 ? "border-emerald-300 bg-emerald-50 text-emerald-900"
                                 : "border-slate-200 bg-slate-50 text-slate-700"
                             }`}
@@ -3810,11 +3866,11 @@ export default function Arbitrage() {
                               Optimal Route
                             </p>
                             <p className="mt-1 text-sm font-black">
-                              {net > 0n
+                              {profitable
                                 ? `🛒 SELL ON ${sellName.toUpperCase()} ➔ BUY ON ${buyName.toUpperCase()}`
                                 : "⚠️ SPREAD BELOW PROFIT THRESHOLD"}
                             </p>
-                            {net <= 0n && (
+                            {!profitable && (
                               <p className="mt-1 text-[11px]">
                                 Least-losing direction: sell on {sellName}, buy back on {buyName}.
                               </p>
