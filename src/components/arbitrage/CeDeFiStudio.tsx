@@ -126,6 +126,7 @@ export function CeDeFiStudio({
     scanning: isScanningTriangular,
     error: scanError,
     lastSuccessAt,
+    takerFee,
     scan: scanKrakenTriangular,
   } = useKrakenScanner();
   const [isExecutingKrakenTrade, setIsExecutingKrakenTrade] = useState(false);
@@ -403,6 +404,13 @@ export function CeDeFiStudio({
             Browser suspension or closing the app stops browser-based scans. Trades require
             confirmation.
           </p>
+          {takerFee !== null && (
+            <p className="text-xs text-slate-300">
+              Public scan estimates apply {(takerFee * 100).toFixed(2)}% taker fees to each leg.
+              Your account fee tier, exchange minimums and actual fills need verification before
+              trading.
+            </p>
+          )}
           {scanError && (
             <p role="alert" className="text-xs text-amber-200">
               {scanError}{" "}

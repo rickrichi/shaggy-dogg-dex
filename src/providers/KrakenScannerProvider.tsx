@@ -35,6 +35,7 @@ interface ScannerState {
   scanning: boolean;
   error: string | null;
   lastSuccessAt: number | null;
+  takerFee: number | null;
   scan: () => Promise<void>;
 }
 const ScannerContext = createContext<ScannerState | null>(null);
@@ -55,6 +56,7 @@ export function KrakenScannerProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [lastSuccessAt, setLastSuccessAt] = useState<number | null>(null);
   const pending = useRef<AbortController | null>(null);
+  const [takerFee, setTakerFee] = useState<number | null>(null);
   const setEnabled = useCallback((enabled: boolean) => setSettings((s) => ({ ...s, enabled })), []);
   const setCapital = useCallback(
     (capital: number) => setSettings((s) => ({ ...s, capital: capital === 100 ? 100 : 25 })),
@@ -77,7 +79,9 @@ export function KrakenScannerProvider({ children }: { children: ReactNode }) {
     try {
       const response = await fetch(
         `${ARB_API_URL}/api/kraken/triangular/scan?capital_usdc=${settings.capital}`,
-        { signal: controller.signal }
+        {
+          signal: controller.signal,
+        }
       );
       if (!response.ok)
         throw new Error(
@@ -90,6 +94,14 @@ export function KrakenScannerProvider({ children }: { children: ReactNode }) {
         throw new Error("Kraken scanner returned an invalid response.");
       if (!controller.signal.aborted) {
         setOpportunities(result.opportunities);
+        setTakerFee(
+          typeof result.takerFee === "number" &&
+            Number.isFinite(result.takerFee) &&
+            result.takerFee >= 0 &&
+            result.takerFee < 1
+            ? result.takerFee
+            : null
+        );
         setLastSuccessAt(Date.now());
         setError(null);
       }
@@ -100,6 +112,7 @@ export function KrakenScannerProvider({ children }: { children: ReactNode }) {
           failure instanceof Error ? failure.message : "Kraken scanner could not be reached."
         );
       } else if (pending.current === controller) {
+        setOpportunities([]);
         setError("Kraken scan timed out.");
       }
     } finally {
@@ -151,9 +164,20 @@ export function KrakenScannerProvider({ children }: { children: ReactNode }) {
       scanning,
       error,
       lastSuccessAt,
+      takerFee,
       scan,
     }),
-    [settings, setEnabled, setCapital, opportunities, scanning, error, lastSuccessAt, scan]
+    [
+      settings,
+      setEnabled,
+      setCapital,
+      opportunities,
+      scanning,
+      error,
+      lastSuccessAt,
+      takerFee,
+      scan,
+    ]
   );
   return <ScannerContext.Provider value={value}>{children}</ScannerContext.Provider>;
 }

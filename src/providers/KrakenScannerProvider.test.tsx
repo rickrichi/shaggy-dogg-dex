@@ -14,6 +14,7 @@ function Controls() {
       <button onClick={() => void scanner.scan()}>Manual scan</button>
       <output>{scanner.enabled ? "Scanning ON" : "Scanning OFF"}</output>
       <output>Routes: {scanner.opportunities.length}</output>
+      <output>Fee: {scanner.takerFee ?? "unknown"}</output>
       {scanner.error && <p role="alert">{scanner.error}</p>}
       <Link to="/away">Leave scanner</Link>
     </>
@@ -53,6 +54,15 @@ const click = async (name: string) => {
 };
 
 describe("background Kraken scanning", () => {
+  it("publishes the public scanner fee assumption", async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ opportunities: [], takerFee: 0.008 }),
+    } as Response);
+    show();
+    await click("Toggle scanning");
+    expect(screen.getByText("Fee: 0.008")).toBeVisible();
+  });
   it("keeps making scan requests while the scanner page is unmounted and stays ON on return", async () => {
     show();
     expect(fetch).not.toHaveBeenCalled();

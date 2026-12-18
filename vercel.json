@@ -58,6 +58,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/kraken/triangular/scan",
+      "destination": "https://34-9-52-175.sslip.io/api/arbitrage/kraken/triangular/scan"
+    },
+    {
       "source": "/.well-known/oauth-protected-resource",
       "destination": "/api/agents-relay?__path=metadata"
     },
