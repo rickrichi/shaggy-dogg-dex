@@ -1,20 +1,12 @@
 // src/lib/amm/flash-preview.ts
 // The live economics for the Flash Loans page: exactly the route "Dispatch Live Aave Flash Loan"
-// would take (top-ranked middle asset, best Uniswap V3 fee-tier cycle through it) and what it
-// returns against principal + Aave's live premium. Gas and the min-profit target are checked by
-// Dispatch at send time and are not part of this preview.
-import {
-  type BotQuoteVenues,
-  rankMidAssetCandidates,
-  type TriangularCandidate,
-} from "./bot-market-snapshot";
-import {
-  bestV3Cycle,
-  flashPremium,
-  flashTriangleTokens,
-  readAavePremiumBps,
-  type V3Cycle,
-} from "./flash-routes";
+// would take and what it returns against principal + Aave's live premium. The route comes from
+// searchFlashCycles: every middle asset, both cycle directions and four borrow sizes up to the
+// entered amount, ranked by edge. Gas and the min-profit target are checked by Dispatch at send
+// time and are not part of this preview. Pass a block-pinned client.
+import { type BotQuoteVenues, type TriangularCandidate } from "./bot-market-snapshot";
+import { readAavePremiumBps, type V3Cycle } from "./flash-routes";
+import { type FlashDirection, type FlashSearch, searchFlashCycles } from "./flash-search";
 
 import type { Address, PublicClient } from "viem";
 
@@ -22,15 +14,18 @@ export type FlashPreview =
   | {
       kind: "route";
       mid: TriangularCandidate;
+      direction: FlashDirection;
       cycle: V3Cycle;
       premiumBps: number;
+      /** The selected borrow size: the entered amount or a smaller searched size. */
       principal: bigint;
       premium: bigint;
       owed: bigint;
       /** amountOut - owed; negative when the cycle loses money before gas. */
       edge: bigint;
+      search: FlashSearch;
     }
-  | { kind: "held"; reason: string };
+  | { kind: "held"; reason: string; search?: FlashSearch };
 
 export async function liveFlashPreview(
   client: Pick<PublicClient, "multicall" | "readContract">,
@@ -43,27 +38,30 @@ export async function liveFlashPreview(
     return { kind: "held", reason: "Flash routes borrow USDC or WETH only." };
   }
   if (principal <= 0n) return { kind: "held", reason: "Enter a borrow amount." };
-  const ranked = await rankMidAssetCandidates(client, venues);
-  const mid = ranked[0];
-  if (!mid) return { kind: "held", reason: "No middle asset currently quotes on both legs." };
-  const { tokens } = flashTriangleTokens(asset, venues, mid.address);
-  const [cycle, premiumBps] = await Promise.all([
-    bestV3Cycle(client, venues.uniswapV3Quoter, tokens, principal),
-    readAavePremiumBps(client, aavePool),
-  ]);
-  if (!cycle)
-    return { kind: "held", reason: `No Uniswap V3 liquidity for the ${mid.symbol} cycle.` };
-  const premium = flashPremium(principal, premiumBps);
-  const owed = principal + premium;
+  const premiumBps = await readAavePremiumBps(client, aavePool);
+  const search = await searchFlashCycles(client, venues, asset, principal, premiumBps);
+  const best = search.rows[0];
+  if (!best) {
+    return {
+      kind: "held",
+      reason:
+        search.rpcUnavailable > 0
+          ? `RPC errors left ${search.rpcUnavailable} quotes unavailable; no complete route verified.`
+          : "No complete Uniswap V3 cycle quotes for any middle asset right now.",
+      search,
+    };
+  }
   return {
     kind: "route",
-    mid,
-    cycle,
+    mid: best.candidate,
+    direction: best.direction,
+    cycle: { tokens: best.path.tokens, fees: best.path.fees, amountOut: best.amounts[3] },
     premiumBps,
-    principal,
-    premium,
-    owed,
-    edge: cycle.amountOut - owed,
+    principal: best.principal,
+    premium: best.premium,
+    owed: best.owed,
+    edge: best.edge,
+    search,
   };
 }
 

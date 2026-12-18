@@ -159,14 +159,6 @@ async function readSearchContracts(
   }
   return results;
 }
-interface State {
-  candidate: TriangularCandidate;
-  direction: TriangularSearchRow["direction"];
-  principal: bigint;
-  tokens: V3Path["tokens"];
-  amounts: bigint[];
-  fees: number[];
-}
 const tiers = V3_FEE_TIERS.map((t) => t.fee);
 const amountOut = (r: { status: string; result?: unknown } | undefined) => {
   const out = r?.status === "success" && Array.isArray(r.result) ? r.result[0] : undefined;
@@ -174,6 +166,116 @@ const amountOut = (r: { status: string; result?: unknown } | undefined) => {
 };
 export function triangularSearchSizes(maxWei: bigint) {
   return [...new Set([maxWei, maxWei / 2n, maxWei / 4n, maxWei / 8n].filter((x) => x > 0n))];
+}
+export interface CycleSeed<T> {
+  readonly tag: T;
+  readonly principal: bigint;
+  readonly tokens: V3Path["tokens"];
+}
+export interface QuotedCycle<T> {
+  readonly tag: T;
+  readonly principal: bigint;
+  readonly path: V3Path;
+  readonly amounts: readonly [bigint, bigint, bigint, bigint];
+}
+export interface RpcCoverage {
+  retries: number;
+  unavailable: number;
+}
+/**
+ * Shared engine for three-hop Uniswap V3 cycles. Per hop it keeps the fee tier with the largest
+ * output at the actual intermediate amount (identical quote requests are shared), then quotes each
+ * complete selected path again; only that full-path output is returned. Requires a block-pinned
+ * client. Batches go through readSearchContracts, so RPC gas caps and transient failures are
+ * re-quoted and anything still missing is counted in `rpc.unavailable`.
+ */
+export async function quoteThreeHopCycles<T>(
+  client: ReadClient,
+  quoter: Address,
+  seeds: ReadonlyArray<CycleSeed<T>>,
+  rpc: RpcCoverage
+): Promise<{
+  cycles: Array<QuotedCycle<T>>;
+  /** Paths that survived per-hop selection but whose full-path quote failed. */
+  unverified: Array<{ tag: T; principal: bigint; path: V3Path }>;
+  quoteCalls: number;
+}> {
+  let states = seeds.map((seed) => ({ ...seed, amounts: [seed.principal], fees: [] as number[] }));
+  let quoteCalls = 0;
+  for (let leg = 0; leg < 3 && states.length; leg++) {
+    const indices = new Map<string, number>();
+    const calls: SearchCall[] = [];
+    const byState = states.map((state) =>
+      tiers.map((fee) => {
+        const from = state.tokens[leg]!,
+          to = state.tokens[leg + 1]!,
+          input = state.amounts[leg]!;
+        const key = `${from.toLowerCase()}/${to.toLowerCase()}/${input}/${fee}`;
+        if (!indices.has(key)) {
+          indices.set(key, calls.length);
+          calls.push({
+            address: quoter,
+            abi: UNISWAP_V3_QUOTER_V2_ABI as Abi,
+            functionName: "quoteExactInputSingle",
+            args: [{ tokenIn: from, tokenOut: to, amountIn: input, fee, sqrtPriceLimitX96: 0n }],
+          });
+        }
+        return indices.get(key)!;
+      })
+    );
+    quoteCalls += calls.length;
+    const results = await readSearchContracts(client, calls, rpc);
+    const next: typeof states = [];
+    states.forEach((state, i) => {
+      let best: { out: bigint; fee: number } | null = null;
+      byState[i]!.forEach((index, j) => {
+        const out = amountOut(results[index]);
+        if (out !== null && (!best || out > best.out)) best = { out, fee: tiers[j]! };
+      });
+      if (best) {
+        const selected = best as { out: bigint; fee: number };
+        next.push({
+          ...state,
+          amounts: [...state.amounts, selected.out],
+          fees: [...state.fees, selected.fee],
+        });
+      }
+    });
+    states = next;
+  }
+  const paths = states.map((s) => ({
+    tokens: s.tokens,
+    fees: s.fees as unknown as V3Path["fees"],
+  }));
+  const full = states.length
+    ? await readSearchContracts(
+        client,
+        paths.map((path, i) => ({
+          address: quoter,
+          abi: UNISWAP_V3_QUOTER_V2_ABI as Abi,
+          functionName: "quoteExactInput",
+          args: [encodeV3Path(path.tokens, path.fees), states[i]!.principal],
+        })),
+        rpc
+      )
+    : [];
+  quoteCalls += paths.length;
+  const cycles: Array<QuotedCycle<T>> = [];
+  const unverified: Array<{ tag: T; principal: bigint; path: V3Path }> = [];
+  states.forEach((state, i) => {
+    const out = amountOut(full[i]);
+    if (out === null) {
+      unverified.push({ tag: state.tag, principal: state.principal, path: paths[i]! });
+      return;
+    }
+    cycles.push({
+      tag: state.tag,
+      principal: state.principal,
+      path: paths[i]!,
+      amounts: [state.principal, state.amounts[1]!, state.amounts[2]!, out],
+    });
+  });
+  return { cycles, unverified, quoteCalls };
 }
 /** Requires a block-pinned client. Each triangle uses three distinct pools. For monotone pool
  * outputs, retaining the largest intermediate output per hop maximizes terminal token output.
@@ -205,105 +307,38 @@ export async function searchTriangularCycles(
   if (gasPriceWei < 0n) throw new Error("Invalid gas price.");
   const rpc = { retries: 0, unavailable: 0 };
   const quotedAtMs = Date.now();
-  let states: State[] = sizesWei.flatMap((principal) =>
+  const seeds: Array<
+    CycleSeed<{ candidate: TriangularCandidate; direction: TriangularSearchRow["direction"] }>
+  > = sizesWei.flatMap((principal) =>
     candidates.flatMap((candidate) => [
       {
-        candidate,
+        tag: { candidate, direction: "WETH_USDC_MID_WETH" as const },
         principal,
-        direction: "WETH_USDC_MID_WETH" as const,
         tokens: [venues.weth, venues.usdc, candidate.address, venues.weth] as V3Path["tokens"],
-        amounts: [principal],
-        fees: [],
       },
       {
-        candidate,
+        tag: { candidate, direction: "WETH_MID_USDC_WETH" as const },
         principal,
-        direction: "WETH_MID_USDC_WETH" as const,
         tokens: [venues.weth, candidate.address, venues.usdc, venues.weth] as V3Path["tokens"],
-        amounts: [principal],
-        fees: [],
       },
     ])
   );
-  const routesScreened = states.length;
-  let quoteCalls = 0;
-  for (let leg = 0; leg < 3 && states.length; leg++) {
-    const indices = new Map<string, number>();
-    const calls: Array<{
-      address: Address;
-      abi: Abi;
-      functionName: string;
-      args: readonly unknown[];
-    }> = [];
-    const byState = states.map((state) =>
-      tiers.map((fee) => {
-        const from = state.tokens[leg]!,
-          to = state.tokens[leg + 1]!,
-          input = state.amounts[leg]!;
-        const key = `${from.toLowerCase()}/${to.toLowerCase()}/${input}/${fee}`;
-        if (!indices.has(key)) {
-          indices.set(key, calls.length);
-          calls.push({
-            address: venues.uniswapV3Quoter,
-            abi: UNISWAP_V3_QUOTER_V2_ABI as Abi,
-            functionName: "quoteExactInputSingle",
-            args: [{ tokenIn: from, tokenOut: to, amountIn: input, fee, sqrtPriceLimitX96: 0n }],
-          });
-        }
-        return indices.get(key)!;
-      })
-    );
-    quoteCalls += calls.length;
-    const results = await readSearchContracts(client, calls, rpc);
-    const next: State[] = [];
-    states.forEach((state, i) => {
-      let best: { out: bigint; fee: number } | null = null;
-      byState[i]!.forEach((index, j) => {
-        const out = amountOut(results[index]);
-        if (out !== null && (!best || out > best.out)) best = { out, fee: tiers[j]! };
-      });
-      if (best) {
-        const selected = best as { out: bigint; fee: number };
-        next.push({
-          ...state,
-          amounts: [...state.amounts, selected.out],
-          fees: [...state.fees, selected.fee],
-        });
-      }
-    });
-    states = next;
-  }
-  const paths = states.map((s) => ({
-    tokens: s.tokens,
-    fees: s.fees as unknown as V3Path["fees"],
-  }));
-  const full = states.length
-    ? await readSearchContracts(
-        client,
-        paths.map((path, i) => ({
-          address: venues.uniswapV3Quoter,
-          abi: UNISWAP_V3_QUOTER_V2_ABI as Abi,
-          functionName: "quoteExactInput",
-          args: [encodeV3Path(path.tokens, path.fees), states[i]!.principal],
-        })),
-        rpc
-      )
-    : [];
-  quoteCalls += paths.length;
+  const routesScreened = seeds.length;
+  const { cycles, unverified, quoteCalls } = await quoteThreeHopCycles(
+    client,
+    venues.uniswapV3Quoter,
+    seeds,
+    rpc
+  );
   const fee = bufferedGasFee(MEASURED_GAS_UNITS.triangular * gasPriceWei);
-  const rows: TriangularSearchRow[] = [];
-  states.forEach((state, i) => {
-    const out = amountOut(full[i]);
-    if (out === null) return;
-    rows.push({
-      candidate: state.candidate,
-      direction: state.direction,
-      principal: state.principal,
-      path: paths[i]!,
-      amounts: [state.principal, state.amounts[1]!, state.amounts[2]!, out],
-      netAfterL2Wei: out - state.principal - fee,
-    });
-  });
+  const rows: TriangularSearchRow[] = cycles.map((c) => ({
+    candidate: c.tag.candidate,
+    direction: c.tag.direction,
+    principal: c.principal,
+    path: c.path,
+    amounts: c.amounts,
+    netAfterL2Wei: c.amounts[3] - c.principal - fee,
+  }));
   rows.sort((a, b) =>
     a.netAfterL2Wei === b.netAfterL2Wei ? 0 : a.netAfterL2Wei > b.netAfterL2Wei ? -1 : 1
   );
@@ -332,12 +367,14 @@ export async function searchTriangularCycles(
         fullyQuotedCandidates: [...new Set(rows.map((r) => r.candidate.symbol))],
         direction: winner.direction,
         referenceProbeUsdc: "none; size-matched",
-        paths: states
-          .map((state, i) => ({
-            path: paths[i]!,
-            amountOut: state.principal === winner.principal ? amountOut(full[i]) : null,
-          }))
-          .filter((_p, i) => states[i]!.principal === winner.principal),
+        paths: [
+          ...rows
+            .filter((r) => r.principal === winner.principal)
+            .map((r) => ({ path: r.path, amountOut: r.amounts[3] as bigint | null })),
+          ...unverified
+            .filter((u) => u.principal === winner.principal)
+            .map((u) => ({ path: u.path, amountOut: null })),
+        ],
       },
       midAsset: winner.candidate,
       triangularPath: winner.path,

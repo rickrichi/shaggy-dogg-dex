@@ -90,20 +90,15 @@ import {
   type BotQuoteVenues,
   fetchLiveBotQuotes,
   type LiveBotQuotes,
-  rankMidAssetCandidates,
   v3TriangularSwapCall,
 } from "@/lib/amm/bot-market-snapshot";
 import { liveFlashPreview, routeLabel } from "@/lib/amm/flash-preview";
 import {
   type AtomicSpreadLoan,
   atomicSpreadSteps,
-  bestV3Cycle,
   feeCheckedFlashArgs,
   type FlashArbitrageArgs,
-  flashPremium,
-  flashTriangleTokens,
   liveAtomicSpread,
-  readAavePremiumBps,
   spreadVenueLabel,
   v3ExactInputStep,
 } from "@/lib/amm/flash-routes";
@@ -122,6 +117,7 @@ import {
   fetchForensicScanContext,
   forensicPoolAddresses,
   type ProfitabilityReport,
+  quoteClientAtBlock,
   recordForensicFullFee,
   recordForensicSimulation,
 } from "@/lib/amm/profitability-forensics";
@@ -1308,16 +1304,15 @@ export default function Arbitrage() {
       }
       const principal =
         flashBorrowAmount > 0 ? parseUnits(flashBorrowAmount.toString(), assetConfig.decimals) : 0n;
-      const [preview, block] = await Promise.all([
-        liveFlashPreview(
-          BASE_QUOTE_CLIENT,
-          BOT_QUOTE_VENUES,
-          BASE_AAVE_POOL,
-          flashBorrowAsset,
-          principal
-        ),
-        BASE_QUOTE_CLIENT.getBlockNumber(),
-      ]);
+      // Every quote and the Aave premium are read at one block.
+      const block = await BASE_QUOTE_CLIENT.getBlockNumber();
+      const preview = await liveFlashPreview(
+        quoteClientAtBlock(BASE_QUOTE_CLIENT, block),
+        BOT_QUOTE_VENUES,
+        BASE_AAVE_POOL,
+        flashBorrowAsset,
+        principal
+      );
       return {
         ...preview,
         asset: flashBorrowAsset as "USDC" | "WETH",
@@ -1412,6 +1407,8 @@ export default function Arbitrage() {
         const assetConfig =
           BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS] ?? BASE_ASSETS.USDC;
         const borrowAmountBigInt = parseUnits(flashBorrowAmount.toString(), assetConfig.decimals);
+        // What is actually borrowed: the searched route may pick a smaller size than entered.
+        let sentPrincipal = borrowAmountBigInt;
 
         // Atomic router: price the cycle live on Uniswap V3 and run it as one generic step. The router
         // reverts unless it ends with principal + Aave premium + minNetProfit.
@@ -1427,38 +1424,23 @@ export default function Arbitrage() {
             isAutoDispatchingRef.current = false;
             return;
           }
-          const ranked = await rankMidAssetCandidates(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES);
-          const bestCandidate = ranked[0];
-          if (!bestCandidate) {
-            addTerminalLog(
-              "danger",
-              "🛡️ [HELD] No candidate middle asset currently quotes on both legs. Nothing sent."
-            );
-            toast.error("No viable route", { id: toastId, description: "Nothing was sent." });
-            setIsExecutingFlash(false);
-            isAutoDispatchingRef.current = false;
-            return;
-          }
-          const { tokens } = flashTriangleTokens(
-            flashBorrowAsset,
+          // Same search as the panel, pinned to one block: every middle asset, both directions and
+          // four borrow sizes up to the entered amount. The best route may borrow less.
+          const quoteBlock = await BASE_QUOTE_CLIENT.getBlockNumber();
+          const preview = await liveFlashPreview(
+            quoteClientAtBlock(BASE_QUOTE_CLIENT, quoteBlock),
             BOT_QUOTE_VENUES,
-            bestCandidate.address
+            BASE_AAVE_POOL,
+            flashBorrowAsset,
+            borrowAmountBigInt
           );
-          const [cycle, premiumBps] = await Promise.all([
-            bestV3Cycle(
-              BASE_QUOTE_CLIENT,
-              BOT_QUOTE_VENUES.uniswapV3Quoter,
-              tokens,
-              borrowAmountBigInt
-            ),
-            readAavePremiumBps(BASE_QUOTE_CLIENT, BASE_AAVE_POOL),
-          ]);
-          const owed = borrowAmountBigInt + flashPremium(borrowAmountBigInt, premiumBps);
           const fmt = (v: bigint) => formatUnits(v, assetConfig.decimals);
-          if (!cycle || cycle.amountOut <= owed) {
+          if (preview.kind !== "route" || preview.edge <= 0n) {
             addTerminalLog(
               "warn",
-              `🛡️ [HELD] Best live Uniswap V3 cycle returns ${cycle ? fmt(cycle.amountOut) : "nothing"} ${flashBorrowAsset}; Aave needs ${fmt(owed)}. Nothing sent.`
+              preview.kind === "route"
+                ? `🛡️ [HELD] Best of ${preview.search.fullPathsVerified} verified Uniswap V3 cycles (${routeLabel(preview.cycle.tokens, BOT_QUOTE_VENUES)}, ${fmt(preview.principal)} ${flashBorrowAsset}) returns ${fmt(preview.cycle.amountOut)}; Aave needs ${fmt(preview.owed)}. Nothing sent.`
+                : `🛡️ [HELD] ${preview.reason} Nothing sent.`
             );
             toast.error("No profitable V3 cycle right now", {
               id: toastId,
@@ -1468,7 +1450,10 @@ export default function Arbitrage() {
             isAutoDispatchingRef.current = false;
             return;
           }
-          const edge = cycle.amountOut - owed;
+          const { cycle, premiumBps, owed } = preview;
+          const principal = preview.principal;
+          sentPrincipal = principal;
+          const edge = preview.edge;
           const ethUsd = await liveEthUsd(
             BASE_QUOTE_CLIENT,
             BOT_QUOTE_VENUES.uniswapV3Quoter,
@@ -1480,7 +1465,7 @@ export default function Arbitrage() {
             genericArgs = await feeCheckedFlashArgs(
               {
                 asset: assetConfig.address,
-                principal: borrowAmountBigInt,
+                principal,
                 owed,
                 edge,
                 recipient: address,
@@ -1491,7 +1476,7 @@ export default function Arbitrage() {
                   BOT_QUOTE_VENUES.uniswapV3Router,
                   cycle.tokens,
                   cycle.fees,
-                  borrowAmountBigInt,
+                  principal,
                   minimumOutput,
                   router
                 ),
@@ -1520,7 +1505,7 @@ export default function Arbitrage() {
           }
           addTerminalLog(
             "info",
-            `📈 [V3 CYCLE] ${cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(borrowAmountBigInt)} (Aave fee ${premiumBps} bps).`
+            `📈 [V3 CYCLE] ${cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")} via ${routeLabel(cycle.tokens, BOT_QUOTE_VENUES)} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(principal)} (Aave fee ${premiumBps} bps).`
           );
         }
 
@@ -1529,7 +1514,7 @@ export default function Arbitrage() {
         // ──────────────────────────────────────────────────────────────────────
         addTerminalLog(
           "info",
-          `🔍 [PRE-FLIGHT SIMULATION] Simulating uncollateralized flash loan on Base L2 (${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset})...`
+          `🔍 [PRE-FLIGHT SIMULATION] Simulating uncollateralized flash loan on Base L2 (${formatUnits(sentPrincipal, assetConfig.decimals)} ${flashBorrowAsset})...`
         );
 
         const simClient = publicClient ?? BASE_QUOTE_CLIENT;
@@ -1621,7 +1606,7 @@ export default function Arbitrage() {
           id: `tx-${Date.now()}`,
           txHash: hash,
           type: "AAVE_FLASH_LOAN",
-          summary: `Flash Loan ${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset} via Aave v3${genericArgs ? " (Uniswap V3 cycle)" : ""}`,
+          summary: `Flash Loan ${formatUnits(sentPrincipal, assetConfig.decimals)} ${flashBorrowAsset} via Aave v3${genericArgs ? " (Uniswap V3 cycle)" : ""}`,
           timestamp: new Date().toLocaleTimeString(),
           status: "SUBMITTED",
           explorerUrl: `https://basescan.org/tx/${hash}`,
@@ -4201,7 +4186,7 @@ function FlashPreviewBox({
   return (
     <div className="space-y-2 rounded-xl border border-amber-100 bg-white p-4 text-xs">
       <div className="flex justify-between text-gray-500">
-        <span>Principal Borrowed:</span>
+        <span>Principal Borrowed (best size):</span>
         <span className="font-mono font-bold text-gray-900">
           {fmt(d.principal)} {asset}
         </span>
@@ -4241,6 +4226,49 @@ function FlashPreviewBox({
           ? "Positive before gas. Dispatch still subtracts gas and your minimum-profit target before sending."
           : "Not profitable: Dispatch would send nothing."}
       </p>
+      {d.search && (
+        <div
+          className="space-y-1 border-t pt-2 text-[11px] text-slate-600"
+          data-testid="flash-search"
+        >
+          <p className="font-semibold text-slate-700">Live route search</p>
+          <p>
+            {d.search.candidates} assets · 2 directions · {d.search.sizes.length} sizes ·{" "}
+            {d.search.routesScreened} routes screened · {d.search.fullPathsVerified} complete paths
+            verified. Sizes searched: {d.search.sizes.map((x) => fmt(x)).join(", ")} {asset}.
+          </p>
+          {d.search.rpcUnavailable > 0 && (
+            <p className="text-amber-700">
+              RPC errors left {d.search.rpcUnavailable} quotes unavailable; search coverage is
+              incomplete.
+            </p>
+          )}
+          <p>{d.search.rows.filter((r) => r.edge > 0n).length} routes positive before gas.</p>
+          <table className="w-full text-left">
+            <thead>
+              <tr>
+                <th>Cycle</th>
+                <th>Borrow</th>
+                <th className="text-right">Net before gas</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.search.rows.slice(0, 5).map((r, i) => (
+                <tr key={i}>
+                  <td>{routeLabel(r.path.tokens, venues)}</td>
+                  <td className="font-mono">{fmt(r.principal)}</td>
+                  <td
+                    className={`text-right font-mono ${r.edge > 0n ? "text-emerald-600" : "text-rose-600"}`}
+                  >
+                    {r.edge > 0n ? "+" : ""}
+                    {fmt(r.edge)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <p className="text-[11px] text-gray-400">
         Block #{d.block.toString()}
         {query.isFetching ? " · refreshing…" : " · refreshes every 20 s"}

@@ -3,24 +3,37 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { liveFlashPreview, routeLabel } from "./flash-preview";
 
 import type { Address } from "viem";
+import type { FlashSearch, FlashSearchRow } from "./flash-search";
 
 const mocks = vi.hoisted(() => ({
-  ranked: [] as Array<{ symbol: string; address: string; decimals: number }>,
-  cycleOut: null as bigint | null,
+  rows: [] as FlashSearchRow[],
+  rpcUnavailable: 0,
   premiumBps: 5,
+  calls: [] as unknown[][],
 }));
 
-vi.mock("./bot-market-snapshot", async (importActual) => ({
-  ...(await importActual<typeof import("./bot-market-snapshot")>()),
-  rankMidAssetCandidates: () => Promise.resolve(mocks.ranked),
-}));
 vi.mock("./flash-routes", async (importActual) => ({
   ...(await importActual<typeof import("./flash-routes")>()),
-  bestV3Cycle: (_c: unknown, _q: unknown, tokens: readonly Address[]) =>
-    Promise.resolve(
-      mocks.cycleOut === null ? null : { tokens, fees: [500, 500, 100], amountOut: mocks.cycleOut }
-    ),
   readAavePremiumBps: () => Promise.resolve(mocks.premiumBps),
+}));
+vi.mock("./flash-search", async (importActual) => ({
+  ...(await importActual<typeof import("./flash-search")>()),
+  searchFlashCycles: (...args: unknown[]): Promise<FlashSearch> => {
+    mocks.calls.push(args);
+    return Promise.resolve({
+      asset: args[2] as "USDC" | "WETH",
+      requestedPrincipal: args[3] as bigint,
+      sizes: [args[3] as bigint],
+      premiumBps: args[4] as number,
+      candidates: 1,
+      routesScreened: 8,
+      fullPathsVerified: mocks.rows.length,
+      quoteCalls: 1,
+      rpcRetries: 0,
+      rpcUnavailable: mocks.rpcUnavailable,
+      rows: mocks.rows,
+    });
+  },
 }));
 
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address;
@@ -35,55 +48,72 @@ const venues = {
   usdc: USDC,
   candidates: [{ symbol: "cbBTC", address: CBBTC, decimals: 8 }],
 };
-const client = {} as never;
+const client = { readContract: vi.fn(), multicall: vi.fn() } as never;
 const POOL = "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5" as Address;
+const cbBTC = { symbol: "cbBTC", address: CBBTC, decimals: 8 };
+function row(principal: bigint, out: bigint): FlashSearchRow {
+  const premium = (principal * 5n + 9_999n) / 10_000n;
+  return {
+    candidate: cbBTC,
+    direction: "ASSET_MID_BASE_ASSET",
+    principal,
+    path: { tokens: [USDC, CBBTC, WETH, USDC], fees: [500, 500, 100] },
+    amounts: [principal, 1n, 1n, out],
+    premium,
+    owed: principal + premium,
+    edge: out - principal - premium,
+  };
+}
 
 describe("liveFlashPreview", () => {
   beforeEach(() => {
-    mocks.ranked = [{ symbol: "cbBTC", address: CBBTC, decimals: 8 }];
-    mocks.cycleOut = null;
+    mocks.rows = [];
+    mocks.rpcUnavailable = 0;
     mocks.premiumBps = 5;
+    mocks.calls = [];
   });
 
-  it("reports the loss before gas when the cycle returns less than principal + premium", async () => {
-    mocks.cycleOut = 99_945_939n; // 99.945939 USDC, the best seen in the 2026-11-06 scan
+  it("returns the search's best route, including a smaller selected borrow size", async () => {
+    mocks.rows = [row(25_000_000n, 25_020_000n), row(100_000_000n, 99_945_939n)];
     const p = await liveFlashPreview(client, venues, POOL, "USDC", 100_000_000n);
+    expect(mocks.calls[0]?.slice(2)).toEqual(["USDC", 100_000_000n, 5]);
     expect(p.kind).toBe("route");
     if (p.kind !== "route") return;
-    expect(p.premium).toBe(50_000n); // 5 bps of 100 USDC
-    expect(p.owed).toBe(100_050_000n);
-    expect(p.edge).toBe(-104_061n);
-    expect(p.cycle.tokens).toEqual([USDC, CBBTC, WETH, USDC]);
-    expect(p.mid.symbol).toBe("cbBTC");
+    expect(p.principal).toBe(25_000_000n);
+    expect(p.premium).toBe(12_500n);
+    expect(p.edge).toBe(7_500n);
+    expect(p.cycle).toEqual({
+      tokens: [USDC, CBBTC, WETH, USDC],
+      fees: [500, 500, 100],
+      amountOut: 25_020_000n,
+    });
+    expect(p.direction).toBe("ASSET_MID_BASE_ASSET");
+    expect(p.search.rows).toHaveLength(2);
   });
 
-  it("reports a positive edge when the cycle beats principal + premium", async () => {
-    mocks.cycleOut = 100_200_000n;
+  it("reports the loss before gas when even the best route returns less than it owes", async () => {
+    mocks.rows = [row(100_000_000n, 99_945_939n)];
     const p = await liveFlashPreview(client, venues, POOL, "USDC", 100_000_000n);
-    expect(p.kind === "route" && p.edge).toBe(150_000n);
+    expect(p.kind === "route" && p.edge).toBe(-104_061n);
   });
 
-  it("borrows WETH through WETH -> USDC -> mid -> WETH", async () => {
-    mocks.cycleOut = 10n ** 18n;
-    const p = await liveFlashPreview(client, venues, POOL, "WETH", 10n ** 18n);
-    expect(p.kind === "route" && p.cycle.tokens).toEqual([WETH, USDC, CBBTC, WETH]);
-  });
-
-  it("holds, as Dispatch does, for other assets, no candidates, or no liquidity", async () => {
+  it("holds for other assets or a zero amount without searching", async () => {
     expect(await liveFlashPreview(client, venues, POOL, "DAI", 1n)).toMatchObject({ kind: "held" });
     expect(await liveFlashPreview(client, venues, POOL, "USDC", 0n)).toMatchObject({
       kind: "held",
     });
-    mocks.ranked = [];
-    expect(await liveFlashPreview(client, venues, POOL, "USDC", 1n)).toMatchObject({
+    expect(mocks.calls).toHaveLength(0);
+  });
+
+  it("holds when nothing verifies, and says so when RPC gaps are the reason", async () => {
+    expect(await liveFlashPreview(client, venues, POOL, "WETH", 10n ** 18n)).toMatchObject({
       kind: "held",
-      reason: expect.stringMatching(/No middle asset/),
+      reason: expect.stringMatching(/No complete Uniswap V3 cycle/),
     });
-    mocks.ranked = [{ symbol: "cbBTC", address: CBBTC, decimals: 8 }];
-    mocks.cycleOut = null;
-    expect(await liveFlashPreview(client, venues, POOL, "USDC", 1n)).toMatchObject({
+    mocks.rpcUnavailable = 7;
+    expect(await liveFlashPreview(client, venues, POOL, "WETH", 10n ** 18n)).toMatchObject({
       kind: "held",
-      reason: expect.stringMatching(/No Uniswap V3 liquidity/),
+      reason: expect.stringMatching(/RPC errors left 7 quotes unavailable/),
     });
   });
 });
