@@ -1016,7 +1016,8 @@ export default function Arbitrage() {
 
   // The what-if model starts from the live round trip: the sell pool's price is what selling the
   // units receives there, the buy pool's what buying them back costs there, each before its live
-  // pool fee. It is filled once per trade size; typed prices are kept until the size changes.
+  // pool fee. It is refilled whenever the trade size or the quoted pools change (direction, Uniswap
+  // fee tier, Aerodrome pool); typed prices are kept while both stay the same.
   const [liveRatesStatus, setLiveRatesStatus] = useState<"loading" | "live" | "unavailable">(
     "loading"
   );
@@ -1027,12 +1028,19 @@ export default function Arbitrage() {
       modelSeededForRef.current = null;
       return;
     }
-    if (atomicRoute.status === "none" && modelSeededForRef.current !== String(dualUnits)) {
+    if (atomicRoute.status === "none" && modelSeededForRef.current === null) {
       setLiveRatesStatus("unavailable");
       return;
     }
     if (atomicRoute.status !== "ready") return;
-    const key = formatEther(atomicRoute.quote.principal);
+    const { principal, sellVenue, buyVenue, uniswapFee, aerodromeTickSpacing } = atomicRoute.quote;
+    const key = [
+      formatEther(principal),
+      sellVenue,
+      buyVenue,
+      uniswapFee,
+      aerodromeTickSpacing ?? "",
+    ].join("|");
     if (modelSeededForRef.current === key) return;
     modelSeededForRef.current = key;
     const { quote, block } = atomicRoute;
@@ -1065,7 +1073,7 @@ export default function Arbitrage() {
     return () => {
       cancelled = true;
     };
-  }, [atomicRoute, isCrossDexTab, dualUnits]);
+  }, [atomicRoute, isCrossDexTab]);
   const modelSellsOnUniswap =
     atomicRoute.status === "ready" ? atomicRoute.quote.sellVenue === "UNISWAP" : null;
   const dualPoolResult = useMemo(

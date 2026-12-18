@@ -189,6 +189,50 @@ describe("Cross-DEX tab atomic route", () => {
     expect(model).toHaveTextContent(/Modelled net:\+\$1\d\.\d\d/);
   });
 
+  it("refills the what-if model when a refresh picks different pools", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      liveAtomicSpread.mockResolvedValueOnce({
+        sellVenue: "AERODROME_CL",
+        buyVenue: "UNISWAP",
+        uniswapFee: 3000,
+        aerodromeTickSpacing: 100,
+        usdcMid: 2_868_330_000n,
+        wethOut: parseEther("1.99"),
+        principal: parseEther("2"),
+        premium: parseEther("0.001"),
+      });
+      liveAtomicSpread.mockResolvedValue({
+        sellVenue: "AERODROME_CL",
+        buyVenue: "UNISWAP",
+        uniswapFee: 500,
+        aerodromeTickSpacing: 100,
+        usdcMid: 2_868_330_000n,
+        wethOut: parseEther("1.995493"),
+        principal: parseEther("2"),
+        premium: parseEther("0.001"),
+      });
+      legs.fee.mockImplementation(async (...args: unknown[]) => {
+        const quote = args[2] as { uniswapFee: number };
+        return args[3] === "SELL" ? 0.000247 : quote.uniswapFee / 1_000_000;
+      });
+      showTab("dualpool");
+      const model = await screen.findByTestId("what-if-model");
+      await waitFor(() => expect(model).toHaveTextContent("Pool fees (0.0247% / 0.3000%)"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      await waitFor(() => expect(model).toHaveTextContent("Pool fees (0.0247% / 0.0500%)"));
+      // Refilled from the new quote, the model agrees with the live box again.
+      const trip = screen.getByTestId("live-round-trip");
+      const liveNet = /Net Before Gas:-\$(\d+\.\d\d)/.exec(trip.textContent ?? "")?.[1];
+      const modelNet = /Modelled net:-\$(\d+\.\d\d)/.exec(model.textContent ?? "")?.[1];
+      expect(Math.abs(Number(modelNet) - Number(liveNet))).toBeLessThan(0.1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("follows the live direction when Aerodrome pays more", async () => {
     liveAtomicSpread.mockResolvedValue({
       sellVenue: "AERODROME_CL",
