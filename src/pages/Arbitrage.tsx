@@ -621,7 +621,8 @@ export default function Arbitrage() {
 
   /** live: the bot's on-chain quote of the full path; the button uses the inputs on this tab. */
   const handleExecuteLiveTriangular = useCallback(
-    async (live?: LiveBotQuotes) => {
+    async (live?: LiveBotQuotes, maySubmit?: () => boolean) => {
+      if (maySubmit && !maySubmit()) return;
       if (!isConnected || !address) {
         toast.error("Please connect your Web3 wallet to execute live triangular arbitrage.");
         return;
@@ -742,6 +743,14 @@ export default function Arbitrage() {
           return;
         }
 
+        if (maySubmit && !maySubmit()) {
+          toast.dismiss(toastId);
+          addTerminalLog(
+            "warn",
+            "[DISPATCH HELD] Auto-Pilot stopped or settings changed before wallet signing."
+          );
+          return;
+        }
         const hash = await writeContractAsync(request);
 
         toast.success("Live Triangular Arbitrage submitted!", {
@@ -1251,306 +1260,318 @@ export default function Arbitrage() {
     }
   }, [walletClient, address, isBaseNetwork, switchChain, publicClient, addTerminalLog]);
 
-  const handleExecuteLiveFlashLoan = useCallback(async () => {
-    if (!isConnected || !address) {
-      toast.error("Please connect your Web3 wallet.");
-      return;
-    }
-    if (!isBaseNetwork) {
-      toast.error("Please switch to Base Mainnet (Chain ID 8453).");
-      if (switchChain) switchChain({ chainId: BASE_CHAIN_ID });
-      return;
-    }
-    if (!isAddress(customBorrowerAddress)) {
-      toast.error("Invalid flash borrower router contract address.");
-      return;
-    }
-    if (flashBorrowAmount <= 0) {
-      toast.error("Enter a valid borrow amount.");
-      return;
-    }
-
-    setIsExecutingFlash(true);
-    isAutoDispatchingRef.current = true;
-    const toastId = toast.loading(
-      `Requesting Live ${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset} Flash Loan from Aave v3...`
-    );
-
-    try {
-      const assetConfig =
-        BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS] ?? BASE_ASSETS.USDC;
-      const borrowAmountBigInt = parseUnits(flashBorrowAmount.toString(), assetConfig.decimals);
-
-      // Atomic router: price the cycle live on Uniswap V3 and run it as one generic step. The router
-      // reverts unless it ends with principal + Aave premium + minNetProfit.
-      let genericArgs: FlashArbitrageArgs | null = null;
-      if (isAtomicRouter) {
-        if (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH") {
-          addTerminalLog(
-            "danger",
-            "🛡️ [HELD] V3 flash routes borrow USDC or WETH only. Nothing sent."
-          );
-          toast.error("Borrow USDC or WETH", { id: toastId, description: "Nothing was sent." });
-          setIsExecutingFlash(false);
-          isAutoDispatchingRef.current = false;
-          return;
-        }
-        const ranked = await rankMidAssetCandidates(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES);
-        const bestCandidate = ranked[0];
-        if (!bestCandidate) {
-          addTerminalLog(
-            "danger",
-            "🛡️ [HELD] No candidate middle asset currently quotes on both legs. Nothing sent."
-          );
-          toast.error("No viable route", { id: toastId, description: "Nothing was sent." });
-          setIsExecutingFlash(false);
-          isAutoDispatchingRef.current = false;
-          return;
-        }
-        const { tokens } = flashTriangleTokens(
-          flashBorrowAsset,
-          BOT_QUOTE_VENUES,
-          bestCandidate.address
-        );
-        const [cycle, premiumBps] = await Promise.all([
-          bestV3Cycle(
-            BASE_QUOTE_CLIENT,
-            BOT_QUOTE_VENUES.uniswapV3Quoter,
-            tokens,
-            borrowAmountBigInt
-          ),
-          readAavePremiumBps(BASE_QUOTE_CLIENT, BASE_AAVE_POOL),
-        ]);
-        const owed = borrowAmountBigInt + flashPremium(borrowAmountBigInt, premiumBps);
-        const fmt = (v: bigint) => formatUnits(v, assetConfig.decimals);
-        if (!cycle || cycle.amountOut <= owed) {
-          addTerminalLog(
-            "warn",
-            `🛡️ [HELD] Best live Uniswap V3 cycle returns ${cycle ? fmt(cycle.amountOut) : "nothing"} ${flashBorrowAsset}; Aave needs ${fmt(owed)}. Nothing sent.`
-          );
-          toast.error("No profitable V3 cycle right now", {
-            id: toastId,
-            description: "Nothing was sent.",
-          });
-          setIsExecutingFlash(false);
-          isAutoDispatchingRef.current = false;
-          return;
-        }
-        const edge = cycle.amountOut - owed;
-        const ethUsd = await liveEthUsd(
-          BASE_QUOTE_CLIENT,
-          BOT_QUOTE_VENUES.uniswapV3Quoter,
-          BOT_QUOTE_VENUES.weth,
-          BOT_QUOTE_VENUES.usdc
-        );
-        const router = customBorrowerAddress as Address;
-        if (ethUsd) {
-          genericArgs = await feeCheckedFlashArgs(
-            {
-              asset: assetConfig.address,
-              principal: borrowAmountBigInt,
-              owed,
-              edge,
-              recipient: address,
-            },
-            baseProfitBudget(flashBorrowAsset, minNetProfitTarget, ethUsd),
-            (minimumOutput) => [
-              v3ExactInputStep(
-                BOT_QUOTE_VENUES.uniswapV3Router,
-                cycle.tokens,
-                cycle.fees,
-                borrowAmountBigInt,
-                minimumOutput,
-                router
-              ),
-            ],
-            (args) =>
-              exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
-                address: router,
-                abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
-                functionName: "executeGenericArbitrage",
-                args,
-              })
-          ).catch(() => null);
-        }
-        if (!genericArgs) {
-          addTerminalLog(
-            "warn",
-            `[HELD] Could not verify that the cycle edge of ${fmt(edge)} ${flashBorrowAsset} after Aave's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
-          );
-          toast.error("Not profitable after target and gas", {
-            id: toastId,
-            description: "Nothing was sent.",
-          });
-          setIsExecutingFlash(false);
-          isAutoDispatchingRef.current = false;
-          return;
-        }
-        addTerminalLog(
-          "info",
-          `📈 [V3 CYCLE] ${cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(borrowAmountBigInt)} (Aave fee ${premiumBps} bps).`
-        );
+  const handleExecuteLiveFlashLoan = useCallback(
+    async (maySubmit?: () => boolean) => {
+      if (maySubmit && !maySubmit()) return;
+      if (!isConnected || !address) {
+        toast.error("Please connect your Web3 wallet.");
+        return;
+      }
+      if (!isBaseNetwork) {
+        toast.error("Please switch to Base Mainnet (Chain ID 8453).");
+        if (switchChain) switchChain({ chainId: BASE_CHAIN_ID });
+        return;
+      }
+      if (!isAddress(customBorrowerAddress)) {
+        toast.error("Invalid flash borrower router contract address.");
+        return;
+      }
+      if (flashBorrowAmount <= 0) {
+        toast.error("Enter a valid borrow amount.");
+        return;
       }
 
-      // ──────────────────────────────────────────────────────────────────────
-      // STEP 1: PRE-FLIGHT SIMULATION VIA eth_call (Deterministic Anti-Loss Guard)
-      // ──────────────────────────────────────────────────────────────────────
-      addTerminalLog(
-        "info",
-        `🔍 [PRE-FLIGHT SIMULATION] Simulating uncollateralized flash loan on Base L2 (${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset})...`
+      setIsExecutingFlash(true);
+      isAutoDispatchingRef.current = true;
+      const toastId = toast.loading(
+        `Requesting Live ${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset} Flash Loan from Aave v3...`
       );
 
-      const simClient = publicClient ?? BASE_QUOTE_CLIENT;
-      {
-        try {
-          if (genericArgs) {
-            await simClient.simulateContract({
-              address: customBorrowerAddress as Address,
-              abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
-              functionName: "executeGenericArbitrage",
-              args: genericArgs,
-              account: address,
+      try {
+        const assetConfig =
+          BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS] ?? BASE_ASSETS.USDC;
+        const borrowAmountBigInt = parseUnits(flashBorrowAmount.toString(), assetConfig.decimals);
+
+        // Atomic router: price the cycle live on Uniswap V3 and run it as one generic step. The router
+        // reverts unless it ends with principal + Aave premium + minNetProfit.
+        let genericArgs: FlashArbitrageArgs | null = null;
+        if (isAtomicRouter) {
+          if (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH") {
+            addTerminalLog(
+              "danger",
+              "🛡️ [HELD] V3 flash routes borrow USDC or WETH only. Nothing sent."
+            );
+            toast.error("Borrow USDC or WETH", { id: toastId, description: "Nothing was sent." });
+            setIsExecutingFlash(false);
+            isAutoDispatchingRef.current = false;
+            return;
+          }
+          const ranked = await rankMidAssetCandidates(BASE_QUOTE_CLIENT, BOT_QUOTE_VENUES);
+          const bestCandidate = ranked[0];
+          if (!bestCandidate) {
+            addTerminalLog(
+              "danger",
+              "🛡️ [HELD] No candidate middle asset currently quotes on both legs. Nothing sent."
+            );
+            toast.error("No viable route", { id: toastId, description: "Nothing was sent." });
+            setIsExecutingFlash(false);
+            isAutoDispatchingRef.current = false;
+            return;
+          }
+          const { tokens } = flashTriangleTokens(
+            flashBorrowAsset,
+            BOT_QUOTE_VENUES,
+            bestCandidate.address
+          );
+          const [cycle, premiumBps] = await Promise.all([
+            bestV3Cycle(
+              BASE_QUOTE_CLIENT,
+              BOT_QUOTE_VENUES.uniswapV3Quoter,
+              tokens,
+              borrowAmountBigInt
+            ),
+            readAavePremiumBps(BASE_QUOTE_CLIENT, BASE_AAVE_POOL),
+          ]);
+          const owed = borrowAmountBigInt + flashPremium(borrowAmountBigInt, premiumBps);
+          const fmt = (v: bigint) => formatUnits(v, assetConfig.decimals);
+          if (!cycle || cycle.amountOut <= owed) {
+            addTerminalLog(
+              "warn",
+              `🛡️ [HELD] Best live Uniswap V3 cycle returns ${cycle ? fmt(cycle.amountOut) : "nothing"} ${flashBorrowAsset}; Aave needs ${fmt(owed)}. Nothing sent.`
+            );
+            toast.error("No profitable V3 cycle right now", {
+              id: toastId,
+              description: "Nothing was sent.",
             });
-          } else {
-            await simClient.simulateContract({
-              address: customBorrowerAddress as Address,
-              abi: LAUNCHPAD_ARTIFACTS.AaveFlashBorrower.abi,
-              functionName: "requestFlashLoan",
-              args: [assetConfig.address, borrowAmountBigInt, "0x"],
-              account: address,
+            setIsExecutingFlash(false);
+            isAutoDispatchingRef.current = false;
+            return;
+          }
+          const edge = cycle.amountOut - owed;
+          const ethUsd = await liveEthUsd(
+            BASE_QUOTE_CLIENT,
+            BOT_QUOTE_VENUES.uniswapV3Quoter,
+            BOT_QUOTE_VENUES.weth,
+            BOT_QUOTE_VENUES.usdc
+          );
+          const router = customBorrowerAddress as Address;
+          if (ethUsd) {
+            genericArgs = await feeCheckedFlashArgs(
+              {
+                asset: assetConfig.address,
+                principal: borrowAmountBigInt,
+                owed,
+                edge,
+                recipient: address,
+              },
+              baseProfitBudget(flashBorrowAsset, minNetProfitTarget, ethUsd),
+              (minimumOutput) => [
+                v3ExactInputStep(
+                  BOT_QUOTE_VENUES.uniswapV3Router,
+                  cycle.tokens,
+                  cycle.fees,
+                  borrowAmountBigInt,
+                  minimumOutput,
+                  router
+                ),
+              ],
+              (args) =>
+                exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
+                  address: router,
+                  abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
+                  functionName: "executeGenericArbitrage",
+                  args,
+                })
+            ).catch(() => null);
+          }
+          if (!genericArgs) {
+            addTerminalLog(
+              "warn",
+              `[HELD] Could not verify that the cycle edge of ${fmt(edge)} ${flashBorrowAsset} after Aave's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
+            );
+            toast.error("Not profitable after target and gas", {
+              id: toastId,
+              description: "Nothing was sent.",
             });
+            setIsExecutingFlash(false);
+            isAutoDispatchingRef.current = false;
+            return;
           }
           addTerminalLog(
-            "success",
-            `✅ [PRE-FLIGHT SIMULATION PASSED] Base L2 simulation cleared anti-loss invariant! Dispatching to wallet for cryptographic signature...`
+            "info",
+            `📈 [V3 CYCLE] ${cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(borrowAmountBigInt)} (Aave fee ${premiumBps} bps).`
           );
-        } catch (simErr: unknown) {
-          const revertReason =
-            (simErr as { shortMessage?: string })?.shortMessage ||
-            (simErr as Error)?.message ||
-            "Anti-loss invariant triggered";
-          // Only the contracts' own profit checks mean "spread too small"; any other revert
-          // (authorization, missing contract, failed swap) must be shown as-is.
-          const isAntiLoss =
-            revertReason.includes("Anti-loss") ||
-            revertReason.includes("Insufficient profit") ||
-            revertReason.includes("Insufficient funds to repay");
-
-          addTerminalLog(
-            "danger",
-            `🛡️ [PRE-FLIGHT SIMULATION HELD] ${revertReason}. Anti-Loss Guard prevented transaction broadcast — zero gas lost, $0 capital at risk.`
-          );
-
-          toast.error("Pre-Flight Simulation Reverted", {
-            id: toastId,
-            description: `Simulation reverted: ${isAntiLoss ? "Insufficient arbitrage spread to cover Aave fee and gas." : revertReason}. Your wallet was protected from paying wasted gas.`,
-          });
-
-          setIsExecutingFlash(false);
-          isAutoDispatchingRef.current = false;
-          return;
         }
-      }
 
-      // ──────────────────────────────────────────────────────────────────────
-      // STEP 2: LIVE BROADCAST TO WALLET ONLY IF SIMULATION PASSED
-      // ──────────────────────────────────────────────────────────────────────
-      let hash: Address;
-      if (genericArgs) {
-        hash = await writeContractAsync({
-          address: customBorrowerAddress as Address,
-          abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
-          functionName: "executeGenericArbitrage",
-          args: genericArgs,
-        });
-      } else {
-        hash = await writeContractAsync({
-          address: customBorrowerAddress as Address,
-          abi: LAUNCHPAD_ARTIFACTS.AaveFlashBorrower.abi,
-          functionName: "requestFlashLoan",
-          args: [assetConfig.address, borrowAmountBigInt, "0x"],
-        });
-      }
+        // ──────────────────────────────────────────────────────────────────────
+        // STEP 1: PRE-FLIGHT SIMULATION VIA eth_call (Deterministic Anti-Loss Guard)
+        // ──────────────────────────────────────────────────────────────────────
+        addTerminalLog(
+          "info",
+          `🔍 [PRE-FLIGHT SIMULATION] Simulating uncollateralized flash loan on Base L2 (${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset})...`
+        );
 
-      toast.success("Aave v3 flash loan submitted on Base", {
-        id: toastId,
-        description: `Tx: ${hash.substring(0, 10)}...${hash.substring(hash.length - 8)}`,
-      });
-
-      const newTx: LiveTransactionRecord = {
-        id: `tx-${Date.now()}`,
-        txHash: hash,
-        type: "AAVE_FLASH_LOAN",
-        summary: `Flash Loan ${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset} via Aave v3${genericArgs ? " (Uniswap V3 cycle)" : ""}`,
-        timestamp: new Date().toLocaleTimeString(),
-        status: "SUBMITTED",
-        explorerUrl: `https://basescan.org/tx/${hash}`,
-      };
-      setTxHistory((prev) => [newTx, ...prev]);
-
-      if (publicClient) {
-        publicClient
-          .waitForTransactionReceipt({ hash })
-          .then((receipt) => {
-            setTxHistory((prev) =>
-              prev.map((t) =>
-                t.txHash === hash
-                  ? {
-                      ...t,
-                      status: receipt.status === "success" ? "CONFIRMED" : "REVERTED",
-                    }
-                  : t
-              )
-            );
-            if (receipt.status === "success") {
-              toast.success("Flash loan confirmed on Base", {
-                description: `Block: ${receipt.blockNumber.toString()}`,
+        const simClient = publicClient ?? BASE_QUOTE_CLIENT;
+        {
+          try {
+            if (genericArgs) {
+              await simClient.simulateContract({
+                address: customBorrowerAddress as Address,
+                abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
+                functionName: "executeGenericArbitrage",
+                args: genericArgs,
+                account: address,
               });
             } else {
-              toast.error("Flash Loan reverted on-chain (insufficient profit to repay debt).");
+              await simClient.simulateContract({
+                address: customBorrowerAddress as Address,
+                abi: LAUNCHPAD_ARTIFACTS.AaveFlashBorrower.abi,
+                functionName: "requestFlashLoan",
+                args: [assetConfig.address, borrowAmountBigInt, "0x"],
+                account: address,
+              });
             }
-          })
-          .catch(() => {});
-      }
-      return hash;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Flash loan execution failed";
-      const isUserReject =
-        msg.toLowerCase().includes("user rejected") ||
-        msg.toLowerCase().includes("rejected") ||
-        msg.toLowerCase().includes("action_rejected") ||
-        (err as { code?: number })?.code === 4001;
+            addTerminalLog(
+              "success",
+              `✅ [PRE-FLIGHT SIMULATION PASSED] Base L2 simulation cleared anti-loss invariant! Dispatching to wallet for cryptographic signature...`
+            );
+          } catch (simErr: unknown) {
+            const revertReason =
+              (simErr as { shortMessage?: string })?.shortMessage ||
+              (simErr as Error)?.message ||
+              "Anti-loss invariant triggered";
+            // Only the contracts' own profit checks mean "spread too small"; any other revert
+            // (authorization, missing contract, failed swap) must be shown as-is.
+            const isAntiLoss =
+              revertReason.includes("Anti-loss") ||
+              revertReason.includes("Insufficient profit") ||
+              revertReason.includes("Insufficient funds to repay");
 
-      if (isUserReject) {
-        setAutoSubmitTrades(false);
-        addTerminalLog(
-          "warn",
-          "🛑 [AUTO-DISPATCH] Transaction signature rejected in wallet. 'Auto-Submit to Wallet' turned OFF for your protection."
-        );
-        toast.info("Auto-Submit disabled after wallet cancellation.");
-      } else {
-        toast.error("Execution error", { id: toastId, description: msg });
+            addTerminalLog(
+              "danger",
+              `🛡️ [PRE-FLIGHT SIMULATION HELD] ${revertReason}. Anti-Loss Guard prevented transaction broadcast — zero gas lost, $0 capital at risk.`
+            );
+
+            toast.error("Pre-Flight Simulation Reverted", {
+              id: toastId,
+              description: `Simulation reverted: ${isAntiLoss ? "Insufficient arbitrage spread to cover Aave fee and gas." : revertReason}. Your wallet was protected from paying wasted gas.`,
+            });
+
+            setIsExecutingFlash(false);
+            isAutoDispatchingRef.current = false;
+            return;
+          }
+        }
+
+        // ──────────────────────────────────────────────────────────────────────
+        // STEP 2: LIVE BROADCAST TO WALLET ONLY IF SIMULATION PASSED
+        // ──────────────────────────────────────────────────────────────────────
+        if (maySubmit && !maySubmit()) {
+          toast.dismiss(toastId);
+          addTerminalLog(
+            "warn",
+            "[DISPATCH HELD] Auto-Pilot stopped or settings changed before wallet signing."
+          );
+          return;
+        }
+        let hash: Address;
+        if (genericArgs) {
+          hash = await writeContractAsync({
+            address: customBorrowerAddress as Address,
+            abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
+            functionName: "executeGenericArbitrage",
+            args: genericArgs,
+          });
+        } else {
+          hash = await writeContractAsync({
+            address: customBorrowerAddress as Address,
+            abi: LAUNCHPAD_ARTIFACTS.AaveFlashBorrower.abi,
+            functionName: "requestFlashLoan",
+            args: [assetConfig.address, borrowAmountBigInt, "0x"],
+          });
+        }
+
+        toast.success("Aave v3 flash loan submitted on Base", {
+          id: toastId,
+          description: `Tx: ${hash.substring(0, 10)}...${hash.substring(hash.length - 8)}`,
+        });
+
+        const newTx: LiveTransactionRecord = {
+          id: `tx-${Date.now()}`,
+          txHash: hash,
+          type: "AAVE_FLASH_LOAN",
+          summary: `Flash Loan ${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset} via Aave v3${genericArgs ? " (Uniswap V3 cycle)" : ""}`,
+          timestamp: new Date().toLocaleTimeString(),
+          status: "SUBMITTED",
+          explorerUrl: `https://basescan.org/tx/${hash}`,
+        };
+        setTxHistory((prev) => [newTx, ...prev]);
+
+        if (publicClient) {
+          publicClient
+            .waitForTransactionReceipt({ hash })
+            .then((receipt) => {
+              setTxHistory((prev) =>
+                prev.map((t) =>
+                  t.txHash === hash
+                    ? {
+                        ...t,
+                        status: receipt.status === "success" ? "CONFIRMED" : "REVERTED",
+                      }
+                    : t
+                )
+              );
+              if (receipt.status === "success") {
+                toast.success("Flash loan confirmed on Base", {
+                  description: `Block: ${receipt.blockNumber.toString()}`,
+                });
+              } else {
+                toast.error("Flash Loan reverted on-chain (insufficient profit to repay debt).");
+              }
+            })
+            .catch(() => {});
+        }
+        return hash;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Flash loan execution failed";
+        const isUserReject =
+          msg.toLowerCase().includes("user rejected") ||
+          msg.toLowerCase().includes("rejected") ||
+          msg.toLowerCase().includes("action_rejected") ||
+          (err as { code?: number })?.code === 4001;
+
+        if (isUserReject) {
+          setAutoSubmitTrades(false);
+          addTerminalLog(
+            "warn",
+            "🛑 [AUTO-DISPATCH] Transaction signature rejected in wallet. 'Auto-Submit to Wallet' turned OFF for your protection."
+          );
+          toast.info("Auto-Submit disabled after wallet cancellation.");
+        } else {
+          toast.error("Execution error", { id: toastId, description: msg });
+        }
+      } finally {
+        setIsExecutingFlash(false);
+        isAutoDispatchingRef.current = false;
+        lastDispatchTimeRef.current = Date.now();
       }
-    } finally {
-      setIsExecutingFlash(false);
-      isAutoDispatchingRef.current = false;
-      lastDispatchTimeRef.current = Date.now();
-    }
-    return;
-  }, [
-    isConnected,
-    address,
-    isBaseNetwork,
-    switchChain,
-    customBorrowerAddress,
-    flashBorrowAmount,
-    flashBorrowAsset,
-    isAtomicRouter,
-    minNetProfitTarget,
-    writeContractAsync,
-    publicClient,
-    addTerminalLog,
-  ]);
+      return;
+    },
+    [
+      isConnected,
+      address,
+      isBaseNetwork,
+      switchChain,
+      customBorrowerAddress,
+      flashBorrowAmount,
+      flashBorrowAsset,
+      isAtomicRouter,
+      minNetProfitTarget,
+      writeContractAsync,
+      publicClient,
+      addTerminalLog,
+    ]
+  );
 
   // ──────────────────────────────────────────────────────────────────────────
   // OPTION A: IN-BROWSER AI AUTO-PILOT STATE & ENGINE
@@ -1603,7 +1624,8 @@ export default function Arbitrage() {
    * it reverts unless the route ends with principal + premium + minNetProfit.
    */
   const handleExecuteAtomicSpread = useCallback(
-    async (units: number) => {
+    async (units: number, maySubmit?: () => boolean) => {
+      if (maySubmit && !maySubmit()) return;
       if (!isConnected || !address || !isBaseNetwork) {
         toast.error("Connect your wallet on Base Mainnet.");
         return;
@@ -1704,6 +1726,14 @@ export default function Arbitrage() {
           return;
         }
 
+        if (maySubmit && !maySubmit()) {
+          toast.dismiss(toastId);
+          addTerminalLog(
+            "warn",
+            "[DISPATCH HELD] Auto-Pilot stopped or settings changed before wallet signing."
+          );
+          return;
+        }
         const hash = await writeContractAsync(request);
         toast.success("Atomic spread submitted!", {
           id: toastId,
@@ -1957,6 +1987,27 @@ export default function Arbitrage() {
 
     const scanTick = async () => {
       const params = botParamsRef.current;
+      const decisionKey = (p: typeof params) =>
+        JSON.stringify([
+          p.minNetProfitTarget,
+          p.maxSlippageCap,
+          p.maxGasCeiling,
+          p.strategyTriangular,
+          p.strategyCrossDex,
+          p.strategyFlashLoan,
+          p.triInitialWeth,
+          p.flashBorrowAmount,
+          p.flashBorrowAsset,
+          p.flashVipTier,
+          p.autoSubmitTrades,
+          p.isConnected,
+          p.isBaseNetwork,
+          p.address,
+          p.customBorrowerAddress,
+          p.isAtomicRouter,
+        ]);
+      const originalKey = decisionKey(params);
+      const maySubmit = () => !cancelled && decisionKey(botParamsRef.current) === originalKey;
       setBotStats((prev) => ({ ...prev, scansCount: prev.scansCount + 1 }));
 
       if (!params.strategyTriangular && !params.strategyCrossDex && !params.strategyFlashLoan)
@@ -1966,7 +2017,7 @@ export default function Arbitrage() {
         BASE_AAVE_POOL,
         BOT_QUOTE_VENUES
       );
-      if (cancelled) return;
+      if (!maySubmit()) return;
       const currentBlock = context.blockNumber.toString();
       // Ranking, path quotes, intermediate outputs, oracle and flash premium share one block.
       const assetConfig = BASE_ASSETS[params.flashBorrowAsset as keyof typeof BASE_ASSETS];
@@ -1999,7 +2050,7 @@ export default function Arbitrage() {
             ).catch(() => null)
           : null,
       ]);
-      if (cancelled) return;
+      if (!maySubmit()) return;
 
       if (!live && !crossDexQuote && preview?.kind !== "route") {
         addTerminalLog(
@@ -2083,6 +2134,7 @@ export default function Arbitrage() {
           return;
         }
 
+        if (!maySubmit()) return;
         let report: ReturnType<typeof buildProfitabilityReport> | null = null;
         if (live) {
           const triangularEvaluation = AiArbitrageBotEngine.evaluateMarketOpportunity(
@@ -2093,7 +2145,7 @@ export default function Arbitrage() {
             marketSnapshot
           );
           const pools = await forensicPoolAddresses(context.client, live);
-          if (cancelled) return;
+          if (!maySubmit()) return;
           report = buildProfitabilityReport(
             live,
             context,
@@ -2188,15 +2240,18 @@ export default function Arbitrage() {
               "info",
               `[AUTO-DISPATCH] Checking ${evalResult.strategy} for wallet submission on Base.`
             );
+            if (!maySubmit()) return;
+            const current = botParamsRef.current;
             let submitted: Address | undefined;
             if (evalResult.strategy === "TRIANGULAR" && live) {
-              submitted = await params.handleExecuteLiveTriangular(live);
+              submitted = await current.handleExecuteLiveTriangular(live, maySubmit);
             } else if (evalResult.strategy === "CROSS_DEX" && crossDexQuote) {
-              submitted = await params.handleExecuteAtomicSpread(
-                Number(formatEther(crossDexQuote.principal))
+              submitted = await current.handleExecuteAtomicSpread(
+                Number(formatEther(crossDexQuote.principal)),
+                maySubmit
               );
             } else if (evalResult.strategy === "FLASH_LOAN") {
-              submitted = await params.handleExecuteLiveFlashLoan();
+              submitted = await current.handleExecuteLiveFlashLoan(maySubmit);
             }
             setBotStats((prev) =>
               recordArbitrageSubmission(prev, submitted, evalResult.projectedNetProfitUsd)
@@ -3675,7 +3730,7 @@ export default function Arbitrage() {
 
                   <div className="space-y-2 pt-2">
                     <Button
-                      onClick={handleExecuteLiveFlashLoan}
+                      onClick={() => handleExecuteLiveFlashLoan()}
                       disabled={isExecutingFlash || !isConnected || !isBaseNetwork}
                       className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-amber-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-amber-700 hover:to-rose-700"
                       size="lg"

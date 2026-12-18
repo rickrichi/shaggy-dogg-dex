@@ -1,6 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { parseEther } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +11,8 @@ import Arbitrage from "./Arbitrage";
 import type { AtomicSpreadLoan } from "@/lib/amm/flash-routes";
 
 const liveAtomicSpread = vi.fn<() => Promise<AtomicSpreadLoan | null>>();
+const canonicalBlock = vi.hoisted(() => vi.fn());
+const wallet = vi.hoisted(() => ({ connected: false, write: vi.fn(), simulate: vi.fn() }));
 
 vi.mock("viem", async (original) => {
   const actual = await original<typeof import("viem")>();
@@ -18,11 +20,7 @@ vi.mock("viem", async (original) => {
     ...actual,
     createPublicClient: (options: Parameters<typeof actual.createPublicClient>[0]) => ({
       ...actual.createPublicClient(options),
-      getBlock: async () => ({
-        number: 123n,
-        hash: `0x${"11".repeat(32)}`,
-        timestamp: BigInt(Math.floor(Date.now() / 1000)),
-      }),
+      getBlock: () => canonicalBlock(),
     }),
   };
 });
@@ -40,10 +38,14 @@ vi.mock("@/lib/amm/profitability-forensics", async (original) => ({
 }));
 
 vi.mock("wagmi", () => ({
-  useAccount: () => ({ address: undefined, isConnected: false, chainId: 8453 }),
+  useAccount: () => ({
+    address: wallet.connected ? "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98" : undefined,
+    isConnected: wallet.connected,
+    chainId: 8453,
+  }),
   useSwitchChain: () => ({}),
-  useWriteContract: () => ({}),
-  usePublicClient: () => undefined,
+  useWriteContract: () => ({ writeContractAsync: wallet.write }),
+  usePublicClient: () => (wallet.connected ? { simulateContract: wallet.simulate } : undefined),
   useWalletClient: () => ({}),
   useBlockNumber: () => ({}),
   useGasPrice: () => ({}),
@@ -59,6 +61,7 @@ vi.mock("@/lib/amm/bot-market-snapshot", async (original) => ({
 vi.mock("@/lib/amm/flash-routes", async (original) => ({
   ...(await original<typeof import("@/lib/amm/flash-routes")>()),
   liveAtomicSpread: () => liveAtomicSpread(),
+  feeCheckedFlashArgs: async () => [],
 }));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
@@ -82,6 +85,14 @@ function showTab(tab: string) {
 beforeEach(() => {
   window.scrollTo = vi.fn();
   liveAtomicSpread.mockReset();
+  wallet.connected = false;
+  wallet.write.mockReset();
+  wallet.simulate.mockReset();
+  canonicalBlock.mockResolvedValue({
+    number: 123n,
+    hash: `0x${"11".repeat(32)}`,
+    timestamp: BigInt(Math.floor(Date.now() / 1000)),
+  });
   const stored: Record<string, string> = {};
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored[key] ?? null,
@@ -146,4 +157,73 @@ it("evaluates a valid Cross-DEX quote when triangular quotes are unavailable", a
     await screen.findByText(/OPPORTUNITY QUALIFIED:.*Cross-DEX sell on Aerodrome CL/)
   ).toBeInTheDocument();
   expect(screen.queryByText(/No live Uniswap V3 \/ Aerodrome quote this tick/)).toBeNull();
+});
+
+it.each(["pause", "change target"])(
+  "discards an in-flight positive result after %s",
+  async (action) => {
+    let release!: (block: unknown) => void;
+    canonicalBlock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    liveAtomicSpread.mockResolvedValue({
+      sellVenue: "AERODROME_CL",
+      buyVenue: "UNISWAP",
+      uniswapFee: 500,
+      aerodromeTickSpacing: 100,
+      usdcMid: 2000000000n,
+      wethOut: parseEther("1.02"),
+      principal: parseEther("1"),
+      premium: parseEther("0.0005"),
+    });
+    showTab("autopilot");
+    await waitFor(() => expect(canonicalBlock).toHaveBeenCalled());
+    if (action === "pause")
+      fireEvent.click(screen.getByRole("button", { name: /PAUSE AI AUTO-PILOT/ }));
+    else
+      fireEvent.change(screen.getByRole("spinbutton", { name: "Min Net Profit Target (USD)" }), {
+        target: { value: "1000" },
+      });
+    await act(async () => {
+      release({
+        number: 123n,
+        hash: `0x${"11".repeat(32)}`,
+        timestamp: BigInt(Math.floor(Date.now() / 1000)),
+      });
+    });
+    expect(screen.queryByText(/OPPORTUNITY QUALIFIED:.*Cross-DEX/)).toBeNull();
+  }
+);
+
+it("does not request a wallet signature if paused during final execution simulation", async () => {
+  wallet.connected = true;
+  let release!: (result: unknown) => void;
+  wallet.simulate.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      })
+  );
+  liveAtomicSpread.mockResolvedValue({
+    sellVenue: "AERODROME_CL",
+    buyVenue: "UNISWAP",
+    uniswapFee: 500,
+    aerodromeTickSpacing: 100,
+    usdcMid: 2000000000n,
+    wethOut: parseEther("1.02"),
+    principal: parseEther("1"),
+    premium: parseEther("0.0005"),
+  });
+  showTab("autopilot");
+  fireEvent.click(document.getElementById("autoSubmit")!);
+  await waitFor(() => expect(wallet.simulate).toHaveBeenCalled(), { timeout: 5000 });
+  fireEvent.click(screen.getByRole("button", { name: /PAUSE AI AUTO-PILOT/ }));
+  await act(async () => {
+    release({ request: {} });
+  });
+  expect(wallet.write).not.toHaveBeenCalled();
+  expect(screen.getByText(/stopped or settings changed before wallet signing/)).toBeInTheDocument();
 });
