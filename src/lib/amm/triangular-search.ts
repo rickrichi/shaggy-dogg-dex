@@ -48,7 +48,30 @@ interface SearchCall {
   args: readonly unknown[];
 }
 /** Bound RPC concurrency: providers often reject a single large HTTP batch. */
+/**
+ * An RPC that caps eth_call gas (the site's relay allows 50M) rejects a whole multicall batch with
+ * "out of gas" when its quotes cross many ticks. That is a capacity limit, not a missing pool:
+ * each quote fits on its own, so the batch must be re-quoted one call at a time.
+ */
+function gasCapFailure(error: unknown) {
+  let current = error;
+  for (let depth = 0; current && typeof current === "object" && depth < 10; depth++) {
+    const e = current as {
+      shortMessage?: string;
+      message?: string;
+      details?: string;
+      cause?: unknown;
+      code?: number;
+    };
+    const text = `${e.shortMessage ?? ""} ${e.message ?? ""} ${e.details ?? ""}`;
+    if (e.code === -32003 || /out of gas|gas required exceeds|gas exhausted/i.test(text))
+      return true;
+    current = e.cause;
+  }
+  return false;
+}
 function transportFailure(error: unknown) {
+  if (gasCapFailure(error)) return true;
   let current = error;
   let transient = false;
   for (let depth = 0; current && typeof current === "object" && depth < 10; depth++) {
@@ -94,9 +117,27 @@ async function readSearchContracts(
           batchSize: 8192,
           contracts: group,
         });
+        // Batches the RPC refused for gas are re-quoted one call per request.
+        const gasCapped = first
+          .map((r, i) => ({ r, i }))
+          .filter(({ r }) => r.status === "failure" && gasCapFailure(r.error));
+        if (gasCapped.length) {
+          rpc.retries += gasCapped.length;
+          const singles = await Promise.all(
+            gasCapped.map(({ i }) =>
+              client.multicall({ allowFailure: true, batchSize: 8192, contracts: [group[i]!] })
+            )
+          );
+          gasCapped.forEach(({ i }, j) => {
+            first[i] = singles[j]![0]!;
+          });
+        }
         const retry = first
           .map((r, i) => ({ r, i }))
-          .filter(({ r }) => r.status === "failure" && transportFailure(r.error));
+          .filter(
+            ({ r }) =>
+              r.status === "failure" && transportFailure(r.error) && !gasCapFailure(r.error)
+          );
         if (retry.length) {
           rpc.retries += retry.length;
           const retried = await client.multicall({

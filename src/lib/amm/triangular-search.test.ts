@@ -158,4 +158,32 @@ describe("triangular opportunity search", () => {
     expect(client.multicall.mock.calls.every(([a]) => a.contracts.length <= 12)).toBe(true);
     expect(normal).toBeDefined();
   });
+  const gasCapError = {
+    name: "TransactionRejectedRpcError",
+    shortMessage: "Transaction creation failed.",
+    details: "out of gas: gas required exceeds: 50000000",
+    code: -32003,
+  };
+
+  it("re-quotes batches refused by an RPC gas cap one call at a time", async () => {
+    const client = modelClient();
+    const normal = client.multicall.getMockImplementation()!;
+    client.multicall.mockImplementation((async (args: { contracts: unknown[] }) =>
+      args.contracts.length > 1
+        ? args.contracts.map(() => ({ status: "failure", error: gasCapError }))
+        : normal(args as never)) as never);
+    const r = await searchTriangularCycles(client as never, venues, 2, 6000000n);
+    expect(r.fullPathsVerified).toBe(32);
+    expect(r.rpcUnavailable).toBe(0);
+    expect(r.rpcRetries).toBeGreaterThan(0);
+  });
+
+  it("reports quotes still refused for gas as incomplete coverage, not missing pools", async () => {
+    const client = modelClient();
+    client.multicall.mockImplementation((async (args: { contracts: unknown[] }) =>
+      args.contracts.map(() => ({ status: "failure", error: gasCapError }))) as never);
+    const r = await searchTriangularCycles(client as never, venues, 2, 6000000n);
+    expect(r.fullPathsVerified).toBe(0);
+    expect(r.rpcUnavailable).toBeGreaterThan(0);
+  });
 });
