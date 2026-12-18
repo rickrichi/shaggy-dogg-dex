@@ -179,6 +179,8 @@ function liveExchangeLabels(venues: ReadonlyArray<{ exchange: string; status: st
 
 // The auto-pilot starts a scan this often; a start is skipped while the previous scan still runs.
 const AUTOPILOT_SCAN_INTERVAL_MS = 2800;
+/** Spot-matrix result lines are throttled so the 91-line terminal keeps room for Base telemetry. */
+const MATRIX_SUMMARY_INTERVAL_MS = 10_000;
 const LEGACY_ATOMIC_ROUTERS = new Set([
   "0x936a3d52c3037848879f3641dfbc9132aae51bdf",
   "0x871fa00692b843ddda67b7cc2d4aecdd7047eab9",
@@ -525,6 +527,7 @@ export default function Arbitrage() {
   const lastDispatchTimeRef = useRef<number>(0);
   // Paper alerts keep their own clock so they never hold back a real Base dispatch's cooldown.
   const lastSleepAlertTimeRef = useRef<number>(0);
+  const lastMatrixSummaryTimeRef = useRef<number>(0);
 
   const [terminalLogs, setTerminalLogs] = useState<BotTerminalLog[]>([
     {
@@ -1825,9 +1828,138 @@ export default function Arbitrage() {
       }
     };
 
+    // Spot matrix sweep reads only the exchange feed, so it runs before (and independent of) the
+    // Base scan: a Base RPC failure or an early return there cannot skip it.
+    const matrixSweep = (params: typeof botParamsRef.current) => {
+      // ──────────────────────────────────────────────────────────────────────
+      // SPOT MATRIX SWEEP: live exchange spreads from the hosted read-only feed
+      // ──────────────────────────────────────────────────────────────────────
+      if (params.strategy100PairMatrix) {
+        const liveOpps = params.cefiStream?.snapshot?.opportunities ?? [];
+        let matchedOpp: {
+          pair: MatrixPair;
+          buyExchange: string;
+          sellExchange: string;
+          netBps: number;
+          netProfitUsd: number;
+        } | null = null;
+
+        // Check if any real-time CCXT opportunities match the 100-pair matrix
+        for (const opp of liveOpps) {
+          const matrixMatch = PAIR_MATRIX_DATA.find((p) => p.symbol === opp.symbol);
+          if (!matrixMatch || matrixMatch.quoteAsset !== "USD") continue; // USD profit targets require a USD quote.
+          const hurdleBps = parseFloat(matrixMatch.minNetEdgePct) * 100;
+          if (opp.netBps >= hurdleBps) {
+            matchedOpp = {
+              pair: matrixMatch,
+              buyExchange: opp.buyExchange,
+              sellExchange: opp.sellExchange,
+              netBps: opp.netBps,
+              netProfitUsd: opp.netPnlQuote,
+            };
+            break;
+          }
+        }
+
+        // No synthetic opportunities: wait for actual exchange books.
+
+        if (matchedOpp) {
+          const hurdleBps = parseFloat(matchedOpp.pair.minNetEdgePct) * 100;
+          const netPctFormatted = `${(matchedOpp.netBps / 100).toFixed(2)}%`;
+
+          if (matchedOpp.netBps >= hurdleBps) {
+            setTopQualified100Pair({
+              symbol: matchedOpp.pair.symbol,
+              baseAsset: matchedOpp.pair.baseAsset,
+              buyExchange: matchedOpp.buyExchange,
+              sellExchange: matchedOpp.sellExchange,
+              netBps: matchedOpp.netBps,
+              netPct: netPctFormatted,
+              hurdlePct: matchedOpp.pair.minNetEdgePct,
+              estProfitUsd: matchedOpp.netProfitUsd,
+              ts: Date.now(),
+            });
+
+            addTerminalLog(
+              "success",
+              `⚡ [100-PAIR MATRIX] OPPORTUNITY QUALIFIED: ${matchedOpp.pair.symbol} (${matchedOpp.buyExchange.toUpperCase()} ➔ ${matchedOpp.sellExchange.toUpperCase()}) | Net Edge: +${netPctFormatted} (Min Hurdle: ${matchedOpp.pair.minNetEdgePct}) | Est. Net: +$${matchedOpp.netProfitUsd.toFixed(2)} USD`
+            );
+            addTerminalLog(
+              "info",
+              `🎯 [CAPITAL READINESS] Check current Kraken balances and both venue inventories before executing ${matchedOpp.pair.baseAsset}.`
+            );
+
+            setBotStats((prev) => ({
+              ...prev,
+              opportunitiesDetected: prev.opportunitiesDetected + 1,
+            }));
+
+            if (params.isSleepMode) {
+              const now = Date.now();
+              if (now - lastSleepAlertTimeRef.current >= 3500) {
+                lastSleepAlertTimeRef.current = now;
+                addTerminalLog(
+                  "info",
+                  `🌙 [SLEEP MODE: PAPER ALERT] Qualified spread on ${matchedOpp.pair.symbol} (+${netPctFormatted}) | Buy: ${matchedOpp.buyExchange.toUpperCase()} ➔ Sell: ${matchedOpp.sellExchange.toUpperCase()}`
+                );
+                addTerminalLog(
+                  "warn",
+                  `⚠️ [PAPER MODE] Real cross-exchange execution requires funded accounts on BOTH ${matchedOpp.buyExchange.toUpperCase()} and ${matchedOpp.sellExchange.toUpperCase()}. No order was submitted.`
+                );
+              }
+            } else {
+              if (params.autoSubmitTrades) {
+                addTerminalLog(
+                  "info",
+                  `Execution is not armed for ${matchedOpp.pair.symbol}; this scanner has not submitted an order.`
+                );
+              }
+            }
+          }
+        }
+
+        if (!matchedOpp) {
+          const now = Date.now();
+          if (now - lastMatrixSummaryTimeRef.current >= MATRIX_SUMMARY_INTERVAL_MS) {
+            lastMatrixSummaryTimeRef.current = now;
+            const exchanges = liveExchangeLabels(params.cefiStream?.venues ?? []);
+            if (!params.cefiStream?.snapshot) {
+              addTerminalLog(
+                "info",
+                "🔍 [SPOT MATRIX] Exchange feed connecting; no order books yet. Nothing to scan."
+              );
+            } else {
+              const usdCandidates = liveOpps
+                .map((opp) => ({
+                  opp,
+                  pair: PAIR_MATRIX_DATA.find((p) => p.symbol === opp.symbol),
+                }))
+                .filter(
+                  (c): c is { opp: (typeof liveOpps)[number]; pair: MatrixPair } =>
+                    c.pair?.quoteAsset === "USD"
+                )
+                .sort((a, b) => b.opp.netBps - a.opp.netBps);
+              const best = usdCandidates[0];
+              addTerminalLog(
+                "info",
+                best
+                  ? `🔍 [SPOT MATRIX] ${liveOpps.length} spreads across ${exchanges.join(", ") || "the exchange feed"} | Best USD-quoted: ${best.pair.symbol} ${best.opp.buyExchange.toUpperCase()} ➔ ${best.opp.sellExchange.toUpperCase()} ${(best.opp.netBps / 100).toFixed(2)}% net after fees (hurdle ${best.pair.minNetEdgePct}) | Nothing qualified; no alert.`
+                  : `🔍 [SPOT MATRIX] ${liveOpps.length} spreads across ${exchanges.join(", ") || "the exchange feed"} | None on a USD-quoted matrix pair this scan | Nothing qualified; no alert.`
+              );
+            }
+          }
+        }
+      }
+    };
+
     const scanTick = async () => {
       const params = botParamsRef.current;
       setBotStats((prev) => ({ ...prev, scansCount: prev.scansCount + 1 }));
+      try {
+        matrixSweep(params);
+      } catch {
+        // a malformed feed row must not stop the Base scan
+      }
 
       const context = await fetchForensicScanContext(
         BASE_QUOTE_CLIENT,
@@ -2073,99 +2205,6 @@ export default function Arbitrage() {
             addTerminalLog(
               "info",
               `🔍 [BLOCK #${currentBlock}] Scanned Base pools | ${evalResult.summary} | Anti-Loss: ${evalResult.disqualificationReason ?? "Holding for higher spread"}`
-            );
-          }
-        }
-      }
-
-      // ──────────────────────────────────────────────────────────────────────
-      // SPOT MATRIX SWEEP: live exchange spreads from the hosted read-only feed
-      // ──────────────────────────────────────────────────────────────────────
-      if (params.strategy100PairMatrix) {
-        const liveOpps = params.cefiStream?.snapshot?.opportunities ?? [];
-        let matchedOpp: {
-          pair: MatrixPair;
-          buyExchange: string;
-          sellExchange: string;
-          netBps: number;
-          netProfitUsd: number;
-        } | null = null;
-
-        // Check if any real-time CCXT opportunities match the 100-pair matrix
-        for (const opp of liveOpps) {
-          const matrixMatch = PAIR_MATRIX_DATA.find((p) => p.symbol === opp.symbol);
-          if (!matrixMatch || matrixMatch.quoteAsset !== "USD") continue; // USD profit targets require a USD quote.
-          const hurdleBps = parseFloat(matrixMatch.minNetEdgePct) * 100;
-          if (opp.netBps >= hurdleBps) {
-            matchedOpp = {
-              pair: matrixMatch,
-              buyExchange: opp.buyExchange,
-              sellExchange: opp.sellExchange,
-              netBps: opp.netBps,
-              netProfitUsd: opp.netPnlQuote,
-            };
-            break;
-          }
-        }
-
-        // No synthetic opportunities: wait for actual exchange books.
-
-        if (matchedOpp) {
-          const hurdleBps = parseFloat(matchedOpp.pair.minNetEdgePct) * 100;
-          const netPctFormatted = `${(matchedOpp.netBps / 100).toFixed(2)}%`;
-
-          if (matchedOpp.netBps >= hurdleBps) {
-            setTopQualified100Pair({
-              symbol: matchedOpp.pair.symbol,
-              baseAsset: matchedOpp.pair.baseAsset,
-              buyExchange: matchedOpp.buyExchange,
-              sellExchange: matchedOpp.sellExchange,
-              netBps: matchedOpp.netBps,
-              netPct: netPctFormatted,
-              hurdlePct: matchedOpp.pair.minNetEdgePct,
-              estProfitUsd: matchedOpp.netProfitUsd,
-              ts: Date.now(),
-            });
-
-            addTerminalLog(
-              "success",
-              `⚡ [100-PAIR MATRIX] OPPORTUNITY QUALIFIED: ${matchedOpp.pair.symbol} (${matchedOpp.buyExchange.toUpperCase()} ➔ ${matchedOpp.sellExchange.toUpperCase()}) | Net Edge: +${netPctFormatted} (Min Hurdle: ${matchedOpp.pair.minNetEdgePct}) | Est. Net: +$${matchedOpp.netProfitUsd.toFixed(2)} USD`
-            );
-            addTerminalLog(
-              "info",
-              `🎯 [CAPITAL READINESS] Check current Kraken balances and both venue inventories before executing ${matchedOpp.pair.baseAsset}.`
-            );
-
-            setBotStats((prev) => ({
-              ...prev,
-              opportunitiesDetected: prev.opportunitiesDetected + 1,
-            }));
-
-            if (params.isSleepMode) {
-              const now = Date.now();
-              if (now - lastSleepAlertTimeRef.current >= 3500) {
-                lastSleepAlertTimeRef.current = now;
-                addTerminalLog(
-                  "info",
-                  `🌙 [SLEEP MODE: PAPER ALERT] Qualified spread on ${matchedOpp.pair.symbol} (+${netPctFormatted}) | Buy: ${matchedOpp.buyExchange.toUpperCase()} ➔ Sell: ${matchedOpp.sellExchange.toUpperCase()}`
-                );
-                addTerminalLog(
-                  "warn",
-                  `⚠️ [PAPER MODE] Real cross-exchange execution requires funded accounts on BOTH ${matchedOpp.buyExchange.toUpperCase()} and ${matchedOpp.sellExchange.toUpperCase()}. No order was submitted.`
-                );
-              }
-            } else {
-              if (params.autoSubmitTrades) {
-                addTerminalLog(
-                  "info",
-                  `Execution is not armed for ${matchedOpp.pair.symbol}; this scanner has not submitted an order.`
-                );
-              }
-            }
-          } else {
-            addTerminalLog(
-              "info",
-              `🔍 [SPOT MATRIX] Scanned USD-quoted spot pairs across ${liveExchangeLabels(params.cefiStream?.venues ?? []).join(", ") || "the exchange feed"} | Top: ${matchedOpp.pair.symbol} (${netPctFormatted}) | Anti-Loss Guard held (Below ${matchedOpp.pair.minNetEdgePct} hurdle).`
             );
           }
         }

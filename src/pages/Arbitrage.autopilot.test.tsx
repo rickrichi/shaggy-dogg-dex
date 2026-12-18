@@ -7,6 +7,8 @@ import { AppRouter } from "@/components/AppRouter";
 
 import Arbitrage from "./Arbitrage";
 
+const feed = vi.hoisted(() => ({ snapshot: null as unknown }));
+
 vi.mock("wagmi", () => ({
   useAccount: () => ({ address: undefined, isConnected: false, chainId: 8453 }),
   useSwitchChain: () => ({}),
@@ -19,7 +21,7 @@ vi.mock("wagmi", () => ({
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({}) }));
 vi.mock("@/hooks/useCeFiArbStream", () => ({
   useCeFiArbStream: () => ({
-    snapshot: null,
+    snapshot: feed.snapshot,
     venues: [
       { exchange: "kraken", symbol: "BTC/USD", status: "live" },
       { exchange: "binanceus", symbol: "BTC/USDT", status: "live" },
@@ -70,6 +72,7 @@ function showAutopilot() {
 }
 
 beforeEach(() => {
+  feed.snapshot = null;
   window.scrollTo = vi.fn();
   stored = {};
   vi.stubGlobal("localStorage", {
@@ -145,5 +148,50 @@ describe("router source", () => {
       "href",
       `https://basescan.org/address/${PROJECT_ROUTER}`
     );
+  });
+});
+
+describe("spot matrix terminal channel", () => {
+  const opp = (symbol: string, netBps: number) => ({
+    symbol,
+    buyExchange: "coinbase",
+    sellExchange: "kraken",
+    topSpreadBps: 2,
+    buyVwap: 1,
+    sellVwap: 1,
+    qtyBase: 1,
+    notionalQuote: 1000,
+    grossBps: 2,
+    netBps,
+    netPnlQuote: netBps / 10,
+    fullyFilled: true,
+    maxAgeMs: 200,
+  });
+
+  it("reports the best USD-quoted spread when nothing qualifies, even though the Base scan failed", async () => {
+    feed.snapshot = {
+      type: "snapshot",
+      ts: Date.now(),
+      seq: 1,
+      notional: 1000,
+      venues: [],
+      opportunities: [opp("ETH/USDC", 900), opp("BTC/USD", -21.5), opp("ETH/USD", -40)],
+    };
+    showAutopilot(); // fetchForensicScanContext is mocked to throw: the Base scan fails each tick
+    fireEvent.click(screen.getByRole("button", { name: "Pair Matrix" }));
+    expect(
+      await screen.findByText(
+        /\[SPOT MATRIX\] 3 spreads across .* Best USD-quoted: BTC\/USD COINBASE ➔ KRAKEN -0\.21% net after fees \(hurdle 0\.08%\) \| Nothing qualified; no alert\./
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/OPPORTUNITY QUALIFIED/)).toBeNull();
+  });
+
+  it("says the feed is still connecting when there is no snapshot", async () => {
+    showAutopilot();
+    fireEvent.click(screen.getByRole("button", { name: "Pair Matrix" }));
+    expect(
+      await screen.findByText(/\[SPOT MATRIX\] Exchange feed connecting; no order books yet/)
+    ).toBeInTheDocument();
   });
 });
