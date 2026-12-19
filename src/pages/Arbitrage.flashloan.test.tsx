@@ -22,6 +22,7 @@ const fixture = vi.hoisted(() => ({
   preview: vi.fn(),
   write: vi.fn(),
   simulate: vi.fn(),
+  loading: vi.fn(),
 }));
 vi.mock("viem", async (original) => {
   const actual = await original<typeof import("viem")>();
@@ -35,7 +36,7 @@ vi.mock("viem", async (original) => {
   };
 });
 vi.mock("sonner", () => ({
-  toast: { loading: () => "flash-test", error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+  toast: { loading: fixture.loading, error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("wagmi", () => ({
   useAccount: () => ({
@@ -167,6 +168,8 @@ beforeEach(() => {
   fixture.write.mockResolvedValue(`0x${"22".repeat(32)}`);
   fixture.simulate.mockReset();
   fixture.simulate.mockImplementation(async (request: unknown) => ({ request }));
+  fixture.loading.mockReset();
+  fixture.loading.mockReturnValue("flash-test");
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -245,6 +248,9 @@ describe("Flash Loans tab route search", () => {
     expect(request.functionName).toBe("executeGenericArbitrage");
     expect(request.args[0]).toBe(USDC);
     expect(request.args[1]).toBe(SELECTED);
+    // The search may pick a smaller size, so the first toast names the entered amount as a cap.
+    expect(fixture.loading.mock.calls[0]?.[0]).toMatch(/up to 25,000 USDC/);
+    expect(fixture.loading.mock.calls.flat().join(" ")).not.toMatch(/Requesting Live/);
     const steps = request.args[4];
     // The Aerodrome CL hop, then both Uniswap hops as one exactInput path.
     expect(steps).toHaveLength(2);
