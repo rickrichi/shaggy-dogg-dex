@@ -345,7 +345,7 @@ export function v3ExactInputStep(
   };
 }
 
-/** An Aerodrome volatile single-hop step paying `recipient`, reverting below `minimumOut`. */
+/** An Aerodrome volatile (or, with `stable`, stable) single-hop step paying `recipient`, reverting below `minimumOut`. */
 export function aerodromeStep(
   venues: BotQuoteVenues,
   from: Address,
@@ -353,7 +353,8 @@ export function aerodromeStep(
   amountIn: bigint,
   minimumOut: bigint,
   recipient: Address,
-  deadline: bigint
+  deadline: bigint,
+  stable = false
 ): SwapStep {
   if (amountIn <= 0n) throw new Error("Invalid Aerodrome step");
   return {
@@ -366,7 +367,7 @@ export function aerodromeStep(
       args: [
         amountIn,
         minimumOut,
-        [{ from, to, stable: false, factory: venues.aerodromeFactory }],
+        [{ from, to, stable, factory: venues.aerodromeFactory }],
         recipient,
         deadline,
       ],

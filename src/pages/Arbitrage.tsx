@@ -69,9 +69,11 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ERC20_ABI } from "@/config/abis";
 import {
+  AERODROME_CL_FACTORY_BASE,
   AERODROME_CL_QUOTER_BASE,
   AERODROME_CL_ROUTER_BASE,
   AERODROME_CL_TICK_SPACINGS,
+  UNISWAP_V3_FACTORY_BASE,
   UNISWAP_V3_QUOTER_V2_BASE,
   UNISWAP_V3_ROUTER_BASE,
 } from "@/config/contracts";
@@ -110,7 +112,6 @@ import {
   liveAtomicSpread,
   spreadLeg2Input,
   spreadVenueLabel,
-  v3ExactInputStep,
 } from "@/lib/amm/flash-routes";
 import {
   baseProfitBudget,
@@ -142,6 +143,7 @@ import {
   walletFundedTriangularDefault,
 } from "@/lib/amm/triangular-quote";
 import { triangularRouteSymbols } from "@/lib/amm/triangular-search";
+import { poolLabel, venueCycleSteps } from "@/lib/amm/venue-cycles";
 import { createBaseReadTransport } from "@/lib/base-rpc";
 import { LAUNCHPAD_ARTIFACTS } from "@/lib/launchpad/artifacts";
 
@@ -365,7 +367,9 @@ const BOT_QUOTE_VENUES: BotQuoteVenues = {
     quoter: AERODROME_CL_QUOTER_BASE,
     router: AERODROME_CL_ROUTER_BASE,
     tickSpacings: AERODROME_CL_TICK_SPACINGS,
+    factory: AERODROME_CL_FACTORY_BASE,
   },
+  uniswapV3Factory: UNISWAP_V3_FACTORY_BASE,
   weth: BASE_ASSETS.WETH.address as Address,
   usdc: BASE_ASSETS.USDC.address as Address,
   candidates: TRIANGULAR_CANDIDATES,
@@ -1445,10 +1449,10 @@ export default function Arbitrage() {
             addTerminalLog(
               "warn",
               preview.kind === "route"
-                ? `🛡️ [HELD] Best of ${preview.search.fullPathsVerified} verified Uniswap V3 cycles (${routeLabel(preview.cycle.tokens, BOT_QUOTE_VENUES)}, ${fmt(preview.principal)} ${flashBorrowAsset}) returns ${fmt(preview.cycle.amountOut)}; Aave needs ${fmt(preview.owed)}. Nothing sent.`
+                ? `🛡️ [HELD] Best of ${preview.search.fullPathsVerified} verified Uniswap V3 / Aerodrome cycles (${routeLabel(preview.cycle.tokens, BOT_QUOTE_VENUES)}, ${fmt(preview.principal)} ${flashBorrowAsset}) returns ${fmt(preview.cycle.amountOut)}; Aave needs ${fmt(preview.owed)}. Nothing sent.`
                 : `🛡️ [HELD] ${preview.reason} Nothing sent.`
             );
-            toast.error("No profitable V3 cycle right now", {
+            toast.error("No profitable cycle right now", {
               id: toastId,
               description: "Nothing was sent.",
             });
@@ -1477,16 +1481,14 @@ export default function Arbitrage() {
                 recipient: address,
               },
               baseProfitBudget(flashBorrowAsset, minNetProfitTarget, ethUsd),
-              (minimumOutput) => [
-                v3ExactInputStep(
-                  BOT_QUOTE_VENUES.uniswapV3Router,
-                  cycle.tokens,
-                  cycle.fees,
-                  principal,
+              (minimumOutput) =>
+                venueCycleSteps(
+                  BOT_QUOTE_VENUES,
+                  cycle.hops,
                   minimumOutput,
-                  router
+                  router,
+                  BigInt(Math.floor(Date.now() / 1000) + 600)
                 ),
-              ],
               (args) =>
                 exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
                   address: router,
@@ -1511,7 +1513,7 @@ export default function Arbitrage() {
           }
           addTerminalLog(
             "info",
-            `📈 [V3 CYCLE] ${cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")} via ${routeLabel(cycle.tokens, BOT_QUOTE_VENUES)} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(principal)} (Aave fee ${premiumBps} bps).`
+            `📈 [CYCLE] ${cycle.hops.map((h) => poolLabel(h.pool)).join(" / ")} via ${routeLabel(cycle.tokens, BOT_QUOTE_VENUES)} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(principal)} (Aave fee ${premiumBps} bps).`
           );
         }
 
@@ -4070,10 +4072,11 @@ export default function Arbitrage() {
                       placeholder="0x..."
                     />
                     <p className="text-[11px] leading-relaxed text-gray-600">
-                      Borrows from Aave v3, runs a three-hop Uniswap V3 cycle (USDC or WETH through
-                      a middle asset and back), repays principal plus Aave&apos;s fee in the same
-                      transaction, and sends the net profit to your wallet. It reverts unless the
-                      cycle covers the loan, the fee and your minimum profit.
+                      Borrows from Aave v3, runs the quoted cycle (USDC or WETH out to one or two
+                      assets and back, each hop on a Uniswap V3 or Aerodrome pool), repays principal
+                      plus Aave&apos;s fee in the same transaction, and sends the net profit to your
+                      wallet. It reverts unless the cycle covers the loan, the fee and your minimum
+                      profit.
                     </p>
 
                     <Button
@@ -4106,8 +4109,8 @@ export default function Arbitrage() {
                 <CardHeader>
                   <CardTitle className="text-lg text-gray-900">Flash Loan Economics</CardTitle>
                   <CardDescription>
-                    Live Uniswap V3 quotes on Base for the route Dispatch would take. Capital
-                    required: $0 upfront collateral.
+                    Live Uniswap V3 and Aerodrome quotes on Base for the route Dispatch would take.
+                    Capital required: $0 upfront collateral.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -4306,7 +4309,9 @@ function FlashPreviewBox({
         <span className="text-right font-mono text-slate-700">
           {routeLabel(d.cycle.tokens, venues)}
           <br />
-          fees {d.cycle.fees.map((f) => `${f / 10_000}%`).join(" / ")}
+          <span data-testid="route-venues">
+            {d.cycle.hops.map((h) => poolLabel(h.pool)).join(" / ")}
+          </span>
         </span>
       </div>
       <div className="flex justify-between text-gray-500">
@@ -4337,9 +4342,11 @@ function FlashPreviewBox({
         >
           <p className="font-semibold text-slate-700">Live route search</p>
           <p>
-            {d.search.candidates} assets · 2 directions · {d.search.sizes.length} sizes ·{" "}
-            {d.search.routesScreened} routes screened · {d.search.fullPathsVerified} complete paths
-            verified. Sizes searched: {d.search.sizes.map((x) => fmt(x)).join(", ")} {asset}.
+            {d.search.candidates} assets · round trips and 3-hop cycles both ways ·{" "}
+            {d.search.sizes.length} sizes · every Uniswap V3 and Aerodrome pool on {d.search.pairs}{" "}
+            pairs · {d.search.routesScreened} routes screened · {d.search.fullPathsVerified}{" "}
+            complete paths verified. Sizes searched: {d.search.sizes.map((x) => fmt(x)).join(", ")}{" "}
+            {asset}.
           </p>
           {d.search.rpcUnavailable > 0 && (
             <p className="text-amber-700">
@@ -4352,6 +4359,7 @@ function FlashPreviewBox({
             <thead>
               <tr>
                 <th>Cycle</th>
+                <th>Pools</th>
                 <th>Borrow</th>
                 <th className="text-right">Net before gas</th>
               </tr>
@@ -4359,7 +4367,8 @@ function FlashPreviewBox({
             <tbody>
               {d.search.rows.slice(0, 5).map((r, i) => (
                 <tr key={i}>
-                  <td>{routeLabel(r.path.tokens, venues)}</td>
+                  <td>{routeLabel(r.tokens, venues)}</td>
+                  <td>{r.hops.map((h) => poolLabel(h.pool)).join(" / ")}</td>
                   <td className="font-mono">{fmt(r.principal)}</td>
                   <td
                     className={`text-right font-mono ${r.edge > 0n ? "text-emerald-600" : "text-rose-600"}`}

@@ -26,6 +26,7 @@ vi.mock("./flash-search", async (importActual) => ({
       sizes: [args[3] as bigint],
       premiumBps: args[4] as number,
       candidates: 1,
+      pairs: 3,
       routesScreened: 8,
       fullPathsVerified: mocks.rows.length,
       quoteCalls: 1,
@@ -51,14 +52,26 @@ const venues = {
 const client = { readContract: vi.fn(), multicall: vi.fn() } as never;
 const POOL = "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5" as Address;
 const cbBTC = { symbol: "cbBTC", address: CBBTC, decimals: 8 };
+const HOPS: FlashSearchRow["hops"] = [
+  {
+    from: USDC,
+    to: CBBTC,
+    pool: { venue: "AERODROME", stable: false },
+    amountIn: 1n,
+    amountOut: 1n,
+  },
+  { from: CBBTC, to: WETH, pool: { venue: "UNISWAP", fee: 500 }, amountIn: 1n, amountOut: 1n },
+  { from: WETH, to: USDC, pool: { venue: "UNISWAP", fee: 100 }, amountIn: 1n, amountOut: 1n },
+];
 function row(principal: bigint, out: bigint): FlashSearchRow {
   const premium = (principal * 5n + 9_999n) / 10_000n;
   return {
     candidate: cbBTC,
     direction: "ASSET_MID_BASE_ASSET",
     principal,
-    path: { tokens: [USDC, CBBTC, WETH, USDC], fees: [500, 500, 100] },
-    amounts: [principal, 1n, 1n, out],
+    tokens: [USDC, CBBTC, WETH, USDC],
+    hops: HOPS,
+    amountOut: out,
     premium,
     owed: principal + premium,
     edge: out - principal - premium,
@@ -84,7 +97,7 @@ describe("liveFlashPreview", () => {
     expect(p.edge).toBe(7_500n);
     expect(p.cycle).toEqual({
       tokens: [USDC, CBBTC, WETH, USDC],
-      fees: [500, 500, 100],
+      hops: HOPS,
       amountOut: 25_020_000n,
     });
     expect(p.direction).toBe("ASSET_MID_BASE_ASSET");
@@ -108,7 +121,7 @@ describe("liveFlashPreview", () => {
   it("holds when nothing verifies, and says so when RPC gaps are the reason", async () => {
     expect(await liveFlashPreview(client, venues, POOL, "WETH", 10n ** 18n)).toMatchObject({
       kind: "held",
-      reason: expect.stringMatching(/No complete Uniswap V3 cycle/),
+      reason: expect.stringMatching(/No complete cycle quotes on any Uniswap V3 or Aerodrome pool/),
     });
     mocks.rpcUnavailable = 7;
     expect(await liveFlashPreview(client, venues, POOL, "WETH", 10n ** 18n)).toMatchObject({

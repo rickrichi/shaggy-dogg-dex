@@ -1,29 +1,34 @@
 // src/lib/amm/flash-search.ts
 // Opportunity search for the Flash Loans tab. An Aave flash loan borrows asset A (USDC or WETH)
-// and must repay principal + premium in A, so every candidate route is a three-hop Uniswap V3
-// cycle that starts and ends in A. The search covers every configured middle asset M, both
-// cycle directions (A -> B -> M -> A and A -> M -> B -> A, where B is the other of USDC/WETH),
-// and the requested principal plus 1/2, 1/4 and 1/8 of it. Each route's edge is the full-path
-// output minus principal and Aave's premium at that size. Gas is identical in shape across these
-// routes and is charged by the dispatch fee check, so the ranking by edge is unaffected by it.
+// and must repay principal + premium in A, so every candidate route is a cycle that starts and
+// ends in A. The search covers two-hop round trips (A -> X -> A, buying on one pool and selling on
+// another) and three-hop cycles in both directions (A -> B -> M -> A and A -> M -> B -> A, where B
+// is the other of USDC/WETH), for every configured middle asset, at the requested principal and
+// 1/2, 1/4 and 1/8 of it. Every hop may use any Base pool the router can trade: Uniswap V3 fee
+// tiers, Aerodrome Slipstream tick spacings, and Aerodrome volatile and stable pools. Each route's
+// edge is its quoted output minus principal and Aave's premium at that size; gas is charged by
+// the dispatch fee check.
 import { type Address, type PublicClient } from "viem";
 
-import { type BotQuoteVenues, type TriangularCandidate, type V3Path } from "./bot-market-snapshot";
+import { type BotQuoteVenues, type TriangularCandidate } from "./bot-market-snapshot";
 import { flashPremium } from "./flash-routes";
-import { type CycleSeed, quoteThreeHopCycles, type RpcCoverage } from "./triangular-search";
+import { type RpcCoverage } from "./triangular-search";
+import { type CycleHop, type CycleSeed, quoteVenueCycles } from "./venue-cycles";
 
 export type FlashAsset = "USDC" | "WETH";
-export type FlashDirection = "ASSET_BASE_MID_ASSET" | "ASSET_MID_BASE_ASSET";
+export type FlashDirection = "ROUND_TRIP" | "ASSET_BASE_MID_ASSET" | "ASSET_MID_BASE_ASSET";
 
 export interface FlashSearchRow {
+  /** The middle asset; for a round trip through the other base asset, that asset. */
   readonly candidate: TriangularCandidate;
   readonly direction: FlashDirection;
   readonly principal: bigint;
-  readonly path: V3Path;
-  readonly amounts: readonly [bigint, bigint, bigint, bigint];
+  readonly tokens: readonly Address[];
+  readonly hops: readonly CycleHop[];
+  readonly amountOut: bigint;
   readonly premium: bigint;
   readonly owed: bigint;
-  /** Full-path output minus principal and premium, in the borrowed asset's units. */
+  /** Output minus principal and premium, in the borrowed asset's units. */
   readonly edge: bigint;
 }
 
@@ -33,6 +38,8 @@ export interface FlashSearch {
   readonly sizes: readonly bigint[];
   readonly premiumBps: number;
   readonly candidates: number;
+  /** Token pairs whose pools were discovered across all venues. */
+  readonly pairs: number;
   readonly routesScreened: number;
   readonly fullPathsVerified: number;
   readonly quoteCalls: number;
@@ -69,29 +76,36 @@ export async function searchFlashCycles(
     seen.add(key);
     return true;
   });
+  const otherAsset: TriangularCandidate =
+    asset === "USDC"
+      ? { symbol: "WETH", address: venues.weth, decimals: 18 }
+      : { symbol: "USDC", address: venues.usdc, decimals: 6 };
+  interface Tag {
+    candidate: TriangularCandidate;
+    direction: FlashDirection;
+  }
   const sizes = flashSearchSizes(requestedPrincipal);
-  const seeds: Array<CycleSeed<{ candidate: TriangularCandidate; direction: FlashDirection }>> =
-    sizes.flatMap((principal) =>
-      candidates.flatMap((candidate) => [
-        {
-          tag: { candidate, direction: "ASSET_BASE_MID_ASSET" as const },
-          principal,
-          tokens: [start, other, candidate.address, start] as V3Path["tokens"],
-        },
-        {
-          tag: { candidate, direction: "ASSET_MID_BASE_ASSET" as const },
-          principal,
-          tokens: [start, candidate.address, other, start] as V3Path["tokens"],
-        },
-      ])
-    );
+  const seeds: Array<CycleSeed<Tag>> = sizes.flatMap((principal) => [
+    ...[otherAsset, ...candidates].map((candidate) => ({
+      tag: { candidate, direction: "ROUND_TRIP" as const },
+      principal,
+      tokens: [start, candidate.address, start],
+    })),
+    ...candidates.flatMap((candidate) => [
+      {
+        tag: { candidate, direction: "ASSET_BASE_MID_ASSET" as const },
+        principal,
+        tokens: [start, other, candidate.address, start],
+      },
+      {
+        tag: { candidate, direction: "ASSET_MID_BASE_ASSET" as const },
+        principal,
+        tokens: [start, candidate.address, other, start],
+      },
+    ]),
+  ]);
   const rpc: RpcCoverage = { retries: 0, unavailable: 0 };
-  const { cycles, quoteCalls } = await quoteThreeHopCycles(
-    client,
-    venues.uniswapV3Quoter,
-    seeds,
-    rpc
-  );
+  const { cycles, quoteCalls, poolsByPair } = await quoteVenueCycles(client, venues, seeds, rpc);
   const rows: FlashSearchRow[] = cycles
     .map((c) => {
       const premium = flashPremium(c.principal, premiumBps);
@@ -100,11 +114,12 @@ export async function searchFlashCycles(
         candidate: c.tag.candidate,
         direction: c.tag.direction,
         principal: c.principal,
-        path: c.path,
-        amounts: c.amounts,
+        tokens: c.tokens,
+        hops: c.hops,
+        amountOut: c.amountOut,
         premium,
         owed,
-        edge: c.amounts[3] - owed,
+        edge: c.amountOut - owed,
       };
     })
     .sort((a, b) => (a.edge === b.edge ? 0 : a.edge > b.edge ? -1 : 1));
@@ -114,6 +129,7 @@ export async function searchFlashCycles(
     sizes,
     premiumBps,
     candidates: candidates.length,
+    pairs: poolsByPair,
     routesScreened: seeds.length,
     fullPathsVerified: rows.length,
     quoteCalls: quoteCalls + rpc.retries,

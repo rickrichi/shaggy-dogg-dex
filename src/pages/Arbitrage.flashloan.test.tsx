@@ -6,7 +6,8 @@ import { type Address, decodeFunctionData, parseUnits } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppRouter } from "@/components/AppRouter";
-import { UNISWAP_V3_SWAP_ROUTER_02_ABI } from "@/config/abis";
+import { AERODROME_CL_SWAP_ROUTER_ABI, UNISWAP_V3_SWAP_ROUTER_02_ABI } from "@/config/abis";
+import { stepInput } from "@/lib/amm/venue-cycles";
 
 import Arbitrage from "./Arbitrage";
 
@@ -76,6 +77,8 @@ vi.mock("@/components/arbitrage/LiveDeskTab", () => ({ LiveDeskTab: () => null }
 const ENTERED = parseUnits("25000", 6); // the tab's default borrow amount
 const SELECTED = parseUnits("6250", 6); // the search's best size: a quarter of it
 const OUT = parseUnits("6303.125", 6); // 6,250 + 3.125 Aave fee + 50 edge
+const CBBTC_OUT = 7_000_000n; // 0.07 cbBTC from the Aerodrome CL hop
+const WETH_OUT = parseUnits("2.1", 18);
 
 function bestRow(): FlashSearchRow {
   const premium = parseUnits("3.125", 6);
@@ -83,8 +86,31 @@ function bestRow(): FlashSearchRow {
     candidate: { symbol: "cbBTC", address: CBBTC, decimals: 8 },
     direction: "ASSET_MID_BASE_ASSET",
     principal: SELECTED,
-    path: { tokens: [USDC, CBBTC, WETH, USDC], fees: [500, 500, 100] },
-    amounts: [SELECTED, 1n, 1n, OUT],
+    tokens: [USDC, CBBTC, WETH, USDC],
+    hops: [
+      {
+        from: USDC,
+        to: CBBTC,
+        pool: { venue: "AERODROME_CL", tickSpacing: 100 },
+        amountIn: SELECTED,
+        amountOut: CBBTC_OUT,
+      },
+      {
+        from: CBBTC,
+        to: WETH,
+        pool: { venue: "UNISWAP", fee: 500 },
+        amountIn: stepInput(CBBTC_OUT),
+        amountOut: WETH_OUT,
+      },
+      {
+        from: WETH,
+        to: USDC,
+        pool: { venue: "UNISWAP", fee: 100 },
+        amountIn: WETH_OUT,
+        amountOut: OUT,
+      },
+    ],
+    amountOut: OUT,
     premium,
     owed: SELECTED + premium,
     edge: OUT - SELECTED - premium,
@@ -96,7 +122,7 @@ function routePreview(): FlashPreview {
     kind: "route",
     mid: row.candidate,
     direction: row.direction,
-    cycle: { tokens: row.path.tokens, fees: row.path.fees, amountOut: OUT },
+    cycle: { tokens: row.tokens, hops: row.hops, amountOut: OUT },
     premiumBps: 5,
     principal: SELECTED,
     premium: row.premium,
@@ -108,8 +134,9 @@ function routePreview(): FlashPreview {
       sizes: [ENTERED, ENTERED / 2n, SELECTED, ENTERED / 8n],
       premiumBps: 5,
       candidates: 8,
-      routesScreened: 64,
-      fullPathsVerified: 64,
+      pairs: 17,
+      routesScreened: 100,
+      fullPathsVerified: 100,
       quoteCalls: 700,
       rpcRetries: 0,
       rpcUnavailable: 0,
@@ -149,7 +176,10 @@ describe("Flash Loans tab route search", () => {
     show();
     const search = await screen.findByTestId("flash-search");
     expect(search).toHaveTextContent(
-      "8 assets · 2 directions · 4 sizes · 64 routes screened · 64 complete paths verified"
+      "8 assets · round trips and 3-hop cycles both ways · 4 sizes · every Uniswap V3 and Aerodrome pool on 17 pairs · 100 routes screened · 100 complete paths verified"
+    );
+    expect(screen.getByTestId("route-venues")).toHaveTextContent(
+      "Aerodrome CL ts100 / Uniswap V3 0.05% / Uniswap V3 0.01%"
     );
     expect(search).toHaveTextContent("1 routes positive before gas");
     expect(search).toHaveTextContent("USDC → cbBTC → WETH → USDC");
@@ -185,7 +215,7 @@ describe("Flash Loans tab route search", () => {
     expect(
       screen.getByRole("option", { name: "DAI Stablecoin (not an Aave Base reserve)" })
     ).toBeInTheDocument();
-    expect(screen.getByText(/runs a three-hop Uniswap V3 cycle/)).toBeInTheDocument();
+    expect(screen.getByText(/each hop on a Uniswap V3 or Aerodrome pool/)).toBeInTheDocument();
     expect(screen.queryByText(/Uniswap V2/)).toBeNull();
     expect(
       screen.getByText(/Sends only when the best route covers Aave's fee, your minimum profit and/)
@@ -203,7 +233,7 @@ describe("Flash Loans tab route search", () => {
     expect(screen.queryByText("Principal Borrowed (best size):")).toBeNull();
   });
 
-  it("dispatches the selected smaller borrow, not the entered amount", async () => {
+  it("dispatches the selected smaller borrow on exactly the quoted pools", async () => {
     show();
     await screen.findByTestId("flash-search");
     fireEvent.click(screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ }));
@@ -215,11 +245,31 @@ describe("Flash Loans tab route search", () => {
     expect(request.functionName).toBe("executeGenericArbitrage");
     expect(request.args[0]).toBe(USDC);
     expect(request.args[1]).toBe(SELECTED);
-    const swap = decodeFunctionData({
+    const steps = request.args[4];
+    // The Aerodrome CL hop, then both Uniswap hops as one exactInput path.
+    expect(steps).toHaveLength(2);
+    const cl = decodeFunctionData({ abi: AERODROME_CL_SWAP_ROUTER_ABI, data: steps[0]!.callData });
+    const first = cl.args?.[0] as {
+      tokenIn: Address;
+      tokenOut: Address;
+      tickSpacing: number;
+      amountIn: bigint;
+      amountOutMinimum: bigint;
+    };
+    expect(first).toMatchObject({ tokenIn: USDC, tokenOut: CBBTC, tickSpacing: 100 });
+    expect(first.amountIn).toBe(SELECTED);
+    expect(first.amountOutMinimum).toBe(stepInput(CBBTC_OUT));
+    const uni = decodeFunctionData({
       abi: UNISWAP_V3_SWAP_ROUTER_02_ABI,
-      data: request.args[4][0]!.callData,
+      data: steps[1]!.callData,
     });
-    expect((swap.args?.[0] as { amountIn: bigint }).amountIn).toBe(SELECTED);
+    const second = uni.args?.[0] as { path: string; amountIn: bigint; amountOutMinimum: bigint };
+    expect(second.amountIn).toBe(stepInput(CBBTC_OUT));
+    expect(second.path.toLowerCase()).toBe(
+      `${CBBTC}0001f4${WETH.slice(2)}000064${USDC.slice(2)}`.toLowerCase()
+    );
+    // The last step must return at least what Aave is owed.
+    expect(second.amountOutMinimum).toBeGreaterThanOrEqual(SELECTED + parseUnits("3.125", 6));
   });
 
   it("sends nothing when the best searched route does not cover Aave", async () => {

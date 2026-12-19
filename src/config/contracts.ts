@@ -81,11 +81,15 @@ export const UNISWAP_V3_QUOTER_V2_BASE: Address = "0x3d4e44Eb1374240CE5F1B871ab2
 
 export const UNISWAP_V3_ROUTER_BASE: Address = "0x2626664c2603336E57B271c5C0b26F421741e481";
 
+/** Uniswap V3 factory on Base: the QuoterV2 above reports it as factory(). */
+export const UNISWAP_V3_FACTORY_BASE: Address = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
+
 // Aerodrome Slipstream (concentrated liquidity) on Base. Both report factory()
 // 0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A, the factory of the deep WETH/USDC pool
 // 0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59 (tick spacing 100).
 export const AERODROME_CL_QUOTER_BASE: Address = "0x254cF9E1E6e233aa1AC962CB9B05b2cfeAaE15b0";
 export const AERODROME_CL_ROUTER_BASE: Address = "0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5";
+export const AERODROME_CL_FACTORY_BASE: Address = "0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A";
 /** WETH/USDC Slipstream pools exist at these tick spacings; an absent pool simply fails to quote. */
 export const AERODROME_CL_TICK_SPACINGS: readonly number[] = [1, 10, 50, 100, 200];
 
@@ -102,7 +106,7 @@ export const UNISWAP_V3: Readonly<Record<number, V3Deployment>> = {
     router: "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
   },
   8453: {
-    factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+    factory: UNISWAP_V3_FACTORY_BASE,
     quoter: UNISWAP_V3_QUOTER_V2_BASE,
     router: UNISWAP_V3_ROUTER_BASE,
   },

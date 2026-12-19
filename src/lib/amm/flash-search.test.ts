@@ -1,8 +1,9 @@
-import { type Address, parseUnits } from "viem";
-import { describe, expect, it, vi } from "vitest";
+import { type Address, parseUnits, zeroAddress } from "viem";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { flashPremium } from "./flash-routes";
 import { flashSearchSizes, searchFlashCycles } from "./flash-search";
+import { clearPoolCache } from "./venue-cycles";
 
 import type { BotQuoteVenues } from "./bot-market-snapshot";
 
@@ -46,41 +47,28 @@ function hop(from: string, to: string, input: bigint, fee: number) {
   }
   return (x * BigInt(1_000_000 - fee)) / 1_000_000n / 10n ** BigInt(18 - dec(to));
 }
-function decodePath(path: string) {
-  const tokens: string[] = [path.slice(0, 42)];
-  const fees: number[] = [];
-  for (let i = 42; i < path.length; i += 46) {
-    fees.push(parseInt(path.slice(i, i + 6), 16));
-    tokens.push(`0x${path.slice(i + 6, i + 46)}`);
-  }
-  return { tokens, fees };
-}
+/** Uniswap V3 pools only: the Aerodrome factory reports no pools, the V3 tiers are quoted blind. */
 function modelClient() {
   return {
     multicall: vi.fn(
       async ({ contracts }: { contracts: Array<{ functionName: string; args: unknown[] }> }) =>
         contracts.map((call) => {
-          let out: bigint;
-          if (call.functionName === "quoteExactInputSingle") {
-            const a = call.args[0] as {
-              tokenIn: string;
-              tokenOut: string;
-              amountIn: bigint;
-              fee: number;
-            };
-            out = hop(a.tokenIn, a.tokenOut, a.amountIn, a.fee);
-          } else {
-            const p = decodePath(call.args[0] as string);
-            out = call.args[1] as bigint;
-            p.fees.forEach((f, i) => {
-              out = hop(p.tokens[i]!, p.tokens[i + 1]!, out, f);
-            });
-          }
-          return { status: "success" as const, result: [out, [], [], 0n] };
+          if (call.functionName === "getPool")
+            return { status: "success" as const, result: zeroAddress };
+          const a = call.args[0] as {
+            tokenIn: string;
+            tokenOut: string;
+            amountIn: bigint;
+            fee: number;
+          };
+          const out = hop(a.tokenIn, a.tokenOut, a.amountIn, a.fee);
+          return { status: "success" as const, result: [out, 0n, 0, 0n] };
         })
     ),
   };
 }
+
+beforeEach(() => clearPoolCache());
 
 describe("flash loan route search", () => {
   it("borrows USDC: finds the fourth asset's cycle at a smaller size, net of Aave's fee per size", async () => {
@@ -88,15 +76,17 @@ describe("flash loan route search", () => {
     const r = await searchFlashCycles(modelClient() as never, venues, "USDC", principal, 5);
     expect(r.candidates).toBe(4);
     expect(r.sizes).toEqual(flashSearchSizes(principal));
-    expect(r.routesScreened).toBe(4 * 2 * 4);
-    expect(r.fullPathsVerified).toBe(32);
+    // Per size: 5 round trips (WETH and each candidate) and 4 × 2 three-hop cycles.
+    expect(r.routesScreened).toBe(4 * (5 + 4 * 2));
+    expect(r.fullPathsVerified).toBe(52);
     const best = r.rows[0]!;
     expect(best.candidate.symbol).toBe("D");
     expect(best.direction).toBe("ASSET_BASE_MID_ASSET");
-    expect(best.path.tokens).toEqual([U, W, D, U]);
+    expect(best.tokens).toEqual([U, W, D, U]);
+    expect(best.hops.every((h) => h.pool.venue === "UNISWAP")).toBe(true);
     expect(best.principal).toBeLessThan(principal);
     expect(best.premium).toBe(flashPremium(best.principal, 5));
-    expect(best.edge).toBe(best.amounts[3] - best.principal - best.premium);
+    expect(best.edge).toBe(best.amountOut - best.principal - best.premium);
     expect(best.edge).toBeGreaterThan(0n);
     // Rows are ranked by edge.
     r.rows.slice(1).forEach((row, i) => expect(row.edge <= r.rows[i]!.edge).toBe(true));
@@ -104,7 +94,7 @@ describe("flash loan route search", () => {
 
   it("borrows WETH: finds the reverse direction WETH -> D -> USDC -> WETH", async () => {
     const r = await searchFlashCycles(modelClient() as never, venues, "WETH", 2n * E, 5);
-    expect(r.rows[0]!.path.tokens).toEqual([W, D, U, W]);
+    expect(r.rows[0]!.tokens).toEqual([W, D, U, W]);
     expect(r.rows[0]!.direction).toBe("ASSET_MID_BASE_ASSET");
     expect(r.rows[0]!.edge).toBeGreaterThan(0n);
   });
@@ -113,7 +103,15 @@ describe("flash loan route search", () => {
     const principal = parseUnits("2000", 6);
     const r = await searchFlashCycles(modelClient() as never, venues, "USDC", principal, 5);
     let best: bigint | undefined;
-    for (const size of flashSearchSizes(principal))
+    for (const size of flashSearchSizes(principal)) {
+      // Round trips: out and back through two different pools of the same pair.
+      for (const mid of [W, ...candidates.map((c) => c.address)])
+        for (const a of FEES)
+          for (const b of FEES) {
+            if (a === b) continue;
+            const edge = hop(mid, U, hop(U, mid, size, a), b) - size - flashPremium(size, 5);
+            if (best === undefined || edge > best) best = edge;
+          }
       for (const c of candidates)
         for (const tokens of [
           [U, W, c.address, U],
@@ -131,6 +129,7 @@ describe("flash loan route search", () => {
                 const edge = out - size - flashPremium(size, 5);
                 if (best === undefined || edge > best) best = edge;
               }
+    }
     expect(r.rows[0]!.edge).toBe(best);
   });
 

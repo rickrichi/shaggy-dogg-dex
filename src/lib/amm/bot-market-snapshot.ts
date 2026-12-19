@@ -75,7 +75,11 @@ export interface BotQuoteVenues {
     readonly quoter: Address;
     readonly router: Address;
     readonly tickSpacings: readonly number[];
+    /** Slipstream pool factory; when absent it is read from the quoter's factory(). */
+    readonly factory?: Address;
   };
+  /** Uniswap V3 factory, for pool discovery; when absent every fee tier is quoted blind. */
+  readonly uniswapV3Factory?: Address;
   readonly weth: Address;
   readonly usdc: Address;
   readonly candidates: readonly TriangularCandidate[];

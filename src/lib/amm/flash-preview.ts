@@ -1,12 +1,14 @@
 // src/lib/amm/flash-preview.ts
 // The live economics for the Flash Loans page: exactly the route "Dispatch Live Aave Flash Loan"
 // would take and what it returns against principal + Aave's live premium. The route comes from
-// searchFlashCycles: every middle asset, both cycle directions and four borrow sizes up to the
-// entered amount, ranked by edge. Gas and the min-profit target are checked by Dispatch at send
-// time and are not part of this preview. Pass a block-pinned client.
+// searchFlashCycles: two-hop round trips and three-hop cycles through every middle asset, on every
+// Uniswap V3 and Aerodrome pool, at four borrow sizes up to the entered amount, ranked by edge.
+// Gas and the min-profit target are checked by Dispatch at send time and are not part of this
+// preview. Pass a block-pinned client.
 import { type BotQuoteVenues, type TriangularCandidate } from "./bot-market-snapshot";
-import { readAavePremiumBps, type V3Cycle } from "./flash-routes";
+import { readAavePremiumBps } from "./flash-routes";
 import { type FlashDirection, type FlashSearch, searchFlashCycles } from "./flash-search";
+import { type CycleHop } from "./venue-cycles";
 
 import type { Address, PublicClient } from "viem";
 
@@ -15,7 +17,7 @@ export type FlashPreview =
       kind: "route";
       mid: TriangularCandidate;
       direction: FlashDirection;
-      cycle: V3Cycle;
+      cycle: { tokens: readonly Address[]; hops: readonly CycleHop[]; amountOut: bigint };
       premiumBps: number;
       /** The selected borrow size: the entered amount or a smaller searched size. */
       principal: bigint;
@@ -47,7 +49,7 @@ export async function liveFlashPreview(
       reason:
         search.rpcUnavailable > 0
           ? `RPC errors left ${search.rpcUnavailable} quotes unavailable; no complete route verified.`
-          : "No complete Uniswap V3 cycle quotes for any middle asset right now.",
+          : "No complete cycle quotes on any Uniswap V3 or Aerodrome pool right now.",
       search,
     };
   }
@@ -55,7 +57,7 @@ export async function liveFlashPreview(
     kind: "route",
     mid: best.candidate,
     direction: best.direction,
-    cycle: { tokens: best.path.tokens, fees: best.path.fees, amountOut: best.amounts[3] },
+    cycle: { tokens: best.tokens, hops: best.hops, amountOut: best.amountOut },
     premiumBps,
     principal: best.principal,
     premium: best.premium,

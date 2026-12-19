@@ -41,7 +41,7 @@ export interface TriangularSearch {
   quote: LiveBotQuotes | null;
 }
 type ReadClient = Pick<PublicClient, "multicall">;
-interface SearchCall {
+export interface SearchCall {
   address: Address;
   abi: Abi;
   functionName: string;
@@ -98,18 +98,19 @@ function transportFailure(error: unknown) {
   }
   return transient;
 }
-async function readSearchContracts(
+export async function readSearchContracts(
   client: ReadClient,
   contracts: readonly SearchCall[],
-  rpc: { retries: number; unavailable: number }
+  rpc: { retries: number; unavailable: number },
+  /** Batches of 12 calls in flight at once. */
+  parallel = 2
 ) {
   const results: Array<{ status: string; result?: unknown }> = [];
   const chunk = 12;
-  for (let offset = 0; offset < contracts.length; offset += chunk * 2) {
-    const groups = [
-      contracts.slice(offset, offset + chunk),
-      contracts.slice(offset + chunk, offset + chunk * 2),
-    ].filter((g) => g.length);
+  for (let offset = 0; offset < contracts.length; offset += chunk * parallel) {
+    const groups = Array.from({ length: parallel }, (_, g) =>
+      contracts.slice(offset + chunk * g, offset + chunk * (g + 1))
+    ).filter((g) => g.length);
     const batches = await Promise.all(
       groups.map(async (group) => {
         const first = await client.multicall({
