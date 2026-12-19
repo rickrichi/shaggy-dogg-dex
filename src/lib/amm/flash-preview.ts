@@ -2,12 +2,18 @@
 // The live economics for the Flash Loans page: exactly the route "Dispatch Live Aave Flash Loan"
 // would take and what it returns against principal + Aave's live premium. The route comes from
 // searchFlashCycles: two-hop round trips and three-hop cycles through every middle asset, on every
-// Uniswap V3 and Aerodrome pool, at four borrow sizes up to the entered amount, ranked by edge.
+// Uniswap V3, Aero and Aerodrome pool of the chain searched, at four borrow sizes up to the entered
+// amount, ranked by edge.
 // Gas and the min-profit target are checked by Dispatch at send time and are not part of this
 // preview. Pass a block-pinned client.
 import { type BotQuoteVenues, type TriangularCandidate } from "./bot-market-snapshot";
 import { readAavePremiumBps } from "./flash-routes";
-import { type FlashDirection, type FlashSearch, searchFlashCycles } from "./flash-search";
+import {
+  type FlashDirection,
+  type FlashSearch,
+  type FlashVenues,
+  searchFlashCycles,
+} from "./flash-search";
 import { type CycleHop } from "./venue-cycles";
 
 import type { Address, PublicClient } from "viem";
@@ -31,7 +37,7 @@ export type FlashPreview =
 
 export async function liveFlashPreview(
   client: Pick<PublicClient, "multicall" | "readContract">,
-  venues: BotQuoteVenues,
+  venues: FlashVenues,
   aavePool: Address,
   asset: string,
   principal: bigint
@@ -49,7 +55,7 @@ export async function liveFlashPreview(
       reason:
         search.rpcUnavailable > 0
           ? `RPC errors left ${search.rpcUnavailable} quotes unavailable; no complete route verified.`
-          : "No complete cycle quotes on any Uniswap V3 or Aerodrome pool right now.",
+          : "No complete cycle quotes on any Uniswap V3, Aero or Aerodrome pool right now.",
       search,
     };
   }

@@ -347,7 +347,7 @@ export function v3ExactInputStep(
 
 /** An Aerodrome volatile (or, with `stable`, stable) single-hop step paying `recipient`, reverting below `minimumOut`. */
 export function aerodromeStep(
-  venues: BotQuoteVenues,
+  venues: Pick<BotQuoteVenues, "aerodromeRouter" | "aerodromeFactory">,
   from: Address,
   to: Address,
   amountIn: bigint,

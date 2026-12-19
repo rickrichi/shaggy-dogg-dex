@@ -42,8 +42,9 @@ import {
   isAddress,
   parseEther,
   parseUnits,
+  type PublicClient,
 } from "viem";
-import { base } from "viem/chains";
+import { arbitrum, base } from "viem/chains";
 import {
   useAccount,
   useBlockNumber,
@@ -69,16 +70,27 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ERC20_ABI } from "@/config/abis";
 import {
+  AAVE_V3_POOL_ARBITRUM,
+  AERO_CL_FACTORY_ARBITRUM,
+  AERO_CL_FACTORY_BASE,
+  AERO_CL_SWAP_ROUTER,
+  AERO_CL_TICK_SPACINGS,
+  AERO_METAQUOTER,
   AERODROME_CL_FACTORY_BASE,
   AERODROME_CL_QUOTER_BASE,
   AERODROME_CL_ROUTER_BASE,
   AERODROME_CL_TICK_SPACINGS,
+  ARBITRUM_USDC,
+  ARBITRUM_WETH,
+  UNISWAP_V3_FACTORY_ARBITRUM,
   UNISWAP_V3_FACTORY_BASE,
+  UNISWAP_V3_QUOTER_V2_ARBITRUM,
   UNISWAP_V3_QUOTER_V2_BASE,
+  UNISWAP_V3_ROUTER_ARBITRUM,
   UNISWAP_V3_ROUTER_BASE,
 } from "@/config/contracts";
 import { ARB_PRIVATE_API } from "@/config/crypto-arb";
-import { TRIANGULAR_CANDIDATES } from "@/config/triangular-candidates";
+import { ARBITRUM_FLASH_CANDIDATES, TRIANGULAR_CANDIDATES } from "@/config/triangular-candidates";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
 import {
   AiArbitrageBotEngine,
@@ -113,9 +125,12 @@ import {
   spreadLeg2Input,
   spreadVenueLabel,
 } from "@/lib/amm/flash-routes";
+import { type FlashVenues } from "@/lib/amm/flash-search";
 import {
+  arbitrumCallFeeWei,
   baseProfitBudget,
   bufferedGasFee as buffered,
+  type BuiltCall,
   exactCallFeeWei,
   feeCheckedCall,
   liveEthUsd,
@@ -144,6 +159,7 @@ import {
 } from "@/lib/amm/triangular-quote";
 import { triangularRouteSymbols } from "@/lib/amm/triangular-search";
 import { poolLabel, venueCycleSteps } from "@/lib/amm/venue-cycles";
+import { createArbitrumReadTransport } from "@/lib/arbitrum-rpc";
 import { createBaseReadTransport } from "@/lib/base-rpc";
 import { LAUNCHPAD_ARTIFACTS } from "@/lib/launchpad/artifacts";
 
@@ -377,6 +393,95 @@ const BOT_QUOTE_VENUES: BotQuoteVenues = {
 
 // Base reads (quotes, and simulation when the wallet client is unavailable) independent of the wallet.
 const BASE_QUOTE_CLIENT = createPublicClient({ chain: base, transport: createBaseReadTransport() });
+
+// ── Flash Loans chains ──────────────────────────────────────────────────────────────────────
+// The Flash Loans tab searches and dispatches on the chain picked in its panel. The Auto-Pilot and
+// the other tabs stay on Base with BOT_QUOTE_VENUES; only the flash search adds Aero CL pools.
+const ARBITRUM_CHAIN_ID = 42161;
+const ARBITRUM_QUOTE_CLIENT = createPublicClient({
+  chain: arbitrum,
+  transport: createArbitrumReadTransport(),
+});
+/** Where a router deployed from this page on Arbitrum is remembered (Base keeps its own key). */
+const ARBITRUM_ROUTER_KEY = `${DEFAULT_ATOMIC_ROUTER_KEY}:${ARBITRUM_CHAIN_ID}`;
+
+const AERO_CL = {
+  quoter: AERO_METAQUOTER,
+  router: AERO_CL_SWAP_ROUTER,
+  tickSpacings: AERO_CL_TICK_SPACINGS,
+};
+
+interface FlashChain {
+  readonly id: number;
+  readonly name: string;
+  /** The venues the panel names, e.g. "Uniswap V3 and Aero". */
+  readonly venueText: string;
+  readonly venues: FlashVenues;
+  readonly aavePool: Address;
+  readonly client: Pick<
+    PublicClient,
+    | "getBlockNumber"
+    | "multicall"
+    | "readContract"
+    | "simulateContract"
+    | "waitForTransactionReceipt"
+  >;
+  readonly explorer: string;
+  readonly assets: Readonly<Record<"USDC" | "WETH", { address: Address; decimals: number }>>;
+  readonly usdcLabel: string;
+  readonly daiLabel: string;
+  /** Shown while a search runs, when the chain's RPC makes it slow. */
+  readonly searchNote?: string;
+  /** Exact fee in wei for a built call, by the chain's own fee model. */
+  readonly feeWei: (account: Address, call: BuiltCall) => Promise<bigint>;
+}
+
+const BASE_FLASH_CHAIN: FlashChain = {
+  id: BASE_CHAIN_ID,
+  name: "Base",
+  venueText: "Uniswap V3, Aero and Aerodrome",
+  venues: { ...BOT_QUOTE_VENUES, aeroCl: { ...AERO_CL, factory: AERO_CL_FACTORY_BASE } },
+  aavePool: BASE_AAVE_POOL,
+  client: BASE_QUOTE_CLIENT,
+  explorer: "https://basescan.org",
+  assets: {
+    USDC: { address: BASE_ASSETS.USDC.address as Address, decimals: BASE_ASSETS.USDC.decimals },
+    WETH: { address: BASE_ASSETS.WETH.address as Address, decimals: BASE_ASSETS.WETH.decimals },
+  },
+  usdcLabel: "USDC (Base Canonical)",
+  daiLabel: "DAI Stablecoin (not an Aave Base reserve)",
+  feeWei: (account, call) => exactCallFeeWei(BASE_QUOTE_CLIENT, account, call),
+};
+
+const ARBITRUM_FLASH_CHAIN: FlashChain = {
+  id: ARBITRUM_CHAIN_ID,
+  name: "Arbitrum",
+  venueText: "Uniswap V3 and Aero",
+  venues: {
+    uniswapV3Quoter: UNISWAP_V3_QUOTER_V2_ARBITRUM,
+    uniswapV3Router: UNISWAP_V3_ROUTER_ARBITRUM,
+    uniswapV3Factory: UNISWAP_V3_FACTORY_ARBITRUM,
+    aeroCl: { ...AERO_CL, factory: AERO_CL_FACTORY_ARBITRUM },
+    weth: ARBITRUM_WETH,
+    usdc: ARBITRUM_USDC,
+    candidates: ARBITRUM_FLASH_CANDIDATES,
+  },
+  aavePool: AAVE_V3_POOL_ARBITRUM,
+  client: ARBITRUM_QUOTE_CLIENT,
+  explorer: "https://arbiscan.io",
+  assets: {
+    USDC: { address: ARBITRUM_USDC, decimals: 6 },
+    WETH: { address: ARBITRUM_WETH, decimals: 18 },
+  },
+  usdcLabel: "USDC (native Arbitrum)",
+  daiLabel: "DAI Stablecoin (routes borrow USDC or WETH)",
+  searchNote:
+    "Arbitrum's public RPC rate-limits this search, so each pass takes about a minute; every quote is still read at one block.",
+  feeWei: (account, call) => arbitrumCallFeeWei(ARBITRUM_QUOTE_CLIENT, account, call),
+};
+
+const flashChainById = (id: number): FlashChain =>
+  id === ARBITRUM_CHAIN_ID ? ARBITRUM_FLASH_CHAIN : BASE_FLASH_CHAIN;
 const maxBig = (a: bigint, b: bigint) => (a > b ? a : b);
 
 export const ARBITRAGE_PAGE_META: typeof PAGE_META & Record<string, ArbitragePageMeta | undefined> =
@@ -1303,23 +1408,37 @@ export default function Arbitrage() {
     );
   }, [customBorrowerAddress]);
 
+  // The chain the Flash Loans tab searches and dispatches on. Base keeps its router setting above;
+  // Arbitrum has its own, empty until a router is deployed there or entered.
+  const [flashChainId, setFlashChainId] = useState<number>(BASE_CHAIN_ID);
+  const flashChain = flashChainById(flashChainId);
+  const [arbitrumRouter, setArbitrumRouter] = useState<string>(() => {
+    const stored = localStorage.getItem(ARBITRUM_ROUTER_KEY);
+    return stored && isAddress(stored) ? stored : "";
+  });
+  const onArbitrum = flashChain.id === ARBITRUM_CHAIN_ID;
+  const flashRouterInput = onArbitrum ? arbitrumRouter : customBorrowerAddress;
+  const setFlashRouterInput = onArbitrum ? setArbitrumRouter : setCustomBorrowerAddress;
+  const isFlashAtomicRouter = onArbitrum ? isAddress(arbitrumRouter) : isAtomicRouter;
+  const isFlashWalletChain = chainId === flashChain.id;
+
   // Live economics: the same route and Aave premium "Dispatch Live Aave Flash Loan" would use.
   const flashPreview = useQuery({
-    queryKey: ["flash-preview", flashBorrowAsset, flashBorrowAmount],
+    queryKey: ["flash-preview", flashChain.id, flashBorrowAsset, flashBorrowAmount],
     refetchInterval: 20_000,
     queryFn: async () => {
-      const assetConfig = BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS];
-      if (!assetConfig || (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH")) {
+      if (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH") {
         return { kind: "held", reason: "Flash routes borrow USDC or WETH only." } as const;
       }
+      const assetConfig = flashChain.assets[flashBorrowAsset];
       const principal =
         flashBorrowAmount > 0 ? parseUnits(flashBorrowAmount.toString(), assetConfig.decimals) : 0n;
-      // Every quote and the Aave premium are read at one block.
-      const block = await BASE_QUOTE_CLIENT.getBlockNumber();
+      // Every quote and the Aave premium are read at one block of the selected chain.
+      const block = await flashChain.client.getBlockNumber();
       const preview = await liveFlashPreview(
-        quoteClientAtBlock(BASE_QUOTE_CLIENT, block),
-        BOT_QUOTE_VENUES,
-        BASE_AAVE_POOL,
+        quoteClientAtBlock(flashChain.client, block),
+        flashChain.venues,
+        flashChain.aavePool,
         flashBorrowAsset,
         principal
       );
@@ -1337,20 +1456,21 @@ export default function Arbitrage() {
       toast.error("Please connect your Web3 wallet first.");
       return;
     }
-    if (!isBaseNetwork) {
-      toast.error("Please switch to Base Mainnet (Chain ID 8453).");
-      if (switchChain) switchChain({ chainId: BASE_CHAIN_ID });
+    const chain = flashChain;
+    if (chainId !== chain.id) {
+      toast.error(`Please switch your wallet to ${chain.name} (Chain ID ${chain.id}).`);
+      if (switchChain) switchChain({ chainId: chain.id });
       return;
     }
 
     setIsDeployingRouter(true);
-    const toastId = toast.loading("Deploying AtomicFlashArbitrageRouter on Base Mainnet...");
+    const toastId = toast.loading(`Deploying AtomicFlashArbitrageRouter on ${chain.name}...`);
 
     try {
       const hash = await walletClient.deployContract({
         abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
         bytecode: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.bytecode,
-        args: [BASE_AAVE_POOL, address],
+        args: [chain.aavePool, address],
         account: address,
         chain: null,
       });
@@ -1362,19 +1482,25 @@ export default function Arbitrage() {
         }
       );
 
-      if (publicClient) {
-        const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      const receiptClient = publicClient?.chain?.id === chain.id ? publicClient : chain.client;
+      {
+        const receipt = await receiptClient.waitForTransactionReceipt({ hash });
         if (receipt.contractAddress) {
           const newRouter = receipt.contractAddress;
-          setCustomBorrowerAddress(newRouter);
-          localStorage.setItem(DEFAULT_ATOMIC_ROUTER_KEY, newRouter);
-          toast.success("AtomicFlashArbitrageRouter Deployed on Base!", {
+          if (chain.id === ARBITRUM_CHAIN_ID) {
+            setArbitrumRouter(newRouter);
+            localStorage.setItem(ARBITRUM_ROUTER_KEY, newRouter);
+          } else {
+            setCustomBorrowerAddress(newRouter);
+            localStorage.setItem(DEFAULT_ATOMIC_ROUTER_KEY, newRouter);
+          }
+          toast.success(`AtomicFlashArbitrageRouter Deployed on ${chain.name}!`, {
             id: toastId,
             description: `Contract: ${newRouter}`,
           });
           addTerminalLog(
             "success",
-            `✅ [DEPLOY] AtomicFlashArbitrageRouter deployed at ${newRouter} on Base!`
+            `✅ [DEPLOY] AtomicFlashArbitrageRouter deployed at ${newRouter} on ${chain.name}!`
           );
         }
       }
@@ -1384,7 +1510,7 @@ export default function Arbitrage() {
     } finally {
       setIsDeployingRouter(false);
     }
-  }, [walletClient, address, isBaseNetwork, switchChain, publicClient, addTerminalLog]);
+  }, [walletClient, address, chainId, flashChain, switchChain, publicClient, addTerminalLog]);
 
   const handleExecuteLiveFlashLoan = useCallback(
     async (maySubmit?: () => boolean) => {
@@ -1393,13 +1519,22 @@ export default function Arbitrage() {
         toast.error("Please connect your Web3 wallet.");
         return;
       }
-      if (!isBaseNetwork) {
-        toast.error("Please switch to Base Mainnet (Chain ID 8453).");
-        if (switchChain) switchChain({ chainId: BASE_CHAIN_ID });
+      // The Auto-Pilot (which passes maySubmit) always runs on Base with the Base router; a click
+      // on the Flash Loans tab runs on the chain picked there.
+      const chain = maySubmit ? BASE_FLASH_CHAIN : flashChain;
+      const routerAddress = chain.id === ARBITRUM_CHAIN_ID ? arbitrumRouter : customBorrowerAddress;
+      const atomic = chain.id === ARBITRUM_CHAIN_ID ? isAddress(arbitrumRouter) : isAtomicRouter;
+      if (chainId !== chain.id) {
+        toast.error(`Please switch your wallet to ${chain.name} (Chain ID ${chain.id}).`);
+        if (switchChain) switchChain({ chainId: chain.id });
         return;
       }
-      if (!isAddress(customBorrowerAddress)) {
-        toast.error("Invalid flash borrower router contract address.");
+      if (!isAddress(routerAddress)) {
+        toast.error(
+          chain.id === ARBITRUM_CHAIN_ID
+            ? "No flash router on Arbitrum yet: deploy one or enter its address."
+            : "Invalid flash borrower router contract address."
+        );
         return;
       }
       if (flashBorrowAmount <= 0) {
@@ -1415,7 +1550,18 @@ export default function Arbitrage() {
 
       try {
         const assetConfig =
-          BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS] ?? BASE_ASSETS.USDC;
+          flashBorrowAsset === "USDC" || flashBorrowAsset === "WETH"
+            ? chain.assets[flashBorrowAsset]
+            : chain.id === BASE_CHAIN_ID
+              ? {
+                  address:
+                    (BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS]
+                      ?.address as Address) ?? chain.assets.USDC.address,
+                  decimals:
+                    BASE_ASSETS[flashBorrowAsset as keyof typeof BASE_ASSETS]?.decimals ??
+                    chain.assets.USDC.decimals,
+                }
+              : chain.assets.USDC;
         const borrowAmountBigInt = parseUnits(flashBorrowAmount.toString(), assetConfig.decimals);
         // What is actually borrowed: the searched route may pick a smaller size than entered.
         let sentPrincipal = borrowAmountBigInt;
@@ -1423,7 +1569,7 @@ export default function Arbitrage() {
         // Atomic router: price the cycle live on Uniswap V3 and run it as one generic step. The router
         // reverts unless it ends with principal + Aave premium + minNetProfit.
         let genericArgs: FlashArbitrageArgs | null = null;
-        if (isAtomicRouter) {
+        if (atomic) {
           if (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH") {
             addTerminalLog(
               "danger",
@@ -1436,11 +1582,11 @@ export default function Arbitrage() {
           }
           // Same search as the panel, pinned to one block: every middle asset, both directions and
           // four borrow sizes up to the entered amount. The best route may borrow less.
-          const quoteBlock = await BASE_QUOTE_CLIENT.getBlockNumber();
+          const quoteBlock = await chain.client.getBlockNumber();
           const preview = await liveFlashPreview(
-            quoteClientAtBlock(BASE_QUOTE_CLIENT, quoteBlock),
-            BOT_QUOTE_VENUES,
-            BASE_AAVE_POOL,
+            quoteClientAtBlock(chain.client, quoteBlock),
+            chain.venues,
+            chain.aavePool,
             flashBorrowAsset,
             borrowAmountBigInt
           );
@@ -1449,7 +1595,7 @@ export default function Arbitrage() {
             addTerminalLog(
               "warn",
               preview.kind === "route"
-                ? `🛡️ [HELD] Best of ${preview.search.fullPathsVerified} verified Uniswap V3 / Aerodrome cycles (${routeLabel(preview.cycle.tokens, BOT_QUOTE_VENUES)}, ${fmt(preview.principal)} ${flashBorrowAsset}) returns ${fmt(preview.cycle.amountOut)}; Aave needs ${fmt(preview.owed)}. Nothing sent.`
+                ? `🛡️ [HELD] Best of ${preview.search.fullPathsVerified} verified ${chain.venueText} cycles on ${chain.name} (${routeLabel(preview.cycle.tokens, chain.venues)}, ${fmt(preview.principal)} ${flashBorrowAsset}) returns ${fmt(preview.cycle.amountOut)}; Aave needs ${fmt(preview.owed)}. Nothing sent.`
                 : `🛡️ [HELD] ${preview.reason} Nothing sent.`
             );
             toast.error("No profitable cycle right now", {
@@ -1465,12 +1611,12 @@ export default function Arbitrage() {
           sentPrincipal = principal;
           const edge = preview.edge;
           const ethUsd = await liveEthUsd(
-            BASE_QUOTE_CLIENT,
-            BOT_QUOTE_VENUES.uniswapV3Quoter,
-            BOT_QUOTE_VENUES.weth,
-            BOT_QUOTE_VENUES.usdc
+            chain.client,
+            chain.venues.uniswapV3Quoter,
+            chain.venues.weth,
+            chain.venues.usdc
           );
-          const router = customBorrowerAddress as Address;
+          const router = routerAddress;
           if (ethUsd) {
             genericArgs = await feeCheckedFlashArgs(
               {
@@ -1483,14 +1629,14 @@ export default function Arbitrage() {
               baseProfitBudget(flashBorrowAsset, minNetProfitTarget, ethUsd),
               (minimumOutput) =>
                 venueCycleSteps(
-                  BOT_QUOTE_VENUES,
+                  chain.venues,
                   cycle.hops,
                   minimumOutput,
                   router,
                   BigInt(Math.floor(Date.now() / 1000) + 600)
                 ),
               (args) =>
-                exactCallFeeWei(BASE_QUOTE_CLIENT, address, {
+                chain.feeWei(address, {
                   address: router,
                   abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
                   functionName: "executeGenericArbitrage",
@@ -1513,7 +1659,7 @@ export default function Arbitrage() {
           }
           addTerminalLog(
             "info",
-            `📈 [CYCLE] ${cycle.hops.map((h) => poolLabel(h.pool)).join(" / ")} via ${routeLabel(cycle.tokens, BOT_QUOTE_VENUES)} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(principal)} (Aave fee ${premiumBps} bps).`
+            `📈 [CYCLE] ${cycle.hops.map((h) => poolLabel(h.pool)).join(" / ")} via ${routeLabel(cycle.tokens, chain.venues)} on ${chain.name} returns ${fmt(cycle.amountOut)} ${flashBorrowAsset} for ${fmt(principal)} (Aave fee ${premiumBps} bps).`
           );
         }
 
@@ -1522,15 +1668,15 @@ export default function Arbitrage() {
         // ──────────────────────────────────────────────────────────────────────
         addTerminalLog(
           "info",
-          `🔍 [PRE-FLIGHT SIMULATION] Simulating uncollateralized flash loan on Base L2 (${formatUnits(sentPrincipal, assetConfig.decimals)} ${flashBorrowAsset})...`
+          `🔍 [PRE-FLIGHT SIMULATION] Simulating uncollateralized flash loan on ${chain.name} (${formatUnits(sentPrincipal, assetConfig.decimals)} ${flashBorrowAsset})...`
         );
 
-        const simClient = publicClient ?? BASE_QUOTE_CLIENT;
+        const simClient = publicClient?.chain?.id === chain.id ? publicClient : chain.client;
         {
           try {
             if (genericArgs) {
               await simClient.simulateContract({
-                address: customBorrowerAddress as Address,
+                address: routerAddress,
                 abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
                 functionName: "executeGenericArbitrage",
                 args: genericArgs,
@@ -1538,7 +1684,7 @@ export default function Arbitrage() {
               });
             } else {
               await simClient.simulateContract({
-                address: customBorrowerAddress as Address,
+                address: routerAddress,
                 abi: LAUNCHPAD_ARTIFACTS.AaveFlashBorrower.abi,
                 functionName: "requestFlashLoan",
                 args: [assetConfig.address, borrowAmountBigInt, "0x"],
@@ -1547,7 +1693,7 @@ export default function Arbitrage() {
             }
             addTerminalLog(
               "success",
-              `✅ [PRE-FLIGHT SIMULATION PASSED] Base L2 simulation cleared anti-loss invariant! Dispatching to wallet for cryptographic signature...`
+              `✅ [PRE-FLIGHT SIMULATION PASSED] ${chain.name} simulation cleared anti-loss invariant! Dispatching to wallet for cryptographic signature...`
             );
           } catch (simErr: unknown) {
             const revertReason =
@@ -1591,21 +1737,22 @@ export default function Arbitrage() {
         let hash: Address;
         if (genericArgs) {
           hash = await writeContractAsync({
-            address: customBorrowerAddress as Address,
+            address: routerAddress,
             abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
             functionName: "executeGenericArbitrage",
             args: genericArgs,
+            chainId: chain.id,
           });
         } else {
           hash = await writeContractAsync({
-            address: customBorrowerAddress as Address,
+            address: routerAddress,
             abi: LAUNCHPAD_ARTIFACTS.AaveFlashBorrower.abi,
             functionName: "requestFlashLoan",
             args: [assetConfig.address, borrowAmountBigInt, "0x"],
           });
         }
 
-        toast.success("Aave v3 flash loan submitted on Base", {
+        toast.success(`Aave v3 flash loan submitted on ${chain.name}`, {
           id: toastId,
           description: `Tx: ${hash.substring(0, 10)}...${hash.substring(hash.length - 8)}`,
         });
@@ -1614,15 +1761,15 @@ export default function Arbitrage() {
           id: `tx-${Date.now()}`,
           txHash: hash,
           type: "AAVE_FLASH_LOAN",
-          summary: `Flash Loan ${formatUnits(sentPrincipal, assetConfig.decimals)} ${flashBorrowAsset} via Aave v3${genericArgs ? " (Uniswap V3 cycle)" : ""}`,
+          summary: `Flash Loan ${formatUnits(sentPrincipal, assetConfig.decimals)} ${flashBorrowAsset} via Aave v3 on ${chain.name}${genericArgs ? " (quoted cycle)" : ""}`,
           timestamp: new Date().toLocaleTimeString(),
           status: "SUBMITTED",
-          explorerUrl: `https://basescan.org/tx/${hash}`,
+          explorerUrl: `${chain.explorer}/tx/${hash}`,
         };
         setTxHistory((prev) => [newTx, ...prev]);
 
-        if (publicClient) {
-          publicClient
+        {
+          (publicClient?.chain?.id === chain.id ? publicClient : chain.client)
             .waitForTransactionReceipt({ hash })
             .then((receipt) => {
               setTxHistory((prev) =>
@@ -1636,7 +1783,7 @@ export default function Arbitrage() {
                 )
               );
               if (receipt.status === "success") {
-                toast.success("Flash loan confirmed on Base", {
+                toast.success(`Flash loan confirmed on ${chain.name}`, {
                   description: `Block: ${receipt.blockNumber.toString()}`,
                 });
               } else {
@@ -1674,7 +1821,9 @@ export default function Arbitrage() {
     [
       isConnected,
       address,
-      isBaseNetwork,
+      chainId,
+      flashChain,
+      arbitrumRouter,
       switchChain,
       customBorrowerAddress,
       flashBorrowAmount,
@@ -2164,7 +2313,7 @@ export default function Arbitrage() {
         params.flashBorrowAmount > 0
           ? liveFlashPreview(
               context.client,
-              BOT_QUOTE_VENUES,
+              BASE_FLASH_CHAIN.venues,
               BASE_AAVE_POOL,
               params.flashBorrowAsset,
               parseUnits(params.flashBorrowAmount.toString(), assetConfig.decimals)
@@ -3995,11 +4144,31 @@ export default function Arbitrage() {
                     Uncollateralized Aave v3 Flash Borrow
                   </CardTitle>
                   <CardDescription>
-                    Borrow institutional liquidity directly from Aave v3 on Base without collateral.
-                    The borrowing contract executes cyclic AMM trades and settles debt atomically.
+                    Borrow institutional liquidity directly from Aave v3 on {flashChain.name}{" "}
+                    without collateral. The borrowing contract executes cyclic AMM trades and
+                    settles debt atomically.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="flashChain">Chain</Label>
+                    <select
+                      id="flashChain"
+                      value={flashChain.id}
+                      onChange={(e) => setFlashChainId(Number(e.target.value))}
+                      className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value={BASE_FLASH_CHAIN.id}>🔵 Base</option>
+                      <option value={ARBITRUM_FLASH_CHAIN.id}>🔷 Arbitrum One</option>
+                    </select>
+                    {isConnected && !isFlashWalletChain && (
+                      <p className="text-[11px] text-amber-700" data-testid="flash-chain-note">
+                        Your wallet is on another network. Dispatch and Deploy ask it to switch to{" "}
+                        {flashChain.name} first.
+                      </p>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
                       <Label htmlFor="flashAsset">Borrow Asset</Label>
@@ -4009,9 +4178,9 @@ export default function Arbitrage() {
                         onChange={(e) => setFlashBorrowAsset(e.target.value)}
                         className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
                       >
-                        <option value="USDC">USDC (Base Canonical)</option>
+                        <option value="USDC">{flashChain.usdcLabel}</option>
                         <option value="WETH">WETH (Wrapped Ether)</option>
-                        <option value="DAI">DAI Stablecoin (not an Aave Base reserve)</option>
+                        <option value="DAI">{flashChain.daiLabel}</option>
                       </select>
                     </div>
 
@@ -4051,9 +4220,16 @@ export default function Arbitrage() {
                       <Label htmlFor="borrowerContract" className="font-semibold text-gray-800">
                         Arbitrage Router Contract
                       </Label>
-                      {isAtomicRouter ? (
+                      {isFlashAtomicRouter ? (
                         <Badge className="border-emerald-300 bg-emerald-100 font-mono text-[10px] text-emerald-800">
                           ✓ Atomic Router Active
+                        </Badge>
+                      ) : onArbitrum ? (
+                        <Badge
+                          variant="outline"
+                          className="border-amber-300 font-mono text-[10px] text-amber-700"
+                        >
+                          No router on Arbitrum yet
                         </Badge>
                       ) : (
                         <Badge
@@ -4066,17 +4242,28 @@ export default function Arbitrage() {
                     </div>
                     <Input
                       id="borrowerContract"
-                      value={customBorrowerAddress}
-                      onChange={(e) => setCustomBorrowerAddress(e.target.value.trim())}
+                      value={flashRouterInput}
+                      onChange={(e) => {
+                        const value = e.target.value.trim();
+                        setFlashRouterInput(value);
+                        if (onArbitrum) {
+                          try {
+                            if (isAddress(value)) localStorage.setItem(ARBITRUM_ROUTER_KEY, value);
+                            else localStorage.removeItem(ARBITRUM_ROUTER_KEY);
+                          } catch {
+                            /* storage blocked: the in-memory choice still changes */
+                          }
+                        }
+                      }}
                       className="bg-white font-mono text-xs"
                       placeholder="0x..."
                     />
                     <p className="text-[11px] leading-relaxed text-gray-600">
                       Borrows from Aave v3, runs the quoted cycle (USDC or WETH out to one or two
-                      assets and back, each hop on a Uniswap V3 or Aerodrome pool), repays principal
-                      plus Aave&apos;s fee in the same transaction, and sends the net profit to your
-                      wallet. It reverts unless the cycle covers the loan, the fee and your minimum
-                      profit.
+                      assets and back, each hop on a {flashChain.venueText.replace(" and ", " or ")}{" "}
+                      pool), repays principal plus Aave&apos;s fee in the same transaction, and
+                      sends the net profit to your wallet. It reverts unless the cycle covers the
+                      loan, the fee and your minimum profit.
                     </p>
 
                     <Button
@@ -4084,18 +4271,18 @@ export default function Arbitrage() {
                       variant="outline"
                       size="sm"
                       onClick={handleDeployAtomicRouter}
-                      disabled={isDeployingRouter || !isConnected || !isBaseNetwork}
+                      disabled={isDeployingRouter || !isConnected}
                       className="h-auto min-h-9 w-full whitespace-normal border-emerald-400 bg-emerald-600 py-2 text-center font-bold text-white shadow-sm hover:bg-emerald-700"
                     >
                       {isDeployingRouter ? (
                         <>
                           <Loader2 className="mr-2 size-3.5 animate-spin" />
-                          Deploying Atomic Flash Router on Base...
+                          Deploying Atomic Flash Router on {flashChain.name}...
                         </>
                       ) : (
                         <>
                           <Sparkles className="mr-2 size-3.5" />
-                          Deploy Atomic Flash Router to Base (1-Click)
+                          Deploy Atomic Flash Router to {flashChain.name} (1-Click)
                         </>
                       )}
                     </Button>
@@ -4109,28 +4296,28 @@ export default function Arbitrage() {
                 <CardHeader>
                   <CardTitle className="text-lg text-gray-900">Flash Loan Economics</CardTitle>
                   <CardDescription>
-                    Live Uniswap V3 and Aerodrome quotes on Base for the route Dispatch would take.
-                    Capital required: $0 upfront collateral.
+                    Live {flashChain.venueText} quotes on {flashChain.name} for the route Dispatch
+                    would take. Capital required: $0 upfront collateral.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <FlashPreviewBox
                     query={flashPreview}
                     asset={flashBorrowAsset}
-                    venues={BOT_QUOTE_VENUES}
+                    chain={flashChain}
                   />
 
                   <div className="space-y-2 pt-2">
                     <Button
                       onClick={() => handleExecuteLiveFlashLoan()}
-                      disabled={isExecutingFlash || !isConnected || !isBaseNetwork}
+                      disabled={isExecutingFlash || !isConnected}
                       className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-amber-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-amber-700 hover:to-rose-700"
                       size="lg"
                     >
                       {isExecutingFlash ? (
                         <>
                           <Loader2 className="mr-2 size-4 animate-spin" />
-                          Executing Flash Loan on Base...
+                          Executing Flash Loan on {flashChain.name}...
                         </>
                       ) : (
                         <>
@@ -4245,7 +4432,7 @@ type FlashPreviewData =
 function FlashPreviewBox({
   query,
   asset,
-  venues,
+  chain,
 }: {
   query: {
     data?: FlashPreviewData | undefined;
@@ -4254,12 +4441,18 @@ function FlashPreviewBox({
     isFetching: boolean;
   };
   asset: string;
-  venues: BotQuoteVenues;
+  chain: Pick<FlashChain, "name" | "venueText" | "venues" | "searchNote">;
 }) {
+  const venues = chain.venues;
   if (query.isPending) {
     return (
       <p className="rounded-xl border border-amber-100 bg-white p-4 text-xs text-gray-500">
-        Quoting the live route on Base…
+        Quoting the live route on {chain.name}…
+        {chain.searchNote && (
+          <span className="mt-1 block" data-testid="flash-search-note">
+            {chain.searchNote}
+          </span>
+        )}
       </p>
     );
   }
@@ -4343,10 +4536,10 @@ function FlashPreviewBox({
           <p className="font-semibold text-slate-700">Live route search</p>
           <p>
             {d.search.candidates} assets · round trips and 3-hop cycles both ways ·{" "}
-            {d.search.sizes.length} sizes · every Uniswap V3 and Aerodrome pool on {d.search.pairs}{" "}
-            pairs · {d.search.routesScreened} routes screened · {d.search.fullPathsVerified}{" "}
-            complete paths verified. Sizes searched: {d.search.sizes.map((x) => fmt(x)).join(", ")}{" "}
-            {asset}.
+            {d.search.sizes.length} sizes · every {chain.venueText} pool on {d.search.pairs} pairs
+            on {chain.name} · {d.search.routesScreened} routes screened ·{" "}
+            {d.search.fullPathsVerified} complete paths verified. Sizes searched:{" "}
+            {d.search.sizes.map((x) => fmt(x)).join(", ")} {asset}.
           </p>
           {d.search.rpcUnavailable > 0 && (
             <p className="text-amber-700">

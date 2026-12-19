@@ -1,6 +1,7 @@
 // src/lib/amm/venue-cycles.ts
-// Cycles across every Base venue the flash router can trade: Uniswap V3 fee tiers, Aerodrome
-// Slipstream (CL) tick spacings, and Aerodrome's classic volatile and stable pools. Each hop picks
+// Cycles across every venue the flash router can trade on a chain: Uniswap V3 fee tiers, Aero CL
+// pools (the October 2026 deployment, on Base and Arbitrum), and on Base also legacy Aerodrome
+// Slipstream (CL) tick spacings and Aerodrome's classic volatile and stable pools. Each hop picks
 // the pool with the largest output at the exact amount it will execute, so the quoted chain is the
 // executed chain. Consecutive Uniswap hops run as one exactInput path; every other hop is its own
 // router step with a fixed input, set CYCLE_STEP_BUFFER_BPS below the previous hop's quote so a
@@ -13,7 +14,7 @@ import {
   UNISWAP_V3_QUOTER_V2_ABI,
 } from "@/config/abis";
 
-import { type BotQuoteVenues } from "./bot-market-snapshot";
+import { type AeroClVenue, type BotQuoteVenues } from "./bot-market-snapshot";
 import { aerodromeClStep, aerodromeStep, type SwapStep, v3ExactInputStep } from "./flash-routes";
 import { readSearchContracts, type RpcCoverage, type SearchCall } from "./triangular-search";
 import { V3_FEE_TIERS } from "./uniswap-v3";
@@ -21,7 +22,23 @@ import { V3_FEE_TIERS } from "./uniswap-v3";
 export type CyclePool =
   | { readonly venue: "UNISWAP"; readonly fee: number }
   | { readonly venue: "AERODROME_CL"; readonly tickSpacing: number }
+  | { readonly venue: "AERO_CL"; readonly tickSpacing: number; readonly address: Address }
   | { readonly venue: "AERODROME"; readonly stable: boolean };
+
+/**
+ * The venues one chain offers the cycle search. Uniswap V3 is required; every other venue is
+ * searched only when configured (legacy Aerodrome exists on Base only).
+ */
+export interface CycleVenues {
+  readonly uniswapV3Quoter: Address;
+  readonly uniswapV3Router: Address;
+  readonly uniswapV3Factory?: Address | undefined;
+  /** Legacy Aerodrome classic router and factory (volatile and stable pools). */
+  readonly aerodromeRouter?: Address | undefined;
+  readonly aerodromeFactory?: Address | undefined;
+  readonly aerodromeCl?: BotQuoteVenues["aerodromeCl"];
+  readonly aeroCl?: AeroClVenue | undefined;
+}
 
 export interface CycleHop {
   readonly from: Address;
@@ -54,19 +71,30 @@ export const stepInput = (quoted: bigint) => (quoted * (10_000n - CYCLE_STEP_BUF
 const UNISWAP_FEES = V3_FEE_TIERS.map((t) => t.fee);
 const lower = (a: Address) => a.toLowerCase();
 const pairKey = (a: Address, b: Address) => [lower(a), lower(b)].sort().join("/");
-const poolKey = (p: CyclePool) =>
-  p.venue === "UNISWAP"
-    ? `u${p.fee}`
-    : p.venue === "AERODROME_CL"
-      ? `c${p.tickSpacing}`
-      : p.stable
-        ? "s"
-        : "v";
+const poolKey = (p: CyclePool) => {
+  switch (p.venue) {
+    case "UNISWAP":
+      return `u${p.fee}`;
+    case "AERODROME_CL":
+      return `c${p.tickSpacing}`;
+    case "AERO_CL":
+      return `a${p.tickSpacing}`;
+    case "AERODROME":
+      return p.stable ? "s" : "v";
+  }
+};
 
 export function poolLabel(pool: CyclePool): string {
-  if (pool.venue === "UNISWAP") return `Uniswap V3 ${pool.fee / 10_000}%`;
-  if (pool.venue === "AERODROME_CL") return `Aerodrome CL ts${pool.tickSpacing}`;
-  return pool.stable ? "Aerodrome stable" : "Aerodrome volatile";
+  switch (pool.venue) {
+    case "UNISWAP":
+      return `Uniswap V3 ${pool.fee / 10_000}%`;
+    case "AERODROME_CL":
+      return `Aerodrome CL ts${pool.tickSpacing}`;
+    case "AERO_CL":
+      return `Aero CL ts${pool.tickSpacing}`;
+    case "AERODROME":
+      return pool.stable ? "Aerodrome stable" : "Aerodrome volatile";
+  }
 }
 
 /** True when a hop from `prev` to `next` continues one Uniswap exactInput path (no new step). */
@@ -80,6 +108,9 @@ const clQuoterFactoryAbi = parseAbi(["function factory() view returns (address)"
 const classicFactoryAbi = parseAbi([
   "function getPool(address,address,bool) view returns (address)",
 ]);
+export const AERO_METAQUOTER_ABI = parseAbi([
+  "function quoteExactInputSingleV3(address pool, address tokenIn, uint256 amountIn, uint160 sqrtPriceLimitX96) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed)",
+]);
 
 const POOL_CACHE_MS = 10 * 60_000;
 const poolCache = new Map<string, { at: number; pools: CyclePool[] }>();
@@ -90,12 +121,13 @@ export function clearPoolCache() {
 }
 
 /**
- * Every pool that exists for each token pair, per venue. Pools are cached for ten minutes; a pair
- * whose discovery calls fail is not cached, and its pools are then quoted blind.
+ * Every pool that exists for each token pair, per venue. Pools are cached for ten minutes. A pair
+ * whose discovery calls fail is not cached; its Uniswap and Aerodrome pools are then quoted blind,
+ * and of its Aero pools (which are quoted by address) only those discovery found are kept.
  */
 export async function discoverPools(
   client: Pick<PublicClient, "multicall">,
-  venues: BotQuoteVenues,
+  venues: CycleVenues,
   pairs: ReadonlyArray<readonly [Address, Address]>,
   rpc: RpcCoverage,
   now = Date.now()
@@ -103,11 +135,17 @@ export async function discoverPools(
   const out = new Map<string, CyclePool[]>();
   const cl = venues.aerodromeCl;
   const spacings = cl?.tickSpacings ?? [];
+  const aero = venues.aeroCl;
+  const classic = !!venues.aerodromeRouter && !!venues.aerodromeFactory;
   const blind = (): CyclePool[] => [
     ...UNISWAP_FEES.map((fee) => ({ venue: "UNISWAP" as const, fee })),
     ...spacings.map((tickSpacing) => ({ venue: "AERODROME_CL" as const, tickSpacing })),
-    { venue: "AERODROME", stable: false },
-    { venue: "AERODROME", stable: true },
+    ...(classic
+      ? [
+          { venue: "AERODROME" as const, stable: false },
+          { venue: "AERODROME" as const, stable: true },
+        ]
+      : []),
   ];
   const todo: Array<readonly [Address, Address]> = [];
   for (const [a, b] of pairs) {
@@ -128,62 +166,86 @@ export async function discoverPools(
     );
     clFactory = r?.status === "success" ? (r.result as Address) : undefined;
   }
-  const candidates = blind();
+  // Per pair: each candidate pool with the index of the call that checks it (null: quote blind),
+  // then each Aero tick spacing with its getPool call.
   const calls: SearchCall[] = [];
-  const owners: Array<{ pair: number; pool: CyclePool } | null> = [];
-  todo.forEach(([a, b], pair) => {
-    for (const pool of candidates) {
-      if (pool.venue === "UNISWAP" && venues.uniswapV3Factory) {
-        calls.push({
-          address: venues.uniswapV3Factory,
-          abi: uniFactoryAbi,
-          functionName: "getPool",
-          args: [a, b, pool.fee],
-        });
-      } else if (pool.venue === "AERODROME_CL" && clFactory) {
-        calls.push({
-          address: clFactory,
-          abi: clFactoryAbi,
-          functionName: "getPool",
-          args: [a, b, pool.tickSpacing],
-        });
-      } else if (pool.venue === "AERODROME") {
-        calls.push({
-          address: venues.aerodromeFactory,
-          abi: classicFactoryAbi,
-          functionName: "getPool",
-          args: [a, b, pool.stable],
-        });
-      } else {
-        owners.push(null); // no factory to ask: quote this pool blind
-        continue;
-      }
-      owners.push({ pair, pool });
-    }
-  });
+  const ask = (call: SearchCall) => calls.push(call) - 1;
+  const plans = todo.map(([a, b]) => ({
+    known: blind().map((pool) => {
+      if (pool.venue === "UNISWAP" && venues.uniswapV3Factory)
+        return {
+          pool,
+          call: ask({
+            address: venues.uniswapV3Factory,
+            abi: uniFactoryAbi,
+            functionName: "getPool",
+            args: [a, b, pool.fee],
+          }),
+        };
+      if (pool.venue === "AERODROME_CL" && clFactory)
+        return {
+          pool,
+          call: ask({
+            address: clFactory,
+            abi: clFactoryAbi,
+            functionName: "getPool",
+            args: [a, b, pool.tickSpacing],
+          }),
+        };
+      if (pool.venue === "AERODROME" && venues.aerodromeFactory)
+        return {
+          pool,
+          call: ask({
+            address: venues.aerodromeFactory,
+            abi: classicFactoryAbi,
+            functionName: "getPool",
+            args: [a, b, pool.stable],
+          }),
+        };
+      return { pool, call: null };
+    }),
+    aero: (aero?.tickSpacings ?? []).map((tickSpacing) => ({
+      tickSpacing,
+      call: ask({
+        address: aero!.factory,
+        abi: clFactoryAbi,
+        functionName: "getPool",
+        args: [a, b, tickSpacing],
+      }),
+    })),
+  }));
   const results = calls.length
     ? await readSearchContracts(client, calls, rpc, SEARCH_PARALLEL)
     : [];
-  const found = todo.map(() => [] as CyclePool[]);
-  const failed = todo.map(() => false);
-  let call = 0;
-  todo.forEach((_, pair) => {
-    for (const pool of candidates) {
-      const owner = owners.shift();
-      if (owner === null) {
-        found[pair]!.push(pool);
+  const existing = (call: number): Address | null | "failed" => {
+    const r = results[call];
+    if (r?.status !== "success") return "failed";
+    return typeof r.result === "string" && lower(r.result as Address) !== zeroAddress
+      ? (r.result as Address)
+      : null;
+  };
+  todo.forEach(([a, b], pair) => {
+    const plan = plans[pair]!;
+    let failed = false;
+    const known: CyclePool[] = [];
+    for (const { pool, call } of plan.known) {
+      if (call === null) {
+        known.push(pool);
         continue;
       }
-      const r = results[call++];
-      if (r?.status !== "success") failed[pair] = true;
-      else if (typeof r.result === "string" && lower(r.result as Address) !== zeroAddress)
-        found[pair]!.push(pool);
+      const found = existing(call);
+      if (found === "failed") failed = true;
+      else if (found) known.push(pool);
     }
-  });
-  todo.forEach(([a, b], pair) => {
+    const aeroPools: CyclePool[] = [];
+    for (const { tickSpacing, call } of plan.aero) {
+      const found = existing(call);
+      if (found === "failed") failed = true;
+      else if (found) aeroPools.push({ venue: "AERO_CL", tickSpacing, address: found });
+    }
+    const pools = [...(failed ? blind() : known), ...aeroPools];
     const key = pairKey(a, b);
-    const pools = failed[pair] ? blind() : found[pair]!;
-    if (!failed[pair]) poolCache.set(key, { at: now, pools });
+    if (!failed) poolCache.set(key, { at: now, pools });
     out.set(key, pools);
   });
   return out;
@@ -191,7 +253,7 @@ export async function discoverPools(
 
 // ── Quoting ───────────────────────────────────────────────────────────────────────────────────
 function quoteCall(
-  venues: BotQuoteVenues,
+  venues: CycleVenues,
   pool: CyclePool,
   from: Address,
   to: Address,
@@ -221,6 +283,16 @@ function quoteCall(
           ],
         }
       : null;
+  if (pool.venue === "AERO_CL")
+    return venues.aeroCl
+      ? {
+          address: venues.aeroCl.quoter,
+          abi: AERO_METAQUOTER_ABI,
+          functionName: "quoteExactInputSingleV3",
+          args: [pool.address, from, amountIn, 0n],
+        }
+      : null;
+  if (!venues.aerodromeRouter || !venues.aerodromeFactory) return null;
   return {
     address: venues.aerodromeRouter,
     abi: AERODROME_ROUTER_ABI as Abi,
@@ -256,7 +328,7 @@ interface State<T> {
  */
 export async function quoteVenueCycles<T>(
   client: Pick<PublicClient, "multicall">,
-  venues: BotQuoteVenues,
+  venues: CycleVenues,
   seeds: ReadonlyArray<CycleSeed<T>>,
   rpc: RpcCoverage
 ): Promise<{ cycles: Array<VenueCycle<T>>; quoteCalls: number; poolsByPair: number }> {
@@ -362,7 +434,7 @@ export async function quoteVenueCycles<T>(
  * next step spends; the last step's minimum is `minimumOutput`.
  */
 export function venueCycleSteps(
-  venues: BotQuoteVenues,
+  venues: CycleVenues,
   hops: readonly CycleHop[],
   minimumOutput: bigint,
   self: Address,
@@ -402,8 +474,25 @@ export function venueCycleSteps(
         deadline
       );
     }
+    if (pool.venue === "AERO_CL") {
+      if (!venues.aeroCl) throw new Error("Aero CL leg needs the Aero router");
+      // The router finds the pool by tokens and tick spacing: the same pool the factory reported.
+      return aerodromeClStep(
+        venues.aeroCl.router,
+        first.from,
+        first.to,
+        pool.tickSpacing,
+        first.amountIn,
+        minimumOut,
+        self,
+        deadline
+      );
+    }
+    const { aerodromeRouter, aerodromeFactory } = venues;
+    if (!aerodromeRouter || !aerodromeFactory)
+      throw new Error("Aerodrome leg needs the Aerodrome router and factory");
     return aerodromeStep(
-      venues,
+      { aerodromeRouter, aerodromeFactory },
       first.from,
       first.to,
       first.amountIn,

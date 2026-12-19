@@ -65,6 +65,18 @@ export interface TriangularCandidate {
   readonly decimals: number;
 }
 
+/**
+ * Aero's concentrated-liquidity venue. Pools are found through `factory`, quoted by address with
+ * the Metaquoter's quoteExactInputSingleV3, and swapped through `router`, whose exactInputSingle
+ * takes the same arguments as the Slipstream router's.
+ */
+export interface AeroClVenue {
+  readonly factory: Address;
+  readonly quoter: Address;
+  readonly router: Address;
+  readonly tickSpacings: readonly number[];
+}
+
 export interface BotQuoteVenues {
   readonly uniswapV3Quoter: Address;
   readonly uniswapV3Router: Address;
@@ -80,6 +92,8 @@ export interface BotQuoteVenues {
   };
   /** Uniswap V3 factory, for pool discovery; when absent every fee tier is quoted blind. */
   readonly uniswapV3Factory?: Address;
+  /** Aero CL pools (the October 2026 deployment), quoted per pool through the Metaquoter. */
+  readonly aeroCl?: AeroClVenue;
   readonly weth: Address;
   readonly usdc: Address;
   readonly candidates: readonly TriangularCandidate[];

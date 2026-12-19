@@ -7,6 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppRouter } from "@/components/AppRouter";
 import { AERODROME_CL_SWAP_ROUTER_ABI, UNISWAP_V3_SWAP_ROUTER_02_ABI } from "@/config/abis";
+import {
+  AAVE_V3_POOL_ARBITRUM,
+  AERO_CL_FACTORY_ARBITRUM,
+  AERO_CL_FACTORY_BASE,
+  AERO_CL_SWAP_ROUTER,
+  ARBITRUM_USDC,
+  ARBITRUM_WETH,
+} from "@/config/contracts";
 import { stepInput } from "@/lib/amm/venue-cycles";
 
 import Arbitrage from "./Arbitrage";
@@ -23,6 +31,9 @@ const fixture = vi.hoisted(() => ({
   write: vi.fn(),
   simulate: vi.fn(),
   loading: vi.fn(),
+  error: vi.fn(),
+  chainId: 8453,
+  switchChain: vi.fn(),
 }));
 vi.mock("viem", async (original) => {
   const actual = await original<typeof import("viem")>();
@@ -36,15 +47,15 @@ vi.mock("viem", async (original) => {
   };
 });
 vi.mock("sonner", () => ({
-  toast: { loading: fixture.loading, error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+  toast: { loading: fixture.loading, error: fixture.error, success: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("wagmi", () => ({
   useAccount: () => ({
     address: "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
     isConnected: true,
-    chainId: 8453,
+    chainId: fixture.chainId,
   }),
-  useSwitchChain: () => ({}),
+  useSwitchChain: () => ({ switchChain: fixture.switchChain }),
   useWriteContract: () => ({ writeContractAsync: fixture.write }),
   usePublicClient: () => undefined,
   useWalletClient: () => ({}),
@@ -66,6 +77,7 @@ vi.mock("@/lib/amm/gas-cost", async (original) => ({
   ...(await original<typeof import("@/lib/amm/gas-cost")>()),
   liveEthUsd: async () => 2000,
   exactCallFeeWei: async () => 100n,
+  arbitrumCallFeeWei: async () => 100n,
 }));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
@@ -170,6 +182,9 @@ beforeEach(() => {
   fixture.simulate.mockImplementation(async (request: unknown) => ({ request }));
   fixture.loading.mockReset();
   fixture.loading.mockReturnValue("flash-test");
+  fixture.error.mockReset();
+  fixture.switchChain.mockReset();
+  fixture.chainId = 8453;
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -179,7 +194,7 @@ describe("Flash Loans tab route search", () => {
     show();
     const search = await screen.findByTestId("flash-search");
     expect(search).toHaveTextContent(
-      "8 assets · round trips and 3-hop cycles both ways · 4 sizes · every Uniswap V3 and Aerodrome pool on 17 pairs · 100 routes screened · 100 complete paths verified"
+      "8 assets · round trips and 3-hop cycles both ways · 4 sizes · every Uniswap V3, Aero and Aerodrome pool on 17 pairs on Base · 100 routes screened · 100 complete paths verified"
     );
     expect(screen.getByTestId("route-venues")).toHaveTextContent(
       "Aerodrome CL ts100 / Uniswap V3 0.05% / Uniswap V3 0.01%"
@@ -218,7 +233,9 @@ describe("Flash Loans tab route search", () => {
     expect(
       screen.getByRole("option", { name: "DAI Stablecoin (not an Aave Base reserve)" })
     ).toBeInTheDocument();
-    expect(screen.getByText(/each hop on a Uniswap V3 or Aerodrome pool/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/each hop on a Uniswap V3, Aero or Aerodrome pool/)
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Uniswap V2/)).toBeNull();
     expect(
       screen.getByText(/Sends only when the best route covers Aave's fee, your minimum profit and/)
@@ -288,6 +305,134 @@ describe("Flash Loans tab route search", () => {
     fireEvent.click(screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ }));
     await waitFor(() => expect(fixture.preview.mock.calls.length).toBeGreaterThan(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fixture.write).not.toHaveBeenCalled();
+  });
+});
+
+describe("Flash Loans tab on Arbitrum", () => {
+  const ARB_ROUTER = "0x00000000000000000000000000000000000a7b17" as Address;
+  const WBTC = "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f" as Address;
+  const pickArbitrum = () =>
+    fireEvent.change(screen.getByLabelText("Chain"), { target: { value: "42161" } });
+
+  function arbitrumPreview(): FlashPreview {
+    const p = routePreview();
+    if (p.kind !== "route") return p;
+    const premium = parseUnits("3.125", 6);
+    const wbtcOut = 6_000_000n;
+    const hops = [
+      {
+        from: ARBITRUM_USDC,
+        to: WBTC,
+        pool: { venue: "AERO_CL" as const, tickSpacing: 100, address: CBBTC },
+        amountIn: SELECTED,
+        amountOut: wbtcOut,
+      },
+      {
+        from: WBTC,
+        to: ARBITRUM_USDC,
+        pool: { venue: "UNISWAP" as const, fee: 500 },
+        amountIn: stepInput(wbtcOut),
+        amountOut: OUT,
+      },
+    ];
+    return {
+      ...p,
+      cycle: { tokens: [ARBITRUM_USDC, WBTC, ARBITRUM_USDC], hops, amountOut: OUT },
+      premium,
+      owed: SELECTED + premium,
+      edge: OUT - SELECTED - premium,
+      search: { ...p.search, rows: [] },
+    };
+  }
+
+  it("searches Arbitrum's venues and Aave pool, and adds Aero pools to Base's search", async () => {
+    show();
+    await screen.findByTestId("flash-search");
+    const [, baseVenues, basePool] = fixture.preview.mock.calls[0]!;
+    expect((baseVenues as { aeroCl?: { factory: Address } }).aeroCl?.factory).toBe(
+      AERO_CL_FACTORY_BASE
+    );
+    expect(basePool).not.toBe(AAVE_V3_POOL_ARBITRUM);
+    expect(screen.getByTestId("flash-search")).toHaveTextContent(
+      "every Uniswap V3, Aero and Aerodrome pool on 17 pairs on Base"
+    );
+
+    pickArbitrum();
+    await waitFor(() =>
+      expect(screen.getByTestId("flash-search")).toHaveTextContent(
+        "every Uniswap V3 and Aero pool on 17 pairs on Arbitrum"
+      )
+    );
+    const [, venues, pool, asset] = fixture.preview.mock.calls.at(-1)!;
+    expect(pool).toBe(AAVE_V3_POOL_ARBITRUM);
+    expect(asset).toBe("USDC");
+    expect(venues).toMatchObject({
+      usdc: ARBITRUM_USDC,
+      weth: ARBITRUM_WETH,
+      aeroCl: { factory: AERO_CL_FACTORY_ARBITRUM, router: AERO_CL_SWAP_ROUTER },
+    });
+    // Legacy Aerodrome exists on Base only.
+    expect((venues as { aerodromeRouter?: Address }).aerodromeRouter).toBeUndefined();
+    expect(screen.getByRole("option", { name: "USDC (native Arbitrum)" })).toBeInTheDocument();
+  });
+
+  it("holds Dispatch on Arbitrum until a router exists there", async () => {
+    fixture.chainId = 42161;
+    show();
+    await screen.findByTestId("flash-search");
+    pickArbitrum();
+    expect(await screen.findByText("No router on Arbitrum yet")).toBeInTheDocument();
+    expect(screen.getByLabelText("Arbitrage Router Contract")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ }));
+    await waitFor(() =>
+      expect(fixture.error).toHaveBeenCalledWith(
+        "No flash router on Arbitrum yet: deploy one or enter its address."
+      )
+    );
+    expect(fixture.write).not.toHaveBeenCalled();
+  });
+
+  it("dispatches on Arbitrum through its own router, leaving Base's router as it was", async () => {
+    fixture.chainId = 42161;
+    fixture.preview.mockImplementation(async () => arbitrumPreview());
+    show();
+    await screen.findByTestId("flash-search");
+    const routerInput = screen.getByLabelText("Arbitrage Router Contract");
+    const baseRouter = (routerInput as HTMLInputElement).value;
+    pickArbitrum();
+    fireEvent.change(routerInput, { target: { value: ARB_ROUTER } });
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      "shaggy_dogg_atomic_router:42161",
+      ARB_ROUTER
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ }));
+    await waitFor(() => expect(fixture.write).toHaveBeenCalled());
+    const request = fixture.write.mock.calls[0]?.[0] as {
+      address: Address;
+      chainId: number;
+      args: readonly [Address, bigint, bigint, Address, ReadonlyArray<{ target: Address }>];
+    };
+    expect(request.address).toBe(ARB_ROUTER);
+    expect(request.chainId).toBe(42161);
+    expect(request.args[0]).toBe(ARBITRUM_USDC);
+    expect(request.args[4].map((s) => s.target)).toEqual([
+      AERO_CL_SWAP_ROUTER,
+      "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+    ]);
+    expect(fixture.preview.mock.calls.at(-1)![2]).toBe(AAVE_V3_POOL_ARBITRUM);
+
+    fireEvent.change(screen.getByLabelText("Chain"), { target: { value: "8453" } });
+    expect(routerInput).toHaveValue(baseRouter);
+  });
+
+  it("asks the wallet to switch to Arbitrum before dispatching there", async () => {
+    show();
+    await screen.findByTestId("flash-search");
+    pickArbitrum();
+    expect(await screen.findByTestId("flash-chain-note")).toHaveTextContent("switch to Arbitrum");
+    fireEvent.click(screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ }));
+    await waitFor(() => expect(fixture.switchChain).toHaveBeenCalledWith({ chainId: 42161 }));
     expect(fixture.write).not.toHaveBeenCalled();
   });
 });

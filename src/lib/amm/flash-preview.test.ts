@@ -121,7 +121,9 @@ describe("liveFlashPreview", () => {
   it("holds when nothing verifies, and says so when RPC gaps are the reason", async () => {
     expect(await liveFlashPreview(client, venues, POOL, "WETH", 10n ** 18n)).toMatchObject({
       kind: "held",
-      reason: expect.stringMatching(/No complete cycle quotes on any Uniswap V3 or Aerodrome pool/),
+      reason: expect.stringMatching(
+        /No complete cycle quotes on any Uniswap V3, Aero or Aerodrome pool/
+      ),
     });
     mocks.rpcUnavailable = 7;
     expect(await liveFlashPreview(client, venues, POOL, "WETH", 10n ** 18n)).toMatchObject({

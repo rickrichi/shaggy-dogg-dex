@@ -100,6 +100,33 @@ export async function exactCallFeeWei(
   });
 }
 
+/**
+ * Exact fee in wei for a call on Arbitrum One. Arbitrum's eth_estimateGas already counts the L1
+ * posting cost as extra L2 gas, and it charges gas used x the base fee, so the fee is the estimate
+ * times the gas price. Throws when the call would revert.
+ */
+export async function arbitrumCallFeeWei(
+  client: Pick<PublicClient, "estimateGas" | "getGasPrice">,
+  account: Address,
+  call: BuiltCall
+): Promise<bigint> {
+  const data: Hex = encodeFunctionData({
+    abi: call.abi as Abi,
+    functionName: call.functionName,
+    args: call.args ?? [],
+  });
+  const [gas, price] = await Promise.all([
+    client.estimateGas({
+      account,
+      to: call.address,
+      data,
+      ...(call.value !== undefined ? { value: call.value } : {}),
+    }),
+    client.getGasPrice(),
+  ]);
+  return gas * price;
+}
+
 /** Live USDC per WETH from Uniswap V3 (best of the main tiers), to convert fees into USDC. */
 export async function liveEthUsd(
   client: Pick<PublicClient, "multicall">,

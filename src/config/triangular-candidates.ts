@@ -17,3 +17,20 @@ export const TRIANGULAR_CANDIDATES: readonly TriangularCandidate[] = [
   { symbol: "UNI", address: "0xc3De830EA07524a0761646a6a4e4be0e114a3C83" as Address, decimals: 18 },
   { symbol: "TOSHI", address: "0xAC1Bd2486aAf3B5C0fc3Fd868558b082a531B2B4" as Address, decimals: 18 },
 ];
+
+/**
+ * Middle assets for the Flash Loans search on Arbitrum. Checked 2026-12-19 with symbol(),
+ * decimals() and live Uniswap V3 QuoterV2 round trips of 3,125 USDC (and its WETH equivalent)
+ * through each token on its best fee tier. Kept: the eight cheapest round trips on at least one
+ * side. Dropped: weETH, cbBTC, tBTC and rsETH (no usable USDC depth), PENDLE, LINK and UNI.
+ */
+export const ARBITRUM_FLASH_CANDIDATES: readonly TriangularCandidate[] = [
+  { symbol: "WBTC", address: "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f" as Address, decimals: 8 },
+  { symbol: "USDT0", address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" as Address, decimals: 6 },
+  { symbol: "ARB", address: "0x912CE59144191C1204E64559FE8253a0e49E6548" as Address, decimals: 18 },
+  { symbol: "wstETH", address: "0x5979D7b546E38E414F7E9822514be443A4800529" as Address, decimals: 18 },
+  { symbol: "DAI", address: "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1" as Address, decimals: 18 },
+  { symbol: "USDC.e", address: "0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8" as Address, decimals: 6 },
+  { symbol: "GMX", address: "0xfc5A1A6EB076a2C7aD06eD22C90d7E710E35ad0a" as Address, decimals: 18 },
+  { symbol: "AAVE", address: "0xba5DdD1f9d7F570dc94a51479a000E3BCE967196" as Address, decimals: 18 },
+];

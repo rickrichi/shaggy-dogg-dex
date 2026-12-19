@@ -4,8 +4,9 @@
 // ends in A. The search covers two-hop round trips (A -> X -> A, buying on one pool and selling on
 // another) and three-hop cycles in both directions (A -> B -> M -> A and A -> M -> B -> A, where B
 // is the other of USDC/WETH), for every configured middle asset, at the requested principal and
-// 1/2, 1/4 and 1/8 of it. Every hop may use any Base pool the router can trade: Uniswap V3 fee
-// tiers, Aerodrome Slipstream tick spacings, and Aerodrome volatile and stable pools. Each route's
+// 1/2, 1/4 and 1/8 of it. Every hop may use any pool the router can trade on the chain searched:
+// Uniswap V3 fee tiers and Aero CL pools, plus on Base legacy Aerodrome Slipstream, volatile and
+// stable pools. Each route's
 // edge is its quoted output minus principal and Aave's premium at that size; gas is charged by
 // the dispatch fee check.
 import { type Address, type PublicClient } from "viem";
@@ -13,7 +14,10 @@ import { type Address, type PublicClient } from "viem";
 import { type BotQuoteVenues, type TriangularCandidate } from "./bot-market-snapshot";
 import { flashPremium } from "./flash-routes";
 import { type RpcCoverage } from "./triangular-search";
-import { type CycleHop, type CycleSeed, quoteVenueCycles } from "./venue-cycles";
+import { type CycleHop, type CycleSeed, type CycleVenues, quoteVenueCycles } from "./venue-cycles";
+
+/** One chain's flash-search venues: its cycle venues, its USDC and WETH, and its middle assets. */
+export type FlashVenues = CycleVenues & Pick<BotQuoteVenues, "weth" | "usdc" | "candidates">;
 
 export type FlashAsset = "USDC" | "WETH";
 export type FlashDirection = "ROUND_TRIP" | "ASSET_BASE_MID_ASSET" | "ASSET_MID_BASE_ASSET";
@@ -58,7 +62,7 @@ export function flashSearchSizes(principal: bigint): bigint[] {
 /** Requires a block-pinned client so every hop and premium belongs to one state. */
 export async function searchFlashCycles(
   client: Pick<PublicClient, "multicall">,
-  venues: BotQuoteVenues,
+  venues: FlashVenues,
   asset: FlashAsset,
   requestedPrincipal: bigint,
   premiumBps: number

@@ -93,6 +93,28 @@ export const AERODROME_CL_FACTORY_BASE: Address = "0x5e7BB104d84c7CB9B682AaC2F3d
 /** WETH/USDC Slipstream pools exist at these tick spacings; an absent pool simply fails to quote. */
 export const AERODROME_CL_TICK_SPACINGS: readonly number[] = [1, 10, 50, 100, 200];
 
+// Aero, the October 2026 deployment listed at https://app.aero.xyz/docs/security/. One SwapRouter
+// and one Metaquoter serve every chain; each chain has its own CLFactory. Checked 2026-12-19: both
+// are source-verified on Sourcify (chains 8453 and 42161, identical ABIs); on each chain the
+// router's factory() is that chain's CLFactory, the factory's tickSpacings() is the list below,
+// and quoteExactInputSingleV3 quotes its USDC/WETH ts100 pool.
+export const AERO_CL_SWAP_ROUTER: Address = "0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418";
+export const AERO_METAQUOTER: Address = "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868";
+export const AERO_CL_FACTORY_BASE: Address = "0x9CB220581b91b0C83223012FE69688b92aD07a76";
+export const AERO_CL_FACTORY_ARBITRUM: Address = "0x88a60ee77392577c355C0acb2A8d476D5a4EC03a";
+export const AERO_CL_TICK_SPACINGS: readonly number[] = [1, 10, 50, 100, 150, 200, 250];
+
+// Arbitrum One, for the Flash Loans search (not the swap page). Checked 2026-12-19: QuoterV2 and
+// SwapRouter02 report factory() 0x1F98…F984; the Aave V3 pool is PoolAddressesProvider
+// 0xa97684ead0e402dC232d5A977953DF7ECBaB3CDb's getPool(), with a 5 bps flash premium and native
+// USDC and WETH among its reserves.
+export const UNISWAP_V3_FACTORY_ARBITRUM: Address = "0x1F98431c8aD98523631AE4a59f267346ea31F984";
+export const UNISWAP_V3_QUOTER_V2_ARBITRUM: Address = "0x61fFE014bA17989E743c5F6cB21bF9697530B21e";
+export const UNISWAP_V3_ROUTER_ARBITRUM: Address = "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45";
+export const AAVE_V3_POOL_ARBITRUM: Address = "0x794a61358D6845594F94dc1DB02A252b5b4814aD";
+export const ARBITRUM_USDC: Address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+export const ARBITRUM_WETH: Address = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1";
+
 export interface V3Deployment {
   readonly factory: Address;
   readonly quoter: Address;
