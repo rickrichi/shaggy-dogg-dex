@@ -161,6 +161,48 @@ describe("Flash Loans tab route search", () => {
     expect(fixture.preview.mock.calls[0]?.[4]).toBe(ENTERED);
   });
 
+  it("opens from /arbitrage/flashloans", async () => {
+    window.history.replaceState(null, "", "/arbitrage/flashloans");
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AppRouter>
+          <Routes>
+            <Route path="/arbitrage/:tab" element={<Arbitrage />} />
+          </Routes>
+        </AppRouter>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByTestId("flash-search")).toBeInTheDocument();
+  });
+
+  it("states what the controls and the router actually do", async () => {
+    show();
+    await screen.findByTestId("flash-search");
+    expect(screen.getByTestId("vip-tier-note")).toHaveTextContent(
+      "No fee discount applies on-chain yet"
+    );
+    expect(
+      screen.getByRole("option", { name: "DAI Stablecoin (not an Aave Base reserve)" })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/runs a three-hop Uniswap V3 cycle/)).toBeInTheDocument();
+    expect(screen.queryByText(/Uniswap V2/)).toBeNull();
+    expect(
+      screen.getByText(/Sends only when the best route covers Aave's fee, your minimum profit and/)
+    ).toHaveTextContent("a revert loses no capital, only its gas.");
+    expect(screen.queryByText(/\$0 capital loss/)).toBeNull();
+  });
+
+  it("calls the size least-losing when no route is profitable", async () => {
+    fixture.preview.mockImplementation(async () => {
+      const p = routePreview();
+      return p.kind === "route" ? { ...p, edge: -1n } : p;
+    });
+    show();
+    expect(await screen.findByText("Principal Borrowed (least-losing size):")).toBeInTheDocument();
+    expect(screen.queryByText("Principal Borrowed (best size):")).toBeNull();
+  });
+
   it("dispatches the selected smaller borrow, not the entered amount", async () => {
     show();
     await screen.findByTestId("flash-search");

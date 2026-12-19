@@ -400,6 +400,7 @@ export const TAB_ALIASES: Record<string, string> = {
   "flash-loans": "flashloan",
   flashloan: "flashloan",
   "flash-loan": "flashloan",
+  flashloans: "flashloan",
   live: "live",
   "live-desk": "live",
   "kraken-alpaca": "live",
@@ -1405,7 +1406,7 @@ export default function Arbitrage() {
       setIsExecutingFlash(true);
       isAutoDispatchingRef.current = true;
       const toastId = toast.loading(
-        `Requesting Live ${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset} Flash Loan from Aave v3...`
+        `Searching live routes for a flash loan of up to ${flashBorrowAmount.toLocaleString()} ${flashBorrowAsset} from Aave v3...`
       );
 
       try {
@@ -4008,7 +4009,7 @@ export default function Arbitrage() {
                       >
                         <option value="USDC">USDC (Base Canonical)</option>
                         <option value="WETH">WETH (Wrapped Ether)</option>
-                        <option value="DAI">DAI Stablecoin</option>
+                        <option value="DAI">DAI Stablecoin (not an Aave Base reserve)</option>
                       </select>
                     </div>
 
@@ -4037,6 +4038,10 @@ export default function Arbitrage() {
                       <option value={3}>🥇 Tier 3: Gold (50% Fee Discount)</option>
                       <option value={4}>💎 Tier 4: Diamond (100% Fee Discount)</option>
                     </select>
+                    <p className="text-[11px] text-gray-500" data-testid="vip-tier-note">
+                      No fee discount applies on-chain yet: Aave&apos;s flash fee and every pool fee
+                      are charged in full, whatever tier is selected.
+                    </p>
                   </div>
 
                   <div className="space-y-3 rounded-lg border border-amber-200/80 bg-amber-50/40 p-3">
@@ -4065,9 +4070,10 @@ export default function Arbitrage() {
                       placeholder="0x..."
                     />
                     <p className="text-[11px] leading-relaxed text-gray-600">
-                      Executes uncollateralized triangular arbitrage across Uniswap V2 &amp;
-                      Aerodrome, enforces atomic zero-loss guards, repays Aave v3, and wires net
-                      profit to your wallet.
+                      Borrows from Aave v3, runs a three-hop Uniswap V3 cycle (USDC or WETH through
+                      a middle asset and back), repays principal plus Aave&apos;s fee in the same
+                      transaction, and sends the net profit to your wallet. It reverts unless the
+                      cycle covers the loan, the fee and your minimum profit.
                     </p>
 
                     <Button
@@ -4131,8 +4137,9 @@ export default function Arbitrage() {
                     </Button>
 
                     <p className="text-center text-[11px] text-gray-500">
-                      Atomically executed: If net profit doesn&apos;t cover the 0.05% fee, the EVM
-                      reverts with $0 capital loss.
+                      Sends only when the best route covers Aave&apos;s fee, your minimum profit and
+                      gas, and the simulation passes; otherwise nothing is sent. On-chain the router
+                      reverts unless it ends in profit; a revert loses no capital, only its gas.
                     </p>
                   </div>
                 </CardContent>
@@ -4283,7 +4290,7 @@ function FlashPreviewBox({
   return (
     <div className="space-y-2 rounded-xl border border-amber-100 bg-white p-4 text-xs">
       <div className="flex justify-between text-gray-500">
-        <span>Principal Borrowed (best size):</span>
+        <span>Principal Borrowed ({profitable ? "best size" : "least-losing size"}):</span>
         <span className="font-mono font-bold text-gray-900">
           {fmt(d.principal)} {asset}
         </span>
