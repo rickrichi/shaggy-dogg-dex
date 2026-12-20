@@ -55,6 +55,14 @@ export const CANONICAL_LAUNCHED_TOKENS: LaunchedTokenRecord[] = [
     "Liquidity rewards and staking token."
   ),
   projectToken(
+    "0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0",
+    "LuckMutt",
+    "LUCK",
+    "1,000,000,000,000",
+    "Fixed supply, no admin",
+    "Liquidity rewards token for the LUCK/WETH Uniswap V3 pool."
+  ),
+  projectToken(
     "0xb8f3D5143ffddB99688BB31E7c2c3894a1E17263",
     "Foundational Black American",
     "FBA",

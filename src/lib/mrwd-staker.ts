@@ -24,17 +24,17 @@ export interface StakerIncentiveKey {
 const unstake = (key: StakerIncentiveKey, tokenId: bigint) =>
   encodeFunctionData({ abi: stakerActionsAbi, functionName: "unstakeToken", args: [key, tokenId] });
 
-// An amount of 0 tells the staker to pay the owner's whole balance.
-const claimAll = (owner: Address) =>
+// An amount of 0 tells the staker to pay the owner's whole balance of `rewardToken`.
+const claimAll = (owner: Address, rewardToken: Address) =>
   encodeFunctionData({
     abi: stakerActionsAbi,
     functionName: "claimReward",
-    args: [MRWD, owner, 0n],
+    args: [rewardToken, owner, 0n],
   });
 
 /** Pays out rewards already credited to the owner, such as from an unstake made elsewhere. */
-export function claimBankedCalls(owner: Address): Hex[] {
-  return [claimAll(owner)];
+export function claimBankedCalls(owner: Address, rewardToken: Address = MRWD): Hex[] {
+  return [claimAll(owner, rewardToken)];
 }
 
 /**
@@ -46,7 +46,8 @@ export function claimCalls(
   key: StakerIncentiveKey,
   tokenId: bigint,
   owner: Address,
-  nowSeconds: bigint
+  nowSeconds: bigint,
+  rewardToken: Address = MRWD
 ): Hex[] {
   const calls = [unstake(key, tokenId)];
   if (nowSeconds < key.endTime) {
@@ -58,7 +59,7 @@ export function claimCalls(
       })
     );
   }
-  calls.push(claimAll(owner));
+  calls.push(claimAll(owner, rewardToken));
   return calls;
 }
 
@@ -67,17 +68,18 @@ export function unstakeCalls(
   key: StakerIncentiveKey,
   tokenId: bigint,
   owner: Address,
-  isStaked: boolean
+  isStaked: boolean,
+  rewardToken: Address = MRWD
 ): Hex[] {
   const withdraw = encodeFunctionData({
     abi: stakerActionsAbi,
     functionName: "withdrawToken",
     args: [tokenId, owner, "0x"],
   });
-  return isStaked ? [unstake(key, tokenId), claimAll(owner), withdraw] : [withdraw];
+  return isStaked ? [unstake(key, tokenId), claimAll(owner, rewardToken), withdraw] : [withdraw];
 }
 
-/** One MuttIncentiveScheduler period as read from `period(i)`. Status 1 is Created. */
+/** One incentive scheduler period (MRWD or LUCK) as read from `period(i)`. Status 1 is Created. */
 export interface SchedulerPeriod {
   index: number;
   startTime: bigint;
@@ -112,7 +114,8 @@ export function selectPeriods(periods: SchedulerPeriod[], now: bigint) {
 export function moveCalls(
   moves: Array<{ tokenId: bigint; from: StakerIncentiveKey | null }>,
   to: StakerIncentiveKey,
-  owner: Address
+  owner: Address,
+  rewardToken: Address = MRWD
 ): Hex[] {
   const calls: Hex[] = [];
   for (const { tokenId, from } of moves) {
@@ -121,6 +124,6 @@ export function moveCalls(
       encodeFunctionData({ abi: stakerActionsAbi, functionName: "stakeToken", args: [to, tokenId] })
     );
   }
-  calls.push(claimAll(owner));
+  calls.push(claimAll(owner, rewardToken));
   return calls;
 }

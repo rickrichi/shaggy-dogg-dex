@@ -13,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { WETH_ADDRESS } from "@/config/dex-venues";
 import { useStakedPortfolio } from "@/hooks/useStakedPortfolio";
-import { MRWD } from "@/lib/mrwd-pro";
+import { type LpRewardProgram, MRWD_PROGRAM } from "@/lib/lp-reward-programs";
 import {
   claimBankedCalls,
   claimCalls,
@@ -30,10 +30,7 @@ import type { V3Position } from "@/lib/staked-positions";
 const sameAddress = (a: Address | undefined, b: Address | undefined) =>
   !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
-const SCHEDULER: Address = "0xCAbf284806b800d9A771B55857B9fCF735ea7109";
 const NPM: Address = "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1";
-const POOL: Address = "0xa7D4D975988DAa77B46c5d637717e2dFE07FbDB5";
-const TIMELOCK: Address = "0xB5C9BeDb57f4E348e40A5E6326c90dE474072E25";
 const MAX_UINT128 = (1n << 128n) - 1n;
 
 const schedulerAbi = parseAbi([
@@ -61,10 +58,10 @@ const poolAbi = parseAbi([
   "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
 ]);
 
-/** The rewards pool is MRWD/WETH at 0.30%. */
-const isRewardPoolPosition = ({ token0, token1, fee }: V3Position) =>
+/** Each rewards pool is <token>/WETH at 0.30%. */
+const isRewardPoolPosition = (rewardToken: Address, { token0, token1, fee }: V3Position) =>
   fee === 3000 &&
-  [token0, token1].some((token) => sameAddress(token, MRWD)) &&
+  [token0, token1].some((token) => sameAddress(token, rewardToken)) &&
   [token0, token1].some((token) => sameAddress(token, WETH_ADDRESS));
 
 const fmtMrwd = (wei: bigint) =>
@@ -81,7 +78,9 @@ const quarter = (index: number) => `Quarter ${index + 1}`;
 const fmtWeth = (wei: bigint) =>
   wei === 0n ? "0 WETH" : `${Number(formatUnits(wei, 18)).toFixed(12)} WETH`;
 
-export function MrwdLpStakerPanel() {
+/** Staking panel for one LP reward program; MRWD unless `program` says otherwise. */
+export function MrwdLpStakerPanel({ program = MRWD_PROGRAM }: { program?: LpRewardProgram }) {
+  const { token: REWARD_TOKEN, scheduler: SCHEDULER, pool: POOL, symbol } = program;
   const { address, chainId } = useAccount();
   const client = usePublicClient({ chainId: 8453 });
   const { writeContractAsync } = useWriteContract();
@@ -92,13 +91,13 @@ export function MrwdLpStakerPanel() {
   const portfolio = useStakedPortfolio(address);
   const tokenIds = useMemo(() => {
     const owned = (portfolio.data?.positions ?? [])
-      .filter(isRewardPoolPosition)
+      .filter((position) => isRewardPoolPosition(REWARD_TOKEN, position))
       .map((position) => position.tokenId);
     return [...new Set([...owned, ...addedIds])];
-  }, [addedIds, portfolio.data]);
+  }, [REWARD_TOKEN, addedIds, portfolio.data]);
 
   const stakerQuery = useQuery({
-    queryKey: ["mrwd-v3-staker-positions", tokenIds.join(","), address],
+    queryKey: [`${program.id}-v3-staker-positions`, tokenIds.join(","), address],
     enabled: !!client,
     refetchInterval: 20_000,
     queryFn: async () => {
@@ -165,7 +164,7 @@ export function MrwdLpStakerPanel() {
               address: STAKER,
               abi: stakerAbi,
               functionName: "rewards",
-              args: [MRWD, address],
+              args: [REWARD_TOKEN, address],
             })
           : Promise.resolve(0n),
       ]);
@@ -261,12 +260,10 @@ export function MrwdLpStakerPanel() {
           const tickLower = pos[5];
           const tickUpper = pos[6];
           const inRange = currentTick >= tickLower && currentTick < tickUpper;
-          const custodyLabel =
-            nftHolder.toLowerCase() === STAKER.toLowerCase()
-              ? "UniswapV3Staker"
-              : nftHolder.toLowerCase() === TIMELOCK.toLowerCase()
-                ? "V3PositionTimelock"
-                : "Wallet";
+          const custodyLabel = sameAddress(nftHolder, STAKER)
+            ? "UniswapV3Staker"
+            : (program.lockers.find((locker) => sameAddress(nftHolder, locker.address))?.label ??
+              "Wallet");
 
           return {
             tokenId: idStr,
@@ -390,8 +387,8 @@ export function MrwdLpStakerPanel() {
               Uniswap V3 LP Staking Rewards &amp; Accrued Fees
             </CardTitle>
             <Badge className="border-indigo-200 bg-indigo-50 text-indigo-800">
-              MRWD program · {stakerQuery.isSuccess ? quarter(stakerQuery.data.mainIndex) : "…"} ·
-              contract data
+              {symbol} program · {stakerQuery.isSuccess ? quarter(stakerQuery.data.mainIndex) : "…"}{" "}
+              · contract data
             </Badge>
           </div>
           {stakerQuery.isSuccess && (
@@ -431,7 +428,7 @@ export function MrwdLpStakerPanel() {
                   Total Accrued Staking Rewards (Claimable)
                 </p>
                 <p className="mt-1 font-mono text-base font-bold text-indigo-950">
-                  {fmtMrwd(stakerQuery.data.totalAccruedMrwd)} MRWD
+                  {fmtMrwd(stakerQuery.data.totalAccruedMrwd)} {symbol}
                 </p>
                 <p className="mt-0.5 text-[11px] text-indigo-700">
                   Across {stakerQuery.data.rows.filter((r) => r.isStaked).length} staked NFTs
@@ -455,7 +452,7 @@ export function MrwdLpStakerPanel() {
                   {quarter(stakerQuery.data.mainIndex)} Remaining Reserve
                 </p>
                 <p className="mt-1 font-mono text-base font-bold text-purple-950">
-                  {fmtMrwd(stakerQuery.data.unclaimedPoolMrwd)} MRWD
+                  {fmtMrwd(stakerQuery.data.unclaimedPoolMrwd)} {symbol}
                 </p>
                 <p className="mt-0.5 text-[11px] text-purple-700">
                   {stakerQuery.data.activeStakesCount} total active stakes in pool
@@ -473,7 +470,8 @@ export function MrwdLpStakerPanel() {
                   moveCalls(
                     movable.map((r) => ({ tokenId: BigInt(r.tokenId), from: r.stakedKey })),
                     stakerQuery.data.incentiveKey,
-                    address!
+                    address!,
+                    REWARD_TOKEN
                   ),
                   `${movable.length} position(s) now earning in ${quarter(stakerQuery.data.mainIndex)}.`,
                   movable.map((r) => r.tokenId)
@@ -486,7 +484,7 @@ export function MrwdLpStakerPanel() {
                 <span className="text-indigo-900">
                   Ready to claim:{" "}
                   <strong className="font-mono">
-                    {fmtMrwd(stakerQuery.data.bankedRewards)} MRWD
+                    {fmtMrwd(stakerQuery.data.bankedRewards)} {symbol}
                   </strong>
                 </span>
                 <Button
@@ -496,8 +494,8 @@ export function MrwdLpStakerPanel() {
                   onClick={() =>
                     void runStakerCalls(
                       "banked",
-                      claimBankedCalls(address),
-                      "MRWD claimed to your wallet."
+                      claimBankedCalls(address, REWARD_TOKEN),
+                      `${symbol} claimed to your wallet.`
                     )
                   }
                 >
@@ -538,7 +536,7 @@ export function MrwdLpStakerPanel() {
                       <th className="px-3 py-2.5 font-semibold">Range (Ticks)</th>
                       <th className="px-3 py-2.5 font-semibold">Range Status</th>
                       <th className="px-3 py-2.5 text-right font-semibold">
-                        Accrued MRWD (Claimable)
+                        Accrued {symbol} (Claimable)
                       </th>
                       <th className="px-3 py-2.5 text-right font-semibold">
                         Uncollected WETH Fees
@@ -578,9 +576,9 @@ export function MrwdLpStakerPanel() {
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900">
                           {row.isStaked
-                            ? `${fmtMrwd(row.accruedMrwd)} MRWD`
+                            ? `${fmtMrwd(row.accruedMrwd)} ${symbol}`
                             : row.parkedInPrior
-                              ? `${fmtMrwd(row.accruedMrwd)} MRWD (ended)`
+                              ? `${fmtMrwd(row.accruedMrwd)} ${symbol} (ended)`
                               : "— (Not Staked)"}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-800">
@@ -601,7 +599,8 @@ export function MrwdLpStakerPanel() {
                                       moveCalls(
                                         [{ tokenId: BigInt(row.tokenId), from: row.stakedKey }],
                                         stakerQuery.data.incentiveKey,
-                                        address
+                                        address,
+                                        REWARD_TOKEN
                                       ),
                                       `#${row.tokenId} is earning in ${quarter(stakerQuery.data.mainIndex)}.`,
                                       [row.tokenId]
@@ -626,9 +625,10 @@ export function MrwdLpStakerPanel() {
                                         stakerQuery.data.incentiveKey,
                                         BigInt(row.tokenId),
                                         address,
-                                        BigInt(Math.floor(Date.now() / 1000))
+                                        BigInt(Math.floor(Date.now() / 1000)),
+                                        REWARD_TOKEN
                                       ),
-                                      `MRWD claimed from #${row.tokenId}.`,
+                                      `${symbol} claimed from #${row.tokenId}.`,
                                       [row.tokenId]
                                     )
                                   }
@@ -653,7 +653,8 @@ export function MrwdLpStakerPanel() {
                                       row.stakedKey ?? stakerQuery.data.incentiveKey,
                                       BigInt(row.tokenId),
                                       address,
-                                      row.stakedKey !== null
+                                      row.stakedKey !== null,
+                                      REWARD_TOKEN
                                     ),
                                     `#${row.tokenId} unstaked and returned to your wallet.`,
                                     [row.tokenId]
@@ -680,7 +681,7 @@ export function MrwdLpStakerPanel() {
                         Total
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-indigo-900">
-                        {fmtMrwd(stakerQuery.data.totalAccruedMrwd)} MRWD
+                        {fmtMrwd(stakerQuery.data.totalAccruedMrwd)} {symbol}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-emerald-900">
                         {fmtWeth(stakerQuery.data.totalFeeWeth)}
@@ -695,6 +696,7 @@ export function MrwdLpStakerPanel() {
             {address && stakerQuery.data.canStake && (
               <MrwdAddLiquidity
                 incentiveKey={stakerQuery.data.incentiveKey}
+                program={program}
                 onDone={() => {
                   void portfolio.refetch?.();
                   void stakerQuery.refetch();
@@ -708,7 +710,7 @@ export function MrwdLpStakerPanel() {
                 <Input
                   value={customId}
                   onChange={(e) => setCustomId(e.currentTarget.value)}
-                  placeholder="Inspect V3 NFT Token ID (e.g. 6383553)"
+                  placeholder={`Inspect V3 NFT Token ID (e.g. ${program.exampleTokenId})`}
                   className="h-8 w-full font-mono text-xs sm:w-64"
                 />
                 <Button type="button" size="sm" variant="outline" onClick={addTokenId}>
@@ -749,6 +751,7 @@ function RolloverNotice({
     rows: RolloverRow[];
     mainIndex: number;
     mainEnd: bigint;
+    blockTimestamp: bigint;
     canStake: boolean;
     upcoming: { index: number; startTime: bigint; status: number } | undefined;
   };
@@ -758,13 +761,15 @@ function RolloverNotice({
 }) {
   if (!data.canStake) {
     const next = data.upcoming;
+    // Before the first quarter starts nothing has ended yet, and staking opens rather than reopens.
+    const beforeFirst = data.mainEnd > data.blockTimestamp;
     return (
       <p role="status" className="text-xs font-semibold text-amber-800">
-        {quarter(data.mainIndex)} ended {fmtDate(data.mainEnd)}.{" "}
+        {beforeFirst ? "" : `${quarter(data.mainIndex)} ended ${fmtDate(data.mainEnd)}. `}
         {next
           ? `${quarter(next.index)} starts ${fmtDate(next.startTime)}${
               next.status === 1 ? "" : " and has not been created yet"
-            }; staking reopens then.`
+            }; staking ${beforeFirst ? "opens" : "reopens"} then.`
           : "No further quarters are scheduled."}
       </p>
     );

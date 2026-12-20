@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { YieldVaultPanel } from "@/components/YieldVaultPanel";
+import { LUCK_PROGRAM } from "@/lib/lp-reward-programs";
 
 // Mutt Rewards (MRWD) staking for Equilnyxs Pro is live (whitepaper v2.0 §11.1); the DEX tools
 // below are still planned.
@@ -106,6 +107,7 @@ export default function Stake() {
       </div>
 
       <MrwdLpStakerPanel />
+      <MrwdLpStakerPanel program={LUCK_PROGRAM} />
       <Card className="overflow-hidden border-indigo-200 shadow-sm">
         <CardContent className="flex flex-col items-start justify-between gap-4 bg-gradient-to-r from-indigo-50 via-purple-50/60 to-white p-5 sm:flex-row sm:items-center">
           <div>

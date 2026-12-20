@@ -148,6 +148,12 @@ const tokenWatchlist: Record<number, ChainConfig> = {
         decimals: 18,
       },
       {
+        address: "0x63a41bf9d25f552307856448a1f5bb82bed5ecc0",
+        name: "LuckMutt",
+        symbol: "LUCK",
+        decimals: 18,
+      },
+      {
         address: "0x1aeb45fd7b6c59b52da3e41558410f306cbaa56c",
         name: "Equilnyxs",
         symbol: "EQX",

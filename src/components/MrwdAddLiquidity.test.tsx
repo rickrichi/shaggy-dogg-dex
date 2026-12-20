@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { encodeEventTopics, pad } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LUCK_PROGRAM } from "@/lib/lp-reward-programs";
 import { positionManagerAbi } from "@/lib/mrwd-liquidity";
 
 import { MrwdAddLiquidity, parseEthAmount } from "./MrwdAddLiquidity";
@@ -134,6 +135,30 @@ describe("MrwdAddLiquidity", () => {
       expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining("still in your wallet"))
     );
     expect(mocks.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("buys, approves and pairs LUCK when given the LUCK program", async () => {
+    const LUCK = LUCK_PROGRAM.token;
+    render(
+      <MrwdAddLiquidity
+        incentiveKey={{ ...key, rewardToken: LUCK, pool: LUCK_PROGRAM.pool }}
+        program={LUCK_PROGRAM}
+        onDone={() => {}}
+      />
+    );
+    expect(screen.getByText(/Swaps part of the ETH for LUCK/)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("ETH amount"), { target: { value: "0.004" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Add & stake/ }));
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Position #777 added and staked.")
+    );
+    const quote = mocks.simulate.mock.calls.find(
+      ([c]) => c.functionName === "quoteExactInputSingle"
+    )![0];
+    expect(quote.args[0].tokenOut).toBe(LUCK);
+    const sent = mocks.write.mock.calls.map(([c]) => c);
+    expect(sent[1]).toMatchObject({ address: LUCK, functionName: "approve" });
   });
 });
 

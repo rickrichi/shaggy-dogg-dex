@@ -4,8 +4,10 @@ import {
   aerodromeDepositUrl,
   BASE_DEX_VENUES,
   hasRewardProgram,
+  LUCK_UNISWAP_V3_POOL,
   MRWD_UNISWAP_V3_POOL,
   poolPlannerForVenue,
+  rewardProgramFor,
 } from "./dex-venues";
 
 const A = "0x1111111111111111111111111111111111111111";
@@ -49,5 +51,13 @@ describe("hasRewardProgram", () => {
     expect(hasRewardProgram("Uniswap V3", [MRWD_UNISWAP_V3_POOL.toLowerCase()])).toBe(true);
     expect(hasRewardProgram("Uniswap V2", [MRWD_UNISWAP_V3_POOL])).toBe(false);
     expect(hasRewardProgram("Uniswap V3", [])).toBe(false);
+  });
+
+  it("finds the LUCK program on its Uniswap V3 pool", () => {
+    expect(rewardProgramFor("Uniswap V3", [A, LUCK_UNISWAP_V3_POOL.toLowerCase()])?.symbol).toBe(
+      "LUCK"
+    );
+    expect(rewardProgramFor("Uniswap V3", [MRWD_UNISWAP_V3_POOL])?.symbol).toBe("MRWD");
+    expect(rewardProgramFor("Aerodrome", [LUCK_UNISWAP_V3_POOL])).toBeUndefined();
   });
 });
