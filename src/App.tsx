@@ -35,6 +35,7 @@ const LaunchpadExplore = lazy(() => import("./pages/LaunchpadExplore"));
 const ProtocolOps = lazy(() => import("./pages/ProtocolOps"));
 const Paymaster = lazy(() => import("./pages/Paymaster"));
 const Stake = lazy(() => import("./pages/Stake"));
+const Luck = lazy(() => import("./pages/Luck"));
 const DexStaking = lazy(() => import("./pages/DexStaking"));
 const Arbitrage = lazy(() => import("./pages/Arbitrage"));
 const MarketData = lazy(() => import("./pages/MarketData"));
@@ -236,6 +237,7 @@ export const AppRoutes = (): JSX.Element => (
         <Route path="/dex" element={<BaseDex key="swap" />} />
         <Route path="/own-dex" element={<BaseDex key="swap" />} />
         <Route path="/stake" element={<Stake />} />
+        <Route path="/luck" element={<Luck />} />
         <Route path="/stake/dexes" element={<DexStaking />} />
         <Route path="/launchpad/:step?" element={<Launchpad />} />
         <Route path="/create-token" element={<Launchpad />} />

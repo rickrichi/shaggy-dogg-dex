@@ -7,6 +7,7 @@ import {
   Bot,
   CandlestickChart,
   ChevronDown,
+  Clover,
   Droplets,
   Fuel,
   Layers,
@@ -53,6 +54,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { name: "Liquidity", href: "/liquidity", icon: Droplets },
       { name: "Uniswap v4", href: "/v4", icon: Layers },
       { name: "Stake", href: "/stake", icon: ShieldCheck },
+      { name: "LuckMutt", href: "/luck", icon: Clover },
     ],
   },
   {
