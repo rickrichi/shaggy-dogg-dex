@@ -1,0 +1,9 @@
+{
+  "extends": "../../scripts/tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "skipLibCheck": false,
+    "paths": { "@/*": ["../../src/*"] }
+  },
+  "include": ["./*.ts"]
+}
