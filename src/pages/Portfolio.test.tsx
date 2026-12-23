@@ -139,8 +139,8 @@ describe("Portfolio Page - Permanent On-Chain Flow", () => {
     // Verify token rows exist
     expect(screen.getByText("Shaggy Dogg")).toBeInTheDocument();
     expect(screen.getByText("FBA Token")).toBeInTheDocument();
-    expect(screen.getByText("0.0103")).toBeInTheDocument();
-    expect(screen.getByText("500,000")).toBeInTheDocument();
+    expect(screen.getByText("0.0102525")).toBeInTheDocument();
+    expect(screen.getByText("499,999.9975")).toBeInTheDocument();
   });
 
   it("flags a thin-pool price on its row", () => {

@@ -17,6 +17,7 @@ export function useStakedPortfolio(owner: Address | undefined) {
     queryKey: ["staked-portfolio", owner],
     enabled: Boolean(owner && client),
     staleTime: 30_000,
+    refetchInterval: 30_000,
     queryFn: () =>
       discoverStakedPortfolio(
         client as unknown as PositionReader,

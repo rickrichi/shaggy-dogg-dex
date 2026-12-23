@@ -25,6 +25,8 @@ import { Switch } from "@/components/ui/switch";
 import { getChainConfig, isSupportedChain } from "@/config/chains";
 import { type Token, usePortfolio } from "@/hooks/usePortfolio";
 import { formatUsdPrice } from "@/lib/format-price";
+import { resolveMigrationPairForToken } from "@/lib/liquidity-pairs";
+import { formatTokenAmount } from "@/lib/token-amount";
 
 export default function Portfolio() {
   const { address, isConnected } = useAccount();
@@ -348,12 +350,14 @@ export default function Portfolio() {
                   {visibleTokens.map((token: Token) => {
                     const isNative =
                       token.address.toLowerCase() === "0x0000000000000000000000000000000000000000";
-                    const formattedBalance = Number(token.balanceFormatted).toLocaleString(
-                      undefined,
-                      {
-                        maximumFractionDigits: token.decimals > 8 ? 6 : 4,
-                      }
+                    const formattedBalance = formatTokenAmount(
+                      BigInt(token.balance),
+                      token.decimals
                     );
+                    const canAddLiquidity =
+                      token.chainId === 8453 &&
+                      BigInt(token.balance) > 0n &&
+                      Boolean(resolveMigrationPairForToken(token.address));
 
                     return (
                       <tr key={token.key} className="transition-colors hover:bg-purple-50/50">
@@ -391,14 +395,18 @@ export default function Portfolio() {
 
                         {/* Balance */}
                         <td className="p-4 text-right font-medium text-gray-900">
-                          <div>{formattedBalance}</div>
+                          <div title={`${token.balanceFormatted} ${token.symbol}`} tabIndex={0}>
+                            {formattedBalance}
+                          </div>
                           <div className="text-xs text-gray-400">{token.symbol}</div>
                         </td>
 
                         {/* Price */}
                         <td className="p-4 text-right text-gray-600">
                           <div>{token.priceUsd > 0 ? formatUsdPrice(token.priceUsd) : "—"}</div>
-                          {token.indicative && <IndicativeBadge liquidityUsd={token.liquidityUsd} />}
+                          {token.indicative && (
+                            <IndicativeBadge liquidityUsd={token.liquidityUsd} />
+                          )}
                         </td>
 
                         {/* Value */}
@@ -406,25 +414,38 @@ export default function Portfolio() {
                           {token.indicative
                             ? `≈ ${formatUsdPrice(token.usdValue)}`
                             : token.usdValue > 0
-                            ? `$${token.usdValue.toLocaleString(undefined, {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}`
-                            : "—"}
+                              ? `$${token.usdValue.toLocaleString(undefined, {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}`
+                              : "—"}
                         </td>
 
                         {/* Actions */}
                         <td className="py-4 pl-4 text-right">
-                          <Link to={`/swap?input=${token.address}`}>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="border-purple-200 text-purple-700 hover:bg-purple-50"
-                            >
-                              <ArrowLeftRight className="mr-1.5 size-3.5" />
-                              Swap
-                            </Button>
-                          </Link>
+                          <div className="flex flex-wrap justify-end gap-2">
+                            {canAddLiquidity && (
+                              <Link to={`/liquidity?version=add&token=${token.address}`}>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                                >
+                                  Add liquidity
+                                </Button>
+                              </Link>
+                            )}
+                            <Link to={`/swap?input=${token.address}`}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="border-purple-200 text-purple-700 hover:bg-purple-50"
+                              >
+                                <ArrowLeftRight className="mr-1.5 size-3.5" />
+                                Swap
+                              </Button>
+                            </Link>
+                          </div>
                         </td>
                       </tr>
                     );

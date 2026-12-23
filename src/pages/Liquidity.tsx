@@ -1,6 +1,6 @@
 // src/pages/Liquidity.tsx - 2026 DeFi Liquidity Hub (V3 Concentrated, V2->V3 Migration, Classic V2 & Sovereign Timelock)
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import {
   Activity,
@@ -59,7 +59,7 @@ import { approvalSequence } from "@/lib/approvals";
 // ══════════════════════════════════════════════════════════════════════════════
 
 type LiquidityMode = "add" | "remove";
-type ProtocolVersion = "migrate" | "v3" | "v2";
+type ProtocolVersion = "add" | "positions" | "migrate" | "v2";
 
 interface PoolInfo {
   readonly totalSupply: bigint;
@@ -111,7 +111,7 @@ const FEATURED_BASE_POOLS: readonly FeaturedBasePool[] = [
     title: "MRWD / WETH",
     tokenSymbol: "MRWD",
     feeLabel: "V3 · 0.30%",
-    protocol: "v3",
+    protocol: "add",
     badge: "Q1 Staking",
     highlight: "Eligible for Q1 $MRWD NFT staking rewards",
   },
@@ -120,7 +120,7 @@ const FEATURED_BASE_POOLS: readonly FeaturedBasePool[] = [
     title: "SD / WETH",
     tokenSymbol: "SD",
     feeLabel: "V2 + V3 · 1.0%",
-    protocol: "migrate",
+    protocol: "add",
     badge: "Flagship",
     highlight: "Active Base V2 & V3 pools + Sovereign Locker",
   },
@@ -129,7 +129,7 @@ const FEATURED_BASE_POOLS: readonly FeaturedBasePool[] = [
     title: "ETH / USDC",
     tokenSymbol: "USDC",
     feeLabel: "V3 · 0.05%",
-    protocol: "v3",
+    protocol: "add",
     badge: "Deepest TVL",
     highlight: "Core Base WETH/USDC concentrated pool",
   },
@@ -225,34 +225,47 @@ export default function Liquidity() {
   // State
   // ────────────────────────────────────────────────────────────────────────────
 
-  const versionFromLink = useRef(
-    typeof window !== "undefined" &&
-      ["version", "v"].some((key) => new URLSearchParams(window.location.search).has(key))
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Tests/embed routers may keep their own location; the browser URL remains the fallback.
+  const locationSearch =
+    location.pathname === "/liquidity" ? location.search : window.location.search;
+  const readNavigation = useCallback(() => {
+    const params = new URLSearchParams(locationSearch);
+    const requested = params.get("version") || params.get("v");
+    let version: ProtocolVersion = "add";
+    if (requested === "v2" || requested === "2") version = "v2";
+    else if (requested === "v3" || requested === "3" || requested === "positions")
+      version = "positions";
+    else if (requested === "migrate") version = "migrate";
+    else if (!requested && chainId === 1) version = "v2";
+    return { version, pair: params.get("pair"), position: params.get("position") };
+  }, [locationSearch, chainId]);
+  const initialNavigation = readNavigation();
+  const [featuredPoolsOpen, setFeaturedPoolsOpen] = useState(
+    () => window.matchMedia?.("(min-width: 640px)")?.matches ?? true
   );
-  const [protocolVersion, setProtocolVersion] = useState<ProtocolVersion>(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const v = params.get("version") || params.get("v");
-      if (v === "v2" || v === "2") return "v2";
-      if (v === "v3" || v === "3") return "v3";
-      if (v === "migrate") return "migrate";
-    }
-    return "migrate";
-  });
-
-  const [selectedV3PairId, setSelectedV3PairId] = useState<string | null>(() => {
-    if (typeof window !== "undefined") {
-      return new URLSearchParams(window.location.search).get("pair");
-    }
-    return null;
-  });
-
-  // On Ethereum only classic V2 works here, so open on it unless a link asked for another tab.
   useEffect(() => {
-    if (chainId === 1 && !versionFromLink.current) {
-      setProtocolVersion((current) => (current === "migrate" ? "v2" : current));
-    }
-  }, [chainId]);
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(min-width: 640px)");
+    if (!media) return;
+    const syncFeaturedPools = () => setFeaturedPoolsOpen(media.matches);
+    media.addEventListener("change", syncFeaturedPools);
+    return () => media.removeEventListener("change", syncFeaturedPools);
+  }, []);
+
+  const [protocolVersion, setProtocolVersion] = useState<ProtocolVersion>(
+    initialNavigation.version
+  );
+  const [selectedV3PairId, setSelectedV3PairId] = useState<string | null>(initialNavigation.pair);
+  const selectedPositionId = /^\d+$/.test(initialNavigation.position ?? "")
+    ? initialNavigation.position
+    : null;
+  useEffect(() => {
+    const next = readNavigation();
+    setProtocolVersion(next.version);
+    setSelectedV3PairId(next.pair);
+  }, [readNavigation]);
 
   // Lightweight live block/gas telemetry via publicClient (graceful no-op when mocked/offline)
   const [telemetry, setTelemetry] = useState<{ block: bigint | null; gwei: string | null }>({
@@ -306,21 +319,18 @@ export default function Liquidity() {
 
   const syncUrlParams = useCallback(
     (nextVersion: ProtocolVersion, nextMode: LiquidityMode, nextPair?: string | null) => {
-      if (typeof window === "undefined") return;
-      const params = new URLSearchParams(window.location.search);
+      const params = new URLSearchParams(locationSearch);
       params.set("version", nextVersion);
-      if (nextVersion === "v2") {
-        params.set("mode", nextMode);
-      } else {
-        params.delete("mode");
-      }
-      if (nextPair) {
-        params.set("pair", nextPair);
-      }
-      const qs = params.toString();
-      window.history.replaceState(null, "", qs ? `/liquidity?${qs}` : "/liquidity");
+      params.delete("v");
+      params.delete("tab");
+      if (nextVersion === "v2") params.set("mode", nextMode);
+      else params.delete("mode");
+      if (nextPair) params.set("pair", nextPair);
+      else params.delete("pair");
+      if (nextVersion !== "positions") params.delete("position");
+      navigate({ pathname: "/liquidity", search: `?${params.toString()}` });
     },
-    []
+    [locationSearch, navigate]
   );
 
   const baseOnlyNotice = showBaseOnlyNotice && (
@@ -354,6 +364,11 @@ export default function Liquidity() {
     }
     return "add";
   });
+  useEffect(() => {
+    const params = new URLSearchParams(locationSearch);
+    setMode((params.get("mode") || params.get("tab")) === "remove" ? "remove" : "add");
+  }, [locationSearch]);
+
   const [slippageBps, setSlippageBps] = useState<bigint>(50n);
   const [lastV2TxHash, setLastV2TxHash] = useState<Hash | null>(null);
 
@@ -402,7 +417,10 @@ export default function Liquidity() {
     (sym: string) => {
       const next = availableTokens.find((t) => t.symbol === sym);
       if (!next) return;
-      if (resolveAddress(next, chainId).toLowerCase() === resolveAddress(tokenB, chainId).toLowerCase()) {
+      if (
+        resolveAddress(next, chainId).toLowerCase() ===
+        resolveAddress(tokenB, chainId).toLowerCase()
+      ) {
         setTokenB(tokenA);
       }
       setTokenA(next);
@@ -416,7 +434,10 @@ export default function Liquidity() {
     (sym: string) => {
       const next = availableTokens.find((t) => t.symbol === sym);
       if (!next) return;
-      if (resolveAddress(next, chainId).toLowerCase() === resolveAddress(tokenA, chainId).toLowerCase()) {
+      if (
+        resolveAddress(next, chainId).toLowerCase() ===
+        resolveAddress(tokenA, chainId).toLowerCase()
+      ) {
         setTokenA(tokenB);
       }
       setTokenB(next);
@@ -435,7 +456,6 @@ export default function Liquidity() {
 
   const handleFeaturedPoolClick = useCallback(
     (pool: FeaturedBasePool) => {
-      versionFromLink.current = true;
       setProtocolVersion(pool.protocol);
       setSelectedV3PairId(pool.id);
       syncUrlParams(pool.protocol, mode, pool.id);
@@ -700,7 +720,10 @@ export default function Liquidity() {
 
   const handleAddLiquidity = useCallback(async () => {
     if (!userAddress) return;
-    if (!isPositiveAmount(amountA, tokenA.decimals) || !isPositiveAmount(amountB, tokenB.decimals)) {
+    if (
+      !isPositiveAmount(amountA, tokenA.decimals) ||
+      !isPositiveAmount(amountB, tokenB.decimals)
+    ) {
       toast.error("Enter an amount above zero for both tokens.");
       return;
     }
@@ -764,7 +787,9 @@ export default function Liquidity() {
         }
       }
 
-      const simClient = publicClient as { simulateContract?: (req: unknown) => Promise<unknown> } | undefined;
+      const simClient = publicClient as
+        | { simulateContract?: (req: unknown) => Promise<unknown> }
+        | undefined;
       let liquidityHash: Hash;
       if (isNative(tokenA.address)) {
         const callArgs = {
@@ -917,7 +942,9 @@ export default function Liquidity() {
         await waitForConfirmation(approvalHash);
       }
 
-      const simClient = publicClient as { simulateContract?: (req: unknown) => Promise<unknown> } | undefined;
+      const simClient = publicClient as
+        | { simulateContract?: (req: unknown) => Promise<unknown> }
+        | undefined;
       let removeHash: Hash;
       if (isNative(tokenA.address)) {
         const callArgs = {
@@ -1018,9 +1045,9 @@ export default function Liquidity() {
   // ────────────────────────────────────────────────────────────────────────────
 
   return (
-    <div className="mx-auto max-w-7xl min-h-[calc(100vh-80px)] space-y-6 p-4 md:p-8">
+    <div className="mx-auto min-h-[calc(100vh-80px)] max-w-7xl space-y-6 p-4 md:p-8">
       {/* ── Flagship Header & Live Network Telemetry Bar ─────────────────────── */}
-      <div className="rounded-2xl border border-indigo-100/90 bg-gradient-to-r from-white via-indigo-50/30 to-cyan-50/30 p-5 shadow-xs">
+      <div className="shadow-xs rounded-2xl border border-indigo-100/90 bg-gradient-to-r from-white via-indigo-50/30 to-cyan-50/30 p-5">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1031,7 +1058,10 @@ export default function Liquidity() {
               <Badge className="border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800">
                 0% Frontend LP Fee
               </Badge>
-              <Badge variant="outline" className="border-indigo-200 bg-white text-[11px] text-indigo-800">
+              <Badge
+                variant="outline"
+                className="border-indigo-200 bg-white text-[11px] text-indigo-800"
+              >
                 {chainId === 1 ? "Ethereum Mainnet" : "Base Mainnet"}
               </Badge>
             </div>
@@ -1083,40 +1113,49 @@ export default function Liquidity() {
           </div>
         </div>
 
-        {/* Featured Base Pools Quick-Select Strip */}
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {FEATURED_BASE_POOLS.map((pool) => {
-            const isSelected =
-              selectedV3PairId === pool.id &&
-              (protocolVersion === "migrate" || protocolVersion === "v3");
-            return (
-              <button
-                key={pool.id}
-                type="button"
-                onClick={() => handleFeaturedPoolClick(pool)}
-                className={`group flex flex-col justify-between rounded-xl border p-3 text-left transition ${
-                  isSelected
-                    ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/15"
-                    : "border-slate-200/90 bg-white/90 hover:border-indigo-300 hover:shadow-xs"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900 group-hover:text-indigo-700">
-                    {pool.title}
-                  </span>
-                  <span className="rounded-full bg-indigo-100/80 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
-                    {pool.badge}
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] leading-snug text-slate-500">{pool.highlight}</p>
-                <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-[10px] font-semibold text-slate-600">
-                  <span className="font-mono">{pool.feeLabel}</span>
-                  <span className="text-indigo-600 group-hover:underline">Select Pool →</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        {/* Keep optional pool shortcuts compact on phones, ahead of the main action. */}
+        <details
+          className="mt-4"
+          open={featuredPoolsOpen}
+          onToggle={(event) => setFeaturedPoolsOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer text-sm font-semibold text-indigo-800 sm:hidden">
+            Browse featured pools
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:mt-0 sm:grid-cols-2 lg:grid-cols-4">
+            {FEATURED_BASE_POOLS.map((pool) => {
+              const isSelected =
+                selectedV3PairId === pool.id &&
+                (protocolVersion === "migrate" || protocolVersion === "add");
+              return (
+                <button
+                  key={pool.id}
+                  type="button"
+                  onClick={() => handleFeaturedPoolClick(pool)}
+                  className={`group flex flex-col justify-between rounded-xl border p-3 text-left transition ${
+                    isSelected
+                      ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/15"
+                      : "hover:shadow-xs border-slate-200/90 bg-white/90 hover:border-indigo-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900 group-hover:text-indigo-700">
+                      {pool.title}
+                    </span>
+                    <span className="rounded-full bg-indigo-100/80 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                      {pool.badge}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-slate-500">{pool.highlight}</p>
+                  <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-[10px] font-semibold text-slate-600">
+                    <span className="font-mono">{pool.feeLabel}</span>
+                    <span className="text-indigo-600 group-hover:underline">Select Pool →</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </details>
       </div>
 
       {/* ── Protocol Version Tabs (With Proper ARIA TabsContent Panels) ──────── */}
@@ -1124,25 +1163,33 @@ export default function Liquidity() {
         value={protocolVersion}
         onValueChange={(val) => {
           const next = val as ProtocolVersion;
-          versionFromLink.current = true;
           setProtocolVersion(next);
           syncUrlParams(next, mode, selectedV3PairId);
         }}
         className="space-y-6"
       >
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-indigo-100 bg-white p-3 shadow-xs">
-          <TabsList className="grid h-auto w-full grid-cols-1 gap-1 border bg-slate-100/80 p-1 sm:w-auto sm:grid-cols-3">
+        <div className="shadow-xs flex flex-wrap items-center justify-between gap-4 rounded-xl border border-indigo-100 bg-white p-3">
+          <TabsList
+            aria-label="Liquidity actions"
+            className="grid h-auto w-full grid-cols-2 gap-1 border bg-slate-100/80 p-1 sm:w-auto sm:grid-cols-4"
+          >
             <TabsTrigger
-              value="migrate"
-              className="h-auto whitespace-normal py-2 font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-indigo-600 data-[state=active]:to-purple-600 data-[state=active]:text-white"
-            >
-              <Sparkles className="mr-1.5 size-4 shrink-0" /> V2 ➔ V3 Migration
-            </TabsTrigger>
-            <TabsTrigger
-              value="v3"
+              value="add"
               className="h-auto whitespace-normal py-2 font-semibold data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
             >
-              <Layers className="mr-1.5 size-4 shrink-0" /> Uniswap V3
+              <Plus className="mr-1.5 size-4 shrink-0" /> Add liquidity
+            </TabsTrigger>
+            <TabsTrigger
+              value="positions"
+              className="h-auto whitespace-normal py-2 font-semibold data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
+            >
+              <Layers className="mr-1.5 size-4 shrink-0" /> My positions
+            </TabsTrigger>
+            <TabsTrigger
+              value="migrate"
+              className="h-auto whitespace-normal py-2 font-semibold data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
+            >
+              <Sparkles className="mr-1.5 size-4 shrink-0" /> Migrate
             </TabsTrigger>
             <TabsTrigger
               value="v2"
@@ -1151,37 +1198,40 @@ export default function Liquidity() {
               <Droplet className="mr-1.5 size-4 shrink-0" /> Uniswap V2 (Classic)
             </TabsTrigger>
           </TabsList>
-
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <ShieldCheck className="size-4 text-emerald-600" />
+          <p className="flex items-center gap-2 text-xs text-slate-600">
+            <ShieldCheck className="size-4 shrink-0 text-emerald-600" />
+            {protocolVersion === "add" && "Supply tokens directly into a Base Uniswap V3 position"}
+            {protocolVersion === "positions" &&
+              "Your token amounts, uncollected balances and position ranges"}
             {protocolVersion === "migrate" &&
-              "Withdraw legacy V2 LP & supply into Uniswap V3 with auto-synced pool ratios"}
-            {protocolVersion === "v3" &&
-              "Manage concentrated NFT positions, collect fees & supply new Base V3 pools"}
-            {protocolVersion === "v2" && "Classic 50/50 constant-product pools on Base & Ethereum"}
-          </div>
+              "Withdraw legacy V2 liquidity, then supply into Uniswap V3"}
+            {protocolVersion === "v2" && "Classic pools on Base and Ethereum"}
+          </p>
         </div>
 
+        <TabsContent value="add" className="mt-0 space-y-6">
+          {baseOnlyNotice}
+          <V2ToV3MigrationWizard
+            intent="add"
+            externalPairId={selectedV3PairId}
+            onPairChange={(pairId) => {
+              setSelectedV3PairId(pairId);
+              syncUrlParams("add", mode, pairId);
+            }}
+          />
+        </TabsContent>
+        <TabsContent value="positions" className="mt-0 space-y-6">
+          {baseOnlyNotice}
+          <V3LiquidityManager selectedPositionId={selectedPositionId} />
+        </TabsContent>
         <TabsContent value="migrate" className="mt-0 space-y-6">
           {baseOnlyNotice}
           <V2ToV3MigrationWizard
+            intent="migrate"
             externalPairId={selectedV3PairId}
             onPairChange={(pairId) => {
               setSelectedV3PairId(pairId);
               syncUrlParams("migrate", mode, pairId);
-            }}
-          />
-          <V3LiquidityManager />
-        </TabsContent>
-
-        <TabsContent value="v3" className="mt-0 space-y-6">
-          {baseOnlyNotice}
-          <V3LiquidityManager />
-          <V2ToV3MigrationWizard
-            externalPairId={selectedV3PairId}
-            onPairChange={(pairId) => {
-              setSelectedV3PairId(pairId);
-              syncUrlParams("v3", mode, pairId);
             }}
           />
         </TabsContent>
@@ -1299,7 +1349,7 @@ export default function Liquidity() {
 
             {/* Right: Add/Remove Interface */}
             <div className="lg:col-span-2">
-              <Card className="border-2 border-blue-200/80 shadow-xs">
+              <Card className="shadow-xs border-2 border-blue-200/80">
                 <CardContent className="p-4 sm:p-6">
                   <Tabs
                     value={mode}
@@ -1312,11 +1362,17 @@ export default function Liquidity() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <TabsList className="grid h-auto w-full grid-cols-2 sm:w-80">
-                        <TabsTrigger value="add" className="h-auto whitespace-normal px-2 py-1.5 text-xs sm:px-3 sm:text-sm">
+                        <TabsTrigger
+                          value="add"
+                          className="h-auto whitespace-normal px-2 py-1.5 text-xs sm:px-3 sm:text-sm"
+                        >
                           <Plus className="mr-1 size-4 shrink-0" />
                           Add Liquidity
                         </TabsTrigger>
-                        <TabsTrigger value="remove" className="h-auto whitespace-normal px-2 py-1.5 text-xs sm:px-3 sm:text-sm">
+                        <TabsTrigger
+                          value="remove"
+                          className="h-auto whitespace-normal px-2 py-1.5 text-xs sm:px-3 sm:text-sm"
+                        >
                           <Minus className="mr-1 size-4 shrink-0" />
                           Remove Liquidity
                         </TabsTrigger>
@@ -1345,7 +1401,10 @@ export default function Liquidity() {
                     <TabsContent value="add" className="mt-0 space-y-4">
                       {/* Token A */}
                       <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5">
-                        <Label htmlFor="v2-amount-a" className="text-xs font-semibold text-slate-700">
+                        <Label
+                          htmlFor="v2-amount-a"
+                          className="text-xs font-semibold text-slate-700"
+                        >
                           First Token
                         </Label>
                         <div className="flex gap-2">
@@ -1395,7 +1454,7 @@ export default function Liquidity() {
                           type="button"
                           onClick={handleFlipV2Tokens}
                           aria-label="Flip token order"
-                          className="rounded-full border border-slate-200 bg-white p-2 text-slate-500 shadow-2xs transition hover:border-blue-300 hover:text-blue-600"
+                          className="shadow-2xs rounded-full border border-slate-200 bg-white p-2 text-slate-500 transition hover:border-blue-300 hover:text-blue-600"
                         >
                           <ArrowUpDown className="size-4" />
                         </button>
@@ -1403,7 +1462,10 @@ export default function Liquidity() {
 
                       {/* Token B */}
                       <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5">
-                        <Label htmlFor="v2-amount-b" className="text-xs font-semibold text-slate-700">
+                        <Label
+                          htmlFor="v2-amount-b"
+                          className="text-xs font-semibold text-slate-700"
+                        >
                           Second Token
                         </Label>
                         <div className="flex gap-2">

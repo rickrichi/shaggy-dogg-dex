@@ -28,6 +28,8 @@ interface Chain {
   assets?: Record<string, string>;
   failing?: string[];
   beneficiary?: string;
+  snapshot?: boolean;
+  snapshotFail?: string;
 }
 
 interface Call {
@@ -38,7 +40,8 @@ interface Call {
 
 function reader(chain: Chain): PositionReader {
   const answer = ({ address, functionName, args }: Call) => {
-    if (chain.failing?.includes(functionName)) throw new Error("rpc failed");
+    if (chain.failing?.includes(functionName) || chain.snapshotFail === functionName)
+      throw new Error("rpc failed");
     if (functionName === "tokenOfOwnerByIndex") {
       return chain.held[args![0] as string]![Number(args![1])];
     }
@@ -46,7 +49,7 @@ function reader(chain: Chain): PositionReader {
     if (functionName === "getLock") return [chain.owners[String(args![0])], 1n, 1n, true];
     if (functionName === "positions") {
       const [token0, token1] = chain.pairs[String(args![0])]!;
-      return [0n, OTHER, token0, token1, 3000, -60, 60, 1000n];
+      return [0n, OTHER, token0, token1, 3000, -60, 60, 10n ** 18n, 0n, 0n, 7n, 11n];
     }
     if (["stakedBalance", "stakedOf", "sharesOf"].includes(functionName)) {
       return chain.balances?.[address.toLowerCase()] ?? 0n;
@@ -57,12 +60,17 @@ function reader(chain: Chain): PositionReader {
     }
     if (functionName === "beneficiary") return chain.beneficiary ?? OTHER;
     if (functionName === "getPool") return "0x0000000000000000000000000000000000000B01";
+    if (functionName === "slot0") return [2n ** 96n, 0, 0, 0, 0, 0, true];
+    if (functionName === "feeGrowthGlobal0X128") return 2n ** 128n;
+    if (functionName === "feeGrowthGlobal1X128") return 2n ** 128n;
+    if (functionName === "ticks") return [1n, 0n, 0n, 0n, 0n, 0n, 0, true];
     if (functionName === "symbol") return "NEW";
     if (functionName === "name") return "New Token";
     if (functionName === "decimals") return 18;
     throw new Error(`unexpected ${functionName}`);
   };
   return {
+    ...(chain.snapshot ? { getBlockNumber: async () => 12345n } : {}),
     readContract: ((call: Call) =>
       Promise.resolve(BigInt(chain.held[call.args![0] as string]?.length ?? 0))) as never,
     multicall: (({ contracts }: { contracts: Call[] }) =>
@@ -105,8 +113,46 @@ describe("discoverV3Positions", () => {
       pool: "0x0000000000000000000000000000000000000B01",
       tickLower: -60,
       tickUpper: 60,
-      liquidity: "1000",
+      liquidity: "1000000000000000000",
     });
+  });
+
+  it("pins position, price and pending fee growth to one block", async () => {
+    const baseReader = reader({ ...chain, snapshot: true });
+    const blocks: Array<bigint | undefined> = [];
+    const original = baseReader.multicall;
+    baseReader.multicall = ((request: { blockNumber?: bigint }) => {
+      blocks.push(request.blockNumber);
+      return original(request as never);
+    }) as never;
+    const { positions } = await discoverV3Positions(baseReader, OWNER);
+    expect(blocks.at(-1)).toBe(12345n);
+    expect(positions[0]!.snapshot).toMatchObject({
+      blockNumber: "12345",
+      amount0: "2995354955910780",
+      amount1: "2995354955910780",
+      fees0: "1000000000000000007",
+      fees1: "1000000000000000011",
+      tick: 0,
+    });
+    expect(positions[0]!.snapshot!.observedAt).toBeGreaterThan(0);
+  });
+
+  it("retains discovery but labels valuation unavailable when one pool read fails", async () => {
+    const { positions, incomplete } = await discoverV3Positions(
+      reader({ ...chain, snapshot: true, snapshotFail: "feeGrowthGlobal0X128" }),
+      OWNER
+    );
+    expect(incomplete).toBe(false);
+    expect(positions).toHaveLength(4);
+    expect(positions[0]!.snapshot).toBeUndefined();
+    expect(positions[0]!.snapshotError).toContain("could not be verified");
+  });
+
+  it("never invents a verified range if a block could not be pinned", async () => {
+    const { positions } = await discoverV3Positions(reader(chain), OWNER);
+    expect(positions[0]!.snapshot).toBeUndefined();
+    expect(positions[0]!.snapshotError).toContain("Could not verify a recent block");
   });
 
   it("finds a different wallet's positions the same way", async () => {
@@ -191,8 +237,14 @@ describe("discoverStakedPortfolio", () => {
   });
 
   it("shows EQX as vesting for its beneficiary, and only for them", async () => {
-    const vesting = await discoverStakedPortfolio(reader({ ...empty, beneficiary: OWNER }), OWNER, []);
-    expect(vesting.tokens).toEqual([expect.objectContaining({ symbol: "EQX", sources: ["Vesting"] })]);
+    const vesting = await discoverStakedPortfolio(
+      reader({ ...empty, beneficiary: OWNER }),
+      OWNER,
+      []
+    );
+    expect(vesting.tokens).toEqual([
+      expect.objectContaining({ symbol: "EQX", sources: ["Vesting"] }),
+    ]);
     const other = await discoverStakedPortfolio(reader(empty), OWNER, []);
     expect(other.tokens).toEqual([]);
   });

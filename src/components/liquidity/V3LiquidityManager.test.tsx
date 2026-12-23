@@ -1,6 +1,6 @@
 import { MemoryRouter } from "react-router-dom";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { V3LiquidityManager } from "./V3LiquidityManager";
@@ -40,6 +40,8 @@ vi.mock("wagmi", () => ({
 const position = (tokenId: string, custody: string) => ({
   tokenId,
   custody,
+  token0Decimals: 18,
+  token1Decimals: 18,
   token0Symbol: "WETH",
   token1Symbol: "MRWD",
   fee: 3000,
@@ -143,5 +145,90 @@ describe("V3LiquidityManager", () => {
     mocks.portfolio = ready([position("1", "wallet")], true);
     panel();
     expect(screen.getByRole("status").textContent).toContain("may be incomplete");
+  });
+  it("leads with underlying tokens and uncollected amounts, with exact tiny quantities available", () => {
+    mocks.portfolio = ready([
+      {
+        ...position("7013659", "wallet"),
+        snapshot: {
+          amount0: "72078016647",
+          amount1: "997000000000000000000000",
+          fees0: "12345",
+          fees1: "2000000000000000000",
+          tick: 0,
+          observedAt: Date.now(),
+          blockNumber: "73651701",
+        },
+      },
+    ]);
+    panel();
+    const card = screen.getByRole("article", { name: /position #7013659/ });
+    expect(within(card).getByText("Underlying tokens")).toBeTruthy();
+    expect(within(card).getByText("Uncollected")).toBeTruthy();
+    expect(within(card).getByTitle("0.000000072078016647 WETH").textContent).not.toBe("0 WETH");
+    expect(within(card).getByTitle("997000 MRWD")).toBeTruthy();
+    expect(within(card).getByText("In range")).toBeTruthy();
+    expect(within(card).getByText(/Base block 73651701/)).toBeTruthy();
+    expect(within(card).getByText("Technical details").closest("details")?.open).toBe(false);
+  });
+
+  it("checks the live tick against the upper-exclusive position bounds", () => {
+    mocks.portfolio = ready([
+      {
+        ...position("1", "wallet"),
+        tickLower: -60,
+        tickUpper: 60,
+        snapshot: {
+          amount0: "0",
+          amount1: "1000000",
+          fees0: "0",
+          fees1: "0",
+          tick: 60,
+          observedAt: Date.now(),
+        },
+      },
+    ]);
+    panel();
+    expect(screen.getByText("Out of range")).toBeTruthy();
+    expect(screen.queryByText("In range")).toBeNull();
+  });
+
+  it("does not infer active range or zero balances when pool reads fail", () => {
+    mocks.portfolio = ready([{ ...position("1", "wallet"), snapshotError: "RPC unavailable" }]);
+    panel();
+    expect(screen.getByText("Range unavailable")).toBeTruthy();
+    expect(
+      screen.getByText(/Token amounts, uncollected balances and range are unavailable/)
+    ).toBeTruthy();
+    expect(screen.queryByText("In range")).toBeNull();
+    expect(screen.queryByText("Active Range")).toBeNull();
+  });
+
+  it("labels an old snapshot and does not claim its range is current", () => {
+    mocks.portfolio = ready([
+      {
+        ...position("1", "wallet"),
+        snapshot: {
+          amount0: "1",
+          amount1: "1",
+          fees0: "0",
+          fees1: "0",
+          tick: 0,
+          observedAt: Date.now() - 120000,
+        },
+      },
+    ]);
+    panel();
+    expect(screen.getByText("Range needs refresh")).toBeTruthy();
+    expect(screen.getByText(/Refresh to verify current amounts and range/)).toBeTruthy();
+    expect(screen.queryByText("In range")).toBeNull();
+  });
+
+  it("does not show the previous wallet's positions after disconnect", () => {
+    mocks.portfolio = ready([position("1", "wallet")]);
+    mocks.account = { address: undefined, isConnected: false, chainId: 8453 };
+    panel();
+    expect(screen.getByText("Connect a wallet to see your positions")).toBeTruthy();
+    expect(screen.queryByText("NFT #1")).toBeNull();
   });
 });

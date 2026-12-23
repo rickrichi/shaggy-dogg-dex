@@ -3,6 +3,7 @@ import { type Address, getAddress, parseAbi, zeroAddress } from "viem";
 
 import { USDC_ADDRESS, WETH_ADDRESS } from "@/config/dex-venues";
 import { BASE_MAINNET_TOKENS } from "@/config/tokens";
+import { positionPrincipal, positionUncollected } from "@/lib/amm/v3-position-value";
 import { CONTRACTS } from "@/lib/contracts";
 import { MRWD, MRWD_PRO_STAKING } from "@/lib/mrwd-pro";
 import { MRWD_V3_STAKER } from "@/lib/mrwd-staker";
@@ -19,6 +20,12 @@ const npmAbi = parseAbi([
   "function balanceOf(address owner) view returns (uint256)",
   "function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)",
   "function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
+]);
+const poolValueAbi = parseAbi([
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
+  "function feeGrowthGlobal0X128() view returns (uint256)",
+  "function feeGrowthGlobal1X128() view returns (uint256)",
+  "function ticks(int24 tick) view returns (uint128 liquidityGross, int128 liquidityNet, uint256 feeGrowthOutside0X128, uint256 feeGrowthOutside1X128, int56 tickCumulativeOutside, uint160 secondsPerLiquidityOutsideX128, uint32 secondsOutside, bool initialized)",
 ]);
 const factoryAbi = parseAbi([
   "function getPool(address tokenA, address tokenB, uint24 fee) view returns (address)",
@@ -49,6 +56,7 @@ interface MulticallResult {
 }
 
 export interface PositionReader {
+  getBlockNumber?: (options?: { cacheTime?: number }) => Promise<bigint>;
   readContract: (request: never) => Promise<unknown>;
   multicall: (request: never) => Promise<MulticallResult[]>;
 }
@@ -70,6 +78,18 @@ export interface V3Position {
   tickUpper: number;
   /** Text, so positions stay serializable in the query cache. */
   liquidity: string;
+  /** Values verified from position + pool state at the same block. Base units, not floats. */
+  snapshot?: {
+    blockNumber: string;
+    amount0: string;
+    amount1: string;
+    /** Uncollected fees plus any principal already withdrawn but not yet collected. */
+    fees0: string;
+    fees1: string;
+    tick: number;
+    observedAt: number;
+  };
+  snapshotError?: string;
 }
 
 export interface StakedToken {
@@ -220,6 +240,7 @@ export async function discoverV3Positions(client: PositionReader, owner: Address
       liquidity: row[7].toString(),
     };
   });
+  await attachPositionSnapshots(client, positions, metadata);
   return {
     positions,
     incomplete:
@@ -229,6 +250,134 @@ export async function discoverV3Positions(client: PositionReader, owner: Address
       details.some((d) => d.status === "failure") ||
       pools.some((p) => p.status === "failure"),
   };
+}
+
+/**
+ * Pin position accounting, tick boundaries and pool growth to one block. Discovery can still
+ * succeed when valuation is unavailable; an unreadable value must never be displayed as zero.
+ */
+async function attachPositionSnapshots(
+  client: PositionReader,
+  positions: V3Position[],
+  metadata: Map<string, { symbol: string; name: string; decimals: number }>
+) {
+  if (!positions.length) return;
+  let blockNumber: bigint;
+  try {
+    if (!client.getBlockNumber) throw new Error("Block lookup unavailable");
+    blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+  } catch {
+    positions.forEach((position) => {
+      position.snapshotError =
+        "Could not verify a recent block. Refresh to check amounts and range.";
+    });
+    return;
+  }
+  const eligible = positions.filter((position) => {
+    if (
+      position.pool === zeroAddress ||
+      !metadata.has(position.token0.toLowerCase()) ||
+      !metadata.has(position.token1.toLowerCase())
+    ) {
+      position.snapshotError =
+        "Pool or token metadata unavailable. Amounts and range are unverified.";
+      return false;
+    }
+    return true;
+  });
+  if (!eligible.length) return;
+  let results: MulticallResult[];
+  try {
+    results = await client.multicall({
+      blockNumber,
+      allowFailure: true,
+      batchSize: MULTICALL_BYTES,
+      contracts: eligible.flatMap((position) => [
+        { address: NPM, abi: npmAbi, functionName: "positions", args: [BigInt(position.tokenId)] },
+        { address: position.pool, abi: poolValueAbi, functionName: "slot0" },
+        { address: position.pool, abi: poolValueAbi, functionName: "feeGrowthGlobal0X128" },
+        { address: position.pool, abi: poolValueAbi, functionName: "feeGrowthGlobal1X128" },
+        {
+          address: position.pool,
+          abi: poolValueAbi,
+          functionName: "ticks",
+          args: [position.tickLower],
+        },
+        {
+          address: position.pool,
+          abi: poolValueAbi,
+          functionName: "ticks",
+          args: [position.tickUpper],
+        },
+      ]),
+    } as never);
+  } catch {
+    eligible.forEach((position) => {
+      position.snapshotError = "Pool state could not be read at a consistent block. Try Refresh.";
+    });
+    return;
+  }
+  const observedAt = Date.now();
+  eligible.forEach((position, index) => {
+    try {
+      const reads = results.slice(index * 6, index * 6 + 6);
+      if (reads.length !== 6 || reads.some((result) => result.status !== "success")) {
+        throw new Error("Incomplete pool state");
+      }
+      const row = reads[0]!.result as readonly [
+        bigint,
+        Address,
+        Address,
+        Address,
+        number,
+        number,
+        number,
+        bigint,
+        bigint,
+        bigint,
+        bigint,
+        bigint,
+      ];
+      const [price, tick] = reads[1]!.result as readonly [bigint, number];
+      const lower = reads[4]!.result as readonly [bigint, bigint, bigint, bigint];
+      const upper = reads[5]!.result as readonly [bigint, bigint, bigint, bigint];
+      if (
+        row.length < 12 ||
+        price <= 0n ||
+        !Number.isInteger(tick) ||
+        !sameAddress(row[2], position.token0) ||
+        !sameAddress(row[3], position.token1) ||
+        row[5] !== position.tickLower ||
+        row[6] !== position.tickUpper
+      )
+        throw new Error("Position changed while reading");
+      const { amount0, amount1 } = positionPrincipal(row[7], price, row[5], row[6]);
+      const fee = (side: 0 | 1) =>
+        positionUncollected({
+          liquidity: row[7],
+          tick,
+          tickLower: row[5],
+          tickUpper: row[6],
+          global: reads[2 + side]!.result as bigint,
+          outsideLower: lower[2 + side]!,
+          outsideUpper: upper[2 + side]!,
+          insideLast: row[8 + side] as bigint,
+          owed: row[10 + side] as bigint,
+        });
+      position.liquidity = row[7].toString();
+      position.snapshot = {
+        blockNumber: blockNumber.toString(),
+        amount0: amount0.toString(),
+        amount1: amount1.toString(),
+        fees0: fee(0).toString(),
+        fees1: fee(1).toString(),
+        tick,
+        observedAt,
+      };
+    } catch {
+      position.snapshotError = "Some position values could not be verified. Try Refresh.";
+    }
+  });
 }
 
 const QUOTE_TOKENS = [WETH_ADDRESS, USDC_ADDRESS] as readonly string[];
@@ -254,11 +403,13 @@ const SOURCE_LABEL: Record<StakingSource["kind"], string> = {
 };
 
 /** Everything this app can stake into: protocol contracts plus the wallet's own launches. */
-export function knownStakingSources(launches: Array<{
-  stakingAddress?: Address | undefined;
-  vaultAddress?: Address | undefined;
-  compoundVaultAddress?: Address | undefined;
-}>): StakingSource[] {
+export function knownStakingSources(
+  launches: Array<{
+    stakingAddress?: Address | undefined;
+    vaultAddress?: Address | undefined;
+    compoundVaultAddress?: Address | undefined;
+  }>
+): StakingSource[] {
   const base = CONTRACTS[8453]!;
   const sources: StakingSource[] = [
     { address: base.FeeDiscountStaking, kind: "staking" },
@@ -321,10 +472,7 @@ async function activeStakes(client: PositionReader, owner: Address, sources: Sta
 
 async function describeTokens(client: PositionReader, addresses: Address[]) {
   const configured = new Map<string, { symbol: string; name: string; decimals: number }>(
-    BASE_MAINNET_TOKENS.filter((t) => t.kind === "erc20").map((t) => [
-      t.address.toLowerCase(),
-      t,
-    ])
+    BASE_MAINNET_TOKENS.filter((t) => t.kind === "erc20").map((t) => [t.address.toLowerCase(), t])
   );
   const unknown = addresses.filter((a) => !configured.has(a.toLowerCase()));
   const results = await read(

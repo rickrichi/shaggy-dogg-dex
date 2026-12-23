@@ -1,10 +1,10 @@
 // src/components/liquidity/V3LiquidityManager.tsx
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { Coins, ExternalLink, Layers, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { zeroAddress } from "viem";
+import { formatUnits, zeroAddress } from "viem";
 import { base } from "viem/chains";
 import { useAccount, usePublicClient, useWalletClient } from "wagmi";
 
@@ -15,7 +15,9 @@ import { useStakedPortfolio } from "@/hooks/useStakedPortfolio";
 import {
   NONFUNGIBLE_POSITION_MANAGER_ABI,
   NONFUNGIBLE_POSITION_MANAGER_BASE,
+  V3_FEE_TIERS,
 } from "@/lib/amm/uniswap-v3";
+import { formatTokenAmount } from "@/lib/token-amount";
 
 import type { PositionCustody, V3Position } from "@/lib/staked-positions";
 
@@ -25,31 +27,51 @@ const CUSTODY_LABEL: Record<PositionCustody, string> = {
   timelock: "Timelocked",
 };
 
-function formatLiquidityUnits(raw: string): string {
-  try {
-    const n = BigInt(raw);
-    if (n >= 1_000_000_000_000_000_000n) {
-      return `${(Number(n / 1_000_000_000_000_000n) / 1000).toLocaleString(undefined, {
-        maximumFractionDigits: 2,
-      })}e18`;
-    }
-    if (n >= 1_000_000n) {
-      return n.toLocaleString();
-    }
-    return raw;
-  } catch {
-    return raw;
-  }
+const SNAPSHOT_FRESH_MS = 60_000;
+
+function PositionAmount({
+  raw,
+  decimals,
+  symbol,
+}: {
+  raw: string;
+  decimals: number;
+  symbol: string;
+}) {
+  const amount = BigInt(raw);
+  const exact = `${formatUnits(amount, decimals)} ${symbol}`;
+  return (
+    <span
+      title={exact}
+      tabIndex={0}
+      className="break-all font-mono text-sm font-semibold text-slate-900"
+    >
+      {formatTokenAmount(amount, decimals)} {symbol}
+    </span>
+  );
 }
 
-export function V3LiquidityManager() {
+export function V3LiquidityManager({
+  selectedPositionId,
+}: { selectedPositionId?: string | null } = {}) {
   const { address: userAddress, isConnected, chainId } = useAccount();
   const publicClient = usePublicClient({ chainId: base.id });
   const { data: walletClient } = useWalletClient();
   const portfolio = useStakedPortfolio(userAddress);
   const [busyTokenId, setBusyTokenId] = useState<string | null>(null);
 
-  const positions = portfolio.data?.positions ?? [];
+  const positions = isConnected && userAddress ? (portfolio.data?.positions ?? []) : [];
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!selectedPositionId || !positions.some((p) => p.tokenId === selectedPositionId)) return;
+    const target = document.getElementById(`v3-position-${selectedPositionId}`);
+    target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    target?.focus({ preventScroll: true });
+  }, [selectedPositionId, positions]);
   const loading = portfolio.isFetching;
 
   const handleCollect = async (pos: V3Position) => {
@@ -149,29 +171,79 @@ export function V3LiquidityManager() {
               </p>
             ) : portfolio.isPending || portfolio.isFetching ? (
               <p className="mt-2 text-sm font-semibold text-gray-700">Finding your positions…</p>
+            ) : portfolio.data?.incomplete ? (
+              <p className="mt-2 text-sm font-semibold text-amber-900">
+                Position discovery is incomplete. Refresh to retry.
+              </p>
             ) : (
               <>
                 <p className="mt-2 text-sm font-semibold text-gray-700">
                   No Uniswap V3 Positions Found
                 </p>
                 <p className="text-xs text-gray-500">
-                  Use the Migration &amp; Supply Assistant to mint a Base V3 position.
+                  <Link
+                    to="/liquidity?version=add"
+                    className="font-semibold text-indigo-700 underline"
+                  >
+                    Add liquidity
+                  </Link>{" "}
+                  to create a Base V3 position.
                 </p>
               </>
             )}
           </div>
         ) : (
           <div className="space-y-3">
+            {selectedPositionId &&
+              !positions.some((p) => p.tokenId === selectedPositionId) &&
+              !loading && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+                >
+                  Position #{selectedPositionId} was not found in this wallet's current list.
+                  Refresh to retry, or check its explorer record.
+                </p>
+              )}
             {positions.map((p) => {
-              const isFullRange = p.tickLower <= -887000 && p.tickUpper >= 887000;
+              const spacing = V3_FEE_TIERS.find((tier) => tier.fee === p.fee)?.tickSpacing;
+              const maxUsableTick = spacing ? Math.floor(887272 / spacing) * spacing : null;
+              const isFullRange =
+                maxUsableTick !== null &&
+                p.tickLower === -maxUsableTick &&
+                p.tickUpper === maxUsableTick;
               const isZeroLiq = p.liquidity === "0";
+              const snapshot = p.snapshot;
+              const age = snapshot ? now - snapshot.observedAt : Infinity;
+              const fresh = Boolean(
+                snapshot &&
+                  !p.snapshotError &&
+                  age >= -5_000 &&
+                  age < SNAPSHOT_FRESH_MS &&
+                  !portfolio.isError
+              );
+              const inRange = Boolean(
+                snapshot && snapshot.tick >= p.tickLower && snapshot.tick < p.tickUpper
+              );
+              const rangeLabel = isZeroLiq
+                ? "No liquidity"
+                : !snapshot
+                  ? "Range unavailable"
+                  : !fresh
+                    ? "Range needs refresh"
+                    : inRange
+                      ? "In range"
+                      : "Out of range";
               const isMrwdPair =
                 p.token0Symbol.toUpperCase() === "MRWD" || p.token1Symbol.toUpperCase() === "MRWD";
               const hasPool = Boolean(p.pool && p.pool !== zeroAddress);
               return (
-                <div
+                <article
                   key={p.tokenId}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50/30 to-white p-4 sm:flex-row sm:items-center"
+                  id={`v3-position-${p.tokenId}`}
+                  tabIndex={-1}
+                  aria-label={`${p.token0Symbol} / ${p.token1Symbol} position #${p.tokenId}`}
+                  className={`space-y-4 rounded-xl border bg-white p-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${selectedPositionId === p.tokenId ? "border-indigo-400 ring-2 ring-indigo-200" : "border-indigo-100"}`}
                 >
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -196,19 +268,99 @@ export function V3LiquidityManager() {
                       <Badge className="border-slate-200 bg-slate-50 text-[10px] text-slate-700">
                         {CUSTODY_LABEL[p.custody]}
                       </Badge>
-                      {!isZeroLiq && isFullRange && (
-                        <Badge className="border-emerald-200 bg-emerald-50 text-[10px] text-emerald-700">
-                          Active Range
-                        </Badge>
-                      )}
+                      <Badge
+                        className={`text-[10px] ${fresh && inRange && !isZeroLiq ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}
+                      >
+                        {rangeLabel}
+                      </Badge>
                     </div>
                     <p className="mt-1 text-xs font-semibold text-gray-700">
                       {p.token0Symbol} / {p.token1Symbol}
                     </p>
-                    <p className="text-xs text-gray-600" title={`Raw liquidity: ${p.liquidity}`}>
-                      Liquidity units:{" "}
-                      <span className="font-mono">{formatLiquidityUnits(p.liquidity)}</span>
-                    </p>
+                    {snapshot ? (
+                      <>
+                        <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+                          <div className="rounded-lg bg-indigo-50/60 p-3">
+                            <dt className="mb-1 text-xs font-medium text-slate-600">
+                              Underlying tokens
+                            </dt>
+                            <dd className="flex flex-col gap-1">
+                              <PositionAmount
+                                raw={snapshot.amount0}
+                                decimals={p.token0Decimals}
+                                symbol={p.token0Symbol}
+                              />
+                              <PositionAmount
+                                raw={snapshot.amount1}
+                                decimals={p.token1Decimals}
+                                symbol={p.token1Symbol}
+                              />
+                            </dd>
+                          </div>
+                          <div className="rounded-lg border border-slate-100 p-3">
+                            <dt className="mb-1 text-xs font-medium text-slate-600">Uncollected</dt>
+                            <dd className="flex flex-col gap-1">
+                              <PositionAmount
+                                raw={snapshot.fees0}
+                                decimals={p.token0Decimals}
+                                symbol={p.token0Symbol}
+                              />
+                              <PositionAmount
+                                raw={snapshot.fees1}
+                                decimals={p.token1Decimals}
+                                symbol={p.token1Symbol}
+                              />
+                            </dd>
+                          </div>
+                        </dl>
+                        <p className="mt-2 text-xs text-slate-600">
+                          Uncollected includes fees and any withdrawn principal awaiting collection.
+                        </p>
+                        <p
+                          className={`mt-1 text-xs ${fresh ? "text-slate-600" : "font-semibold text-amber-900"}`}
+                        >
+                          {fresh ? "Read" : "Last read"}{" "}
+                          {new Date(snapshot.observedAt).toLocaleTimeString()}
+                          {snapshot.blockNumber ? ` · Base block ${snapshot.blockNumber}` : ""}
+                          {!fresh && " · Refresh to verify current amounts and range"}
+                        </p>
+                      </>
+                    ) : (
+                      <p
+                        className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+                        title={p.snapshotError}
+                      >
+                        Token amounts, uncollected balances and range are unavailable. Refresh to
+                        retry.
+                      </p>
+                    )}
+                    <details className="mt-3 text-xs text-slate-600">
+                      <summary className="cursor-pointer font-medium text-indigo-700">
+                        Technical details
+                      </summary>
+                      <dl className="mt-2 space-y-1 break-all font-mono">
+                        <div>
+                          <dt className="inline">Raw liquidity units: </dt>
+                          <dd className="inline">{p.liquidity}</dd>
+                        </div>
+                        <div>
+                          <dt className="inline">Tick bounds: </dt>
+                          <dd className="inline">
+                            [{p.tickLower}, {p.tickUpper})
+                          </dd>
+                        </div>
+                        {snapshot && (
+                          <div>
+                            <dt className="inline">Pool tick at read: </dt>
+                            <dd className="inline">{snapshot.tick}</dd>
+                          </div>
+                        )}
+                        <div>
+                          <dt className="inline">Pool: </dt>
+                          <dd className="inline">{hasPool ? p.pool : "Unavailable"}</dd>
+                        </div>
+                      </dl>
+                    </details>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -262,7 +414,7 @@ export function V3LiquidityManager() {
                       BaseScan <ExternalLink className="ml-1 size-3" />
                     </a>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
