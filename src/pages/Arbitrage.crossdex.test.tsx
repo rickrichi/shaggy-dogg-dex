@@ -1,6 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { decodeFunctionData, parseEther } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +12,7 @@ import Arbitrage from "./Arbitrage";
 import type { AtomicSpreadLoan } from "@/lib/amm/flash-routes";
 
 const liveAtomicSpread = vi.fn<() => Promise<AtomicSpreadLoan | null>>();
+const liveSizedSpread = vi.fn<(...args: unknown[]) => Promise<AtomicSpreadLoan | null>>();
 const canonicalBlock = vi.hoisted(() => vi.fn());
 const wallet = vi.hoisted(() => ({ connected: false, write: vi.fn(), simulate: vi.fn() }));
 
@@ -71,6 +72,9 @@ vi.mock("@/lib/amm/bot-market-snapshot", async (original) => ({
   ...(await original<typeof import("@/lib/amm/bot-market-snapshot")>()),
   fetchLiveBotQuotes: async () => null,
 }));
+vi.mock("@/lib/amm/spread-sizing", () => ({
+  liveSizedSpread: (...args: unknown[]) => liveSizedSpread(...args),
+}));
 vi.mock("@/lib/amm/flash-routes", async (original) => ({
   ...(await original<typeof import("@/lib/amm/flash-routes")>()),
   liveAtomicSpread: () => liveAtomicSpread(),
@@ -104,6 +108,9 @@ function showTab(tab: string) {
 beforeEach(() => {
   window.scrollTo = vi.fn();
   liveAtomicSpread.mockReset();
+  // The Auto-Pilot's sized scan finds whatever each test's spread quote is.
+  liveSizedSpread.mockReset();
+  liveSizedSpread.mockImplementation(() => liveAtomicSpread());
   legs.quote.mockReset();
   legs.fee.mockReset();
   // Live pool fees: Uniswap 0.05% on the sell side, Aerodrome CL 0.0177% on the buy side.
@@ -464,4 +471,23 @@ it("does not request a wallet signature if paused during final execution simulat
   });
   expect(wallet.write).not.toHaveBeenCalled();
   expect(screen.getByText(/stopped or settings changed before wallet signing/)).toBeInTheDocument();
+});
+
+it("scans Cross-DEX up to its own saved maximum and restores the settings on the next visit", async () => {
+  liveAtomicSpread.mockResolvedValue(null);
+  localStorage.setItem("shaggy_dogg_arbitrage:cross-dex-maximum", "40");
+  localStorage.setItem("shaggy_dogg_arbitrage:min-profit", "1000");
+  localStorage.setItem("shaggy_dogg_arbitrage:strategy-flash-loan", "false");
+  showTab("autopilot");
+  expect(screen.getByLabelText("Cross-DEX maximum borrow (WETH)")).toHaveValue(40);
+  expect(screen.getByLabelText("Min Net Profit Target (USD)")).toHaveValue(1000);
+  expect(document.getElementById("stratFlash")).toHaveAttribute("aria-checked", "false");
+  await waitFor(() => expect(liveSizedSpread).toHaveBeenCalled());
+  expect(liveSizedSpread.mock.calls[0]?.[3]).toBe(parseEther("40"));
+
+  // Auto-Submit is never remembered.
+  fireEvent.click(document.getElementById("autoSubmit")!);
+  cleanup();
+  showTab("autopilot");
+  expect(document.getElementById("autoSubmit")).toHaveAttribute("aria-checked", "false");
 });

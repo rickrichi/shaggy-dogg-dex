@@ -102,6 +102,7 @@ import {
   TRIANGULAR_CANDIDATES,
 } from "@/config/triangular-candidates";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
+import { isSavedAmount, isSavedFlag, useSavedSetting } from "@/hooks/useSavedSetting";
 import {
   AiArbitrageBotEngine,
   type ArbitrageSessionStats,
@@ -160,6 +161,7 @@ import {
 } from "@/lib/amm/profitability-forensics";
 import { ShaggyDoggQuantAiEngine } from "@/lib/amm/quant-ai-engine";
 import { screenSpotMatrix } from "@/lib/amm/spot-matrix-screen";
+import { liveSizedSpread } from "@/lib/amm/spread-sizing";
 import { CHAINLINK_FEEDS, checkTrade, gasProblem, type PriceFeeds } from "@/lib/amm/trade-guards";
 import {
   loadTriangularSnapshot,
@@ -432,6 +434,13 @@ const AERO_CL = {
   router: AERO_CL_SWAP_ROUTER,
   tickSpacings: AERO_CL_TICK_SPACINGS,
 };
+
+/** Where a setting on this page is kept in the browser. */
+const savedKey = (name: string) => `shaggy_dogg_arbitrage:${name}`;
+const isTriangularFunding = (value: unknown): value is TriangularFunding =>
+  value === "FLASH" || value === "WALLET";
+const isFlashAssetChoice = (value: unknown): value is string =>
+  value === "USDC" || value === "WETH" || value === "DAI";
 
 /** A flash-funded triangle the Auto-Pilot found: its middle asset and the most it may borrow. */
 interface TriangleLoan {
@@ -714,6 +723,7 @@ export default function Arbitrage() {
   }, [activeArbitrageTab, selectedMatrixSymbol]);
 
   // ── Auto-Dispatch Locks & Terminal Logs State (Hoisted for Execution Safety) ─
+  // Never saved: sending trades to the wallet is a fresh choice on every visit.
   const [autoSubmitTrades, setAutoSubmitTrades] = useState<boolean>(false);
   const isAutoDispatchingRef = useRef<boolean>(false);
   const lastDispatchTimeRef = useRef<number>(0);
@@ -772,7 +782,11 @@ export default function Arbitrage() {
 
   // ──────────────────────────────────────────────────────────────────────────
   // Minimum profit (USD) every route must clear after pool fees, Aave's fee and gas.
-  const [minNetProfitTarget, setMinNetProfitTarget] = useState<number>(5.0);
+  const [minNetProfitTarget, setMinNetProfitTarget] = useSavedSetting(
+    savedKey("min-profit"),
+    5.0,
+    isSavedAmount
+  );
 
   // ──────────────────────────────────────────────────────────────────────────
   // TAB 1: Triangular Arbitrage State & Execution
@@ -1458,8 +1472,16 @@ export default function Arbitrage() {
   // ──────────────────────────────────────────────────────────────────────────
   // TAB 3: Aave Flash Loan Arbitrage State & Live Execution
   // ──────────────────────────────────────────────────────────────────────────
-  const [flashBorrowAsset, setFlashBorrowAsset] = useState<string>("USDC");
-  const [flashBorrowAmount, setFlashBorrowAmount] = useState<number>(25_000);
+  const [flashBorrowAsset, setFlashBorrowAsset] = useSavedSetting<string>(
+    savedKey("flash-asset"),
+    "USDC",
+    isFlashAssetChoice
+  );
+  const [flashBorrowAmount, setFlashBorrowAmount] = useSavedSetting(
+    savedKey("flash-maximum"),
+    25_000,
+    isSavedAmount
+  );
   const [flashVipTier, setFlashVipTier] = useState<number>(3);
   const [customBorrowerAddress, setCustomBorrowerAddress] = useState<string>(() => {
     const stored = localStorage.getItem(DEFAULT_ATOMIC_ROUTER_KEY);
@@ -1966,17 +1988,54 @@ export default function Arbitrage() {
       window.location.pathname.includes("autopilot") || window.location.search.includes("autopilot")
     );
   });
-  const [maxSlippageCap, setMaxSlippageCap] = useState<number>(0.2); // 0.2%
-  const [maxGasCeiling, setMaxGasCeiling] = useState<number>(0.01); // 0.01 Gwei
+  const [maxSlippageCap, setMaxSlippageCap] = useSavedSetting(
+    savedKey("max-slippage"),
+    0.2,
+    isSavedAmount
+  ); // 0.2%
+  const [maxGasCeiling, setMaxGasCeiling] = useSavedSetting(
+    savedKey("max-gas"),
+    0.01,
+    isSavedAmount
+  ); // 0.01 Gwei
 
   // Strategy selections
-  const [strategyTriangular, setStrategyTriangular] = useState<boolean>(true);
+  const [strategyTriangular, setStrategyTriangular] = useSavedSetting<boolean>(
+    savedKey("strategy-triangular"),
+    true,
+    isSavedFlag
+  );
   // The triangular scan borrows its WETH from Aave by default; "WALLET" sizes it from native ETH.
-  const [triFunding, setTriFunding] = useState<TriangularFunding>("FLASH");
-  const [triMaxBorrowWeth, setTriMaxBorrowWeth] = useState<number>(256);
-  const [strategyCrossDex, setStrategyCrossDex] = useState<boolean>(true);
-  const [strategyFlashLoan, setStrategyFlashLoan] = useState<boolean>(true);
-  const [strategy100PairMatrix, setStrategy100PairMatrix] = useState<boolean>(true);
+  const [triFunding, setTriFunding] = useSavedSetting<TriangularFunding>(
+    savedKey("triangular-funding"),
+    "FLASH",
+    isTriangularFunding
+  );
+  const [triMaxBorrowWeth, setTriMaxBorrowWeth] = useSavedSetting(
+    savedKey("triangular-maximum"),
+    256,
+    isSavedAmount
+  );
+  const [strategyCrossDex, setStrategyCrossDex] = useSavedSetting<boolean>(
+    savedKey("strategy-cross-dex"),
+    true,
+    isSavedFlag
+  );
+  const [crossMaxBorrowWeth, setCrossMaxBorrowWeth] = useSavedSetting(
+    savedKey("cross-dex-maximum"),
+    256,
+    isSavedAmount
+  );
+  const [strategyFlashLoan, setStrategyFlashLoan] = useSavedSetting<boolean>(
+    savedKey("strategy-flash-loan"),
+    true,
+    isSavedFlag
+  );
+  const [strategy100PairMatrix, setStrategy100PairMatrix] = useSavedSetting<boolean>(
+    savedKey("strategy-matrix"),
+    true,
+    isSavedFlag
+  );
   // Sleep Mode: paper alerts for qualified spot-matrix spreads. It never places an order.
   const [isSleepMode, setIsSleepMode] = useState<boolean>(false);
 
@@ -2205,6 +2264,7 @@ export default function Arbitrage() {
     cefiStream,
     triFunding,
     triMaxBorrowWeth,
+    crossMaxBorrowWeth,
     triInitialWeth,
     flashBorrowAmount,
     flashBorrowAsset,
@@ -2237,6 +2297,7 @@ export default function Arbitrage() {
       cefiStream,
       triFunding,
       triMaxBorrowWeth,
+      crossMaxBorrowWeth,
       triInitialWeth,
       flashBorrowAmount,
       flashBorrowAsset,
@@ -2445,13 +2506,13 @@ export default function Arbitrage() {
               .catch(() => null)
           : null,
         params.strategyCrossDex &&
-        Number.isFinite(params.triInitialWeth) &&
-        params.triInitialWeth > 0
-          ? liveAtomicSpread(
+        Number.isFinite(params.crossMaxBorrowWeth) &&
+        params.crossMaxBorrowWeth > 0
+          ? liveSizedSpread(
               context.client,
               BOT_QUOTE_VENUES,
               BASE_AAVE_POOL,
-              parseEther(params.triInitialWeth.toString())
+              parseEther(params.crossMaxBorrowWeth.toString())
             ).catch(() => null)
           : null,
         params.strategyFlashLoan &&
@@ -3447,6 +3508,26 @@ export default function Arbitrage() {
                           onCheckedChange={setStrategyCrossDex}
                         />
                       </div>
+                      {strategyCrossDex && (
+                        <div className="space-y-1 border-l-2 border-purple-200 pl-3">
+                          <Label htmlFor="crossMaxBorrow" className="text-[11px] text-slate-700">
+                            Cross-DEX maximum borrow (WETH)
+                          </Label>
+                          <Input
+                            id="crossMaxBorrow"
+                            type="number"
+                            min={0}
+                            step="1"
+                            value={Number.isFinite(crossMaxBorrowWeth) ? crossMaxBorrowWeth : ""}
+                            onChange={(e) => setCrossMaxBorrowWeth(parseFloat(e.target.value))}
+                            className="h-9 bg-white font-mono text-xs"
+                          />
+                          <p className="text-[10px] text-slate-500">
+                            Finds the most profitable flash loan up to this amount. Your wallet pays
+                            only gas.
+                          </p>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between">
                         <Label
                           htmlFor="stratFlash"

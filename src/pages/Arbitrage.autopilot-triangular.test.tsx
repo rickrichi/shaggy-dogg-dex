@@ -71,6 +71,9 @@ vi.mock("@/lib/amm/flash-preview", async (original) => ({
   liveSizedFlash: async (...args: unknown[]) =>
     args[5] ? fixture.triangle(...args) : { kind: "held", reason: "not under test" },
 }));
+vi.mock("@/lib/amm/spread-sizing", () => ({
+  liveSizedSpread: async () => null,
+}));
 vi.mock("@/lib/amm/flash-routes", async (original) => ({
   ...(await original<typeof import("@/lib/amm/flash-routes")>()),
   liveAtomicSpread: async () => null,
