@@ -6,7 +6,15 @@
 // The router repays Aave and reverts unless it ends with principal + premium + minNetProfit, so a
 // route either completes with that profit or nothing happens.
 
-import { type Abi, type Address, encodeFunctionData, type Hex, type PublicClient } from "viem";
+import {
+  type Abi,
+  type Address,
+  encodeFunctionData,
+  erc20Abi,
+  type Hex,
+  parseAbi,
+  type PublicClient,
+} from "viem";
 
 import {
   AERODROME_CL_QUOTER_ABI,
@@ -126,6 +134,26 @@ export async function readAavePremiumBps(
       functionName: "FLASHLOAN_PREMIUM_TOTAL",
     })
   );
+}
+
+/** What Aave can lend of `asset`: the token balance its reserve holds. */
+export async function readAaveAvailable(
+  client: Pick<PublicClient, "readContract">,
+  pool: Address,
+  asset: Address
+): Promise<bigint> {
+  const aToken = await client.readContract({
+    address: pool,
+    abi: parseAbi(["function getReserveAToken(address asset) view returns (address)"]),
+    functionName: "getReserveAToken",
+    args: [asset],
+  });
+  return client.readContract({
+    address: asset,
+    abi: erc20Abi,
+    functionName: "balanceOf",
+    args: [aToken],
+  });
 }
 
 export const flashPremium = (amount: bigint, premiumBps: number) =>

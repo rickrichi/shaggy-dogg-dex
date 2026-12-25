@@ -92,6 +92,16 @@ describe("flash loan route search", () => {
     r.rows.slice(1).forEach((row, i) => expect(row.edge <= r.rows[i]!.edge).toBe(true));
   });
 
+  it("quotes only three-hop cycles at the sizes given", async () => {
+    const r = await searchFlashCycles(modelClient() as never, venues, "WETH", 2n * E, 5, {
+      sizes: [E, E / 5n],
+      trianglesOnly: true,
+    });
+    expect(r.sizes).toEqual([E, E / 5n]);
+    expect(r.routesScreened).toBe(2 * 4 * 2);
+    expect(r.rows.every((row) => row.hops.length === 3)).toBe(true);
+  });
+
   it("borrows WETH: finds the reverse direction WETH -> D -> USDC -> WETH", async () => {
     const r = await searchFlashCycles(modelClient() as never, venues, "WETH", 2n * E, 5);
     expect(r.rows[0]!.tokens).toEqual([W, D, U, W]);

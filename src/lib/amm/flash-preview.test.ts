@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { liveFlashPreview, routeLabel } from "./flash-preview";
+import { flashBorrowSizes, liveFlashPreview, liveSizedFlash, routeLabel } from "./flash-preview";
 
 import type { Address } from "viem";
 import type { FlashSearch, FlashSearchRow } from "./flash-search";
@@ -10,16 +10,21 @@ const mocks = vi.hoisted(() => ({
   rpcUnavailable: 0,
   premiumBps: 5,
   calls: [] as unknown[][],
+  available: 0n,
+  rowsFor: null as null | ((sizes: readonly bigint[]) => FlashSearchRow[]),
 }));
 
 vi.mock("./flash-routes", async (importActual) => ({
   ...(await importActual<typeof import("./flash-routes")>()),
   readAavePremiumBps: () => Promise.resolve(mocks.premiumBps),
+  readAaveAvailable: () => Promise.resolve(mocks.available),
 }));
 vi.mock("./flash-search", async (importActual) => ({
   ...(await importActual<typeof import("./flash-search")>()),
   searchFlashCycles: (...args: unknown[]): Promise<FlashSearch> => {
     mocks.calls.push(args);
+    const sizes = (args[5] as { sizes?: readonly bigint[] } | undefined)?.sizes;
+    const rows = mocks.rowsFor && sizes ? mocks.rowsFor(sizes) : mocks.rows;
     return Promise.resolve({
       asset: args[2] as "USDC" | "WETH",
       requestedPrincipal: args[3] as bigint,
@@ -28,11 +33,11 @@ vi.mock("./flash-search", async (importActual) => ({
       candidates: 1,
       pairs: 3,
       routesScreened: 8,
-      fullPathsVerified: mocks.rows.length,
+      fullPathsVerified: rows.length,
       quoteCalls: 1,
       rpcRetries: 0,
       rpcUnavailable: mocks.rpcUnavailable,
-      rows: mocks.rows,
+      rows,
     });
   },
 }));
@@ -130,6 +135,83 @@ describe("liveFlashPreview", () => {
       kind: "held",
       reason: expect.stringMatching(/RPC errors left 7 quotes unavailable/),
     });
+  });
+});
+
+describe("liveSizedFlash", () => {
+  const E = 10n ** 18n;
+  // A route whose profit peaks at `peak` WETH and falls away on both sides.
+  const peaked = (peak: bigint, height: bigint) => (sizes: readonly bigint[]) =>
+    sizes
+      .map((size) => {
+        const base = row(size, 0n);
+        const off = size > peak ? size - peak : peak - size;
+        const edge = height - off / 100n;
+        return { ...base, edge, amountOut: base.owed + edge };
+      })
+      .sort((a, b) => (a.edge > b.edge ? -1 : 1));
+  const sizesOf = (call: number) => (mocks.calls[call]![5] as { sizes: bigint[] }).sizes;
+
+  beforeEach(() => {
+    mocks.calls = [];
+    mocks.rows = [];
+    mocks.rpcUnavailable = 0;
+    mocks.available = 18_000n * E;
+    mocks.rowsFor = null;
+  });
+
+  it("probes every route at 1/256 of the maximum and goes no further when none pays", async () => {
+    mocks.rowsFor = peaked(4n * E, -E);
+    const p = await liveSizedFlash(client, venues, POOL, "WETH", 256n * E, true);
+    expect(mocks.calls).toHaveLength(1);
+    expect(mocks.calls[0]!.slice(2)).toEqual([
+      "WETH",
+      256n * E,
+      5,
+      { sizes: [E], trianglesOnly: true },
+    ]);
+    expect(p).toMatchObject({ kind: "route", principal: E });
+  });
+
+  it("moves the borrow to where a paying route's profit peaks", async () => {
+    mocks.rowsFor = peaked(48n * E, 2n * E);
+    const p = await liveSizedFlash(client, venues, POOL, "WETH", 256n * E, true);
+    expect(sizesOf(1)).toEqual([256n * E, 64n * E, 16n * E, 4n * E]);
+    expect(sizesOf(2)).toEqual([128n * E, 32n * E]);
+    expect(sizesOf(3)).toEqual([96n * E, 48n * E]);
+    expect(p).toMatchObject({ kind: "route", principal: 48n * E, edge: 2n * E });
+  });
+
+  it("never borrows more than Aave holds or the maximum entered", async () => {
+    mocks.rowsFor = peaked(1_000n * E, 20n * E);
+    mocks.available = 100n * E;
+    const p = await liveSizedFlash(client, venues, POOL, "WETH", 256n * E, true);
+    expect(mocks.calls.flatMap((_, i) => sizesOf(i)).every((s) => s <= 100n * E)).toBe(true);
+    expect(p).toMatchObject({ principal: 100n * E });
+  });
+
+  it("holds when there is nothing to borrow or no route verifies", async () => {
+    expect((await liveSizedFlash(client, venues, POOL, "WETH", 0n, true)).kind).toBe("held");
+    mocks.available = 0n;
+    expect((await liveSizedFlash(client, venues, POOL, "WETH", E, true)).kind).toBe("held");
+    expect(mocks.calls).toHaveLength(0);
+    mocks.available = E;
+    expect((await liveSizedFlash(client, venues, POOL, "WETH", E, true)).kind).toBe("held");
+  });
+
+  it("also searches round trips for the Aave strategy", async () => {
+    mocks.rowsFor = peaked(4n * E, -E);
+    await liveSizedFlash(client, venues, POOL, "USDC", 25_600_000_000n);
+    expect(mocks.calls[0]!.slice(2)).toEqual([
+      "USDC",
+      25_600_000_000n,
+      5,
+      { sizes: [100_000_000n], trianglesOnly: false },
+    ]);
+  });
+
+  it("drops zero and duplicate sizes", () => {
+    expect(flashBorrowSizes(3n)).toEqual([3n]);
   });
 });
 

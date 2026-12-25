@@ -59,13 +59,21 @@ export function flashSearchSizes(principal: bigint): bigint[] {
   ];
 }
 
+export interface FlashSearchOptions {
+  /** Exact borrow sizes to quote instead of the requested principal and 1/2, 1/4 and 1/8 of it. */
+  readonly sizes?: readonly bigint[];
+  /** Skip two-hop round trips and quote only three-hop cycles. */
+  readonly trianglesOnly?: boolean;
+}
+
 /** Requires a block-pinned client so every hop and premium belongs to one state. */
 export async function searchFlashCycles(
   client: Pick<PublicClient, "multicall">,
   venues: FlashVenues,
   asset: FlashAsset,
   requestedPrincipal: bigint,
-  premiumBps: number
+  premiumBps: number,
+  options: FlashSearchOptions = {}
 ): Promise<FlashSearch> {
   if (requestedPrincipal <= 0n) throw new Error("A positive borrow amount is required.");
   if (!Number.isInteger(premiumBps) || premiumBps < 0 || premiumBps > 10_000)
@@ -88,9 +96,10 @@ export async function searchFlashCycles(
     candidate: TriangularCandidate;
     direction: FlashDirection;
   }
-  const sizes = flashSearchSizes(requestedPrincipal);
+  const sizes = options.sizes ?? flashSearchSizes(requestedPrincipal);
+  const roundTrips = options.trianglesOnly ? [] : [otherAsset, ...candidates];
   const seeds: Array<CycleSeed<Tag>> = sizes.flatMap((principal) => [
-    ...[otherAsset, ...candidates].map((candidate) => ({
+    ...roundTrips.map((candidate) => ({
       tag: { candidate, direction: "ROUND_TRIP" as const },
       principal,
       tokens: [start, candidate.address, start],

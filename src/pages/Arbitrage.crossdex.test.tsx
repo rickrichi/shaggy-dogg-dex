@@ -15,6 +15,10 @@ const liveAtomicSpread = vi.fn<() => Promise<AtomicSpreadLoan | null>>();
 const canonicalBlock = vi.hoisted(() => vi.fn());
 const wallet = vi.hoisted(() => ({ connected: false, write: vi.fn(), simulate: vi.fn() }));
 
+vi.mock("@/lib/amm/trade-guards", async (original) => ({
+  ...(await original<typeof import("@/lib/amm/trade-guards")>()),
+  checkTrade: async () => ({ hold: null, usdcUsd: 1, balanceWei: 10n ** 18n }),
+}));
 vi.mock("viem", async (original) => {
   const actual = await original<typeof import("viem")>();
   return {

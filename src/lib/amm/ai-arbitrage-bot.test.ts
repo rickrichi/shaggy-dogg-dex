@@ -200,6 +200,16 @@ it("uses the selected reverse-cycle principal and route instead of the maximum c
   expect(result.projectedNetProfitUsd).toBeCloseTo(1.99);
   expect(result.executionPlan?.inputAmount).toBe("0.25 ETH");
   expect(result.summary).toContain("WETH ➔ cbBTC ➔ USDC ➔ WETH");
+
+  // Funded by a flash loan: Aave's fee comes off the profit and the flash router runs the trade.
+  const borrowed = AiArbitrageBotEngine.evaluateMarketOpportunity(config, {
+    ...market,
+    triangularQuote: { ...market.triangularQuote!, premium: parseUnits("0.000125", 18) },
+  });
+  expect(borrowed.projectedNetProfitUsd).toBeCloseTo(1.74);
+  expect(borrowed.breakdown?.flashLoanFeeUsd).toBeCloseTo(0.25);
+  expect(borrowed.executionPlan?.action).toBe("executeGenericArbitrage");
+  expect(borrowed.summary).toContain("(0.25 WETH borrowed)");
 });
 
 it.each([NaN, Infinity, -1])("holds an invalid profit target %s", (minNetProfitUsd) => {

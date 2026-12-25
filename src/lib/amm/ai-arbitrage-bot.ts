@@ -16,6 +16,7 @@ import { ShaggyDoggQuantAiEngine } from "./quant-ai-engine";
 
 // Uniswap V3 SwapRouter02 on Base: the router the live triangular and Uniswap spread handlers use.
 const UNISWAP_V3_SWAP_ROUTER_02 = "0x2626664c2603336E57B271c5C0b26F421741e481";
+const DEFAULT_FLASH_ROUTER = "0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd";
 
 export interface BotConfig {
   readonly minNetProfitUsd: number;
@@ -40,6 +41,8 @@ export interface MarketSnapshot {
     readonly principal: bigint;
     readonly amountOut: bigint;
     readonly route?: string;
+    /** Aave's fee when a flash loan funds the principal; absent when the wallet funds it. */
+    readonly premium?: bigint;
   };
   readonly wethUsdcPrice: number;
   readonly usdcMidRate: number;
@@ -227,7 +230,7 @@ export class AiArbitrageBotEngine {
           returnOnCapitalBps: (netProfitUsd / notionalUsd) * 10000,
         },
         plan: {
-          targetRouter: config.flashRouter ?? "0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd",
+          targetRouter: config.flashRouter ?? DEFAULT_FLASH_ROUTER,
           action: "executeGenericArbitrage",
           inputAsset: asset,
           inputAmount,
@@ -269,7 +272,9 @@ export class AiArbitrageBotEngine {
           ? Number(formatUnits(exact.amountOut - exact.principal, 18))
           : triResult!.grossProfit;
         const grossUsd = grossWeth * valuation;
-        const netUsd = grossUsd - gasUsd;
+        const loanFee = exact?.premium;
+        const loanFeeUsd = loanFee ? Number(formatUnits(loanFee, 18)) * valuation : 0;
+        const netUsd = grossUsd - loanFeeUsd - gasUsd;
         const grossSpreadPct = (grossWeth / principal) * 100;
         const route =
           exact?.route ?? triResult?.pairRoute ?? `WETH->USDC->${market.midSymbol ?? "MID"}->WETH`;
@@ -279,22 +284,31 @@ export class AiArbitrageBotEngine {
           grossSpreadPct,
           gasUsd,
           confidence: netUsd > 0 ? 97.5 : 45.0,
-          summary: `Triangular ${route.replace(/->/g, " ➔ ")} (${principal} WETH)`,
+          summary: `Triangular ${route.replace(/->/g, " ➔ ")} (${principal} WETH${loanFee === undefined ? "" : " borrowed"})`,
           breakdown: {
             grossProfitUsd: grossUsd,
-            flashLoanFeeUsd: 0,
+            flashLoanFeeUsd: loanFeeUsd,
             estimatedGasUsd: gasUsd,
             netProfitUsd: netUsd,
             minProfitFloorUsd: config.minNetProfitUsd,
             returnOnCapitalBps: (netUsd / (principal * valuation)) * 10_000,
           },
-          plan: {
-            targetRouter: UNISWAP_V3_SWAP_ROUTER_02,
-            action: "exactInput",
-            inputAsset: "WETH",
-            inputAmount: `${principal} ETH`,
-            minExpectedOut: `${(terminal * (1 - config.maxSlippageBps / 10_000)).toFixed(5)} WETH`,
-          },
+          plan:
+            loanFee === undefined
+              ? {
+                  targetRouter: UNISWAP_V3_SWAP_ROUTER_02,
+                  action: "exactInput",
+                  inputAsset: "WETH",
+                  inputAmount: `${principal} ETH`,
+                  minExpectedOut: `${(terminal * (1 - config.maxSlippageBps / 10_000)).toFixed(5)} WETH`,
+                }
+              : {
+                  targetRouter: config.flashRouter ?? DEFAULT_FLASH_ROUTER,
+                  action: "executeGenericArbitrage",
+                  inputAsset: "WETH",
+                  inputAmount: `${principal} WETH`,
+                  minExpectedOut: `+$${netUsd.toFixed(2)} USD Net Profit`,
+                },
         });
       } catch {
         // Skip on invalid pricing inputs

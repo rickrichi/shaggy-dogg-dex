@@ -9,11 +9,13 @@ import { AppRouter } from "@/components/AppRouter";
 import { AERODROME_CL_SWAP_ROUTER_ABI, UNISWAP_V3_SWAP_ROUTER_02_ABI } from "@/config/abis";
 import {
   AAVE_V3_POOL_ARBITRUM,
+  AAVE_V3_POOL_ETHEREUM,
   AERO_CL_FACTORY_ARBITRUM,
   AERO_CL_FACTORY_BASE,
   AERO_CL_SWAP_ROUTER,
   ARBITRUM_USDC,
   ARBITRUM_WETH,
+  ETHEREUM_USDC,
 } from "@/config/contracts";
 import { stepInput } from "@/lib/amm/venue-cycles";
 
@@ -34,6 +36,12 @@ const fixture = vi.hoisted(() => ({
   error: vi.fn(),
   chainId: 8453,
   switchChain: vi.fn(),
+  hold: null as string | null,
+  balance: 10n ** 18n,
+}));
+vi.mock("@/lib/amm/trade-guards", async (original) => ({
+  ...(await original<typeof import("@/lib/amm/trade-guards")>()),
+  checkTrade: async () => ({ hold: fixture.hold, usdcUsd: 1, balanceWei: fixture.balance }),
 }));
 vi.mock("viem", async (original) => {
   const actual = await original<typeof import("viem")>();
@@ -173,6 +181,8 @@ function show() {
 }
 
 beforeEach(() => {
+  fixture.hold = null;
+  fixture.balance = 10n ** 18n;
   window.scrollTo = vi.fn();
   fixture.preview.mockReset();
   fixture.preview.mockImplementation(async () => routePreview());
@@ -293,6 +303,27 @@ describe("Flash Loans tab route search", () => {
     );
     // The last step must return at least what Aave is owed.
     expect(second.amountOutMinimum).toBeGreaterThanOrEqual(SELECTED + parseUnits("3.125", 6));
+  });
+
+  it("sends nothing when a safety check fails or the wallet cannot pay the gas", async () => {
+    fixture.hold = "The network's sequencer is down.";
+    show();
+    await screen.findByTestId("flash-search");
+    const dispatch = screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ });
+    const reported = (text: RegExp) =>
+      waitFor(() =>
+        expect(fixture.error).toHaveBeenLastCalledWith(
+          "Safety check held the trade",
+          expect.objectContaining({ description: expect.stringMatching(text) })
+        )
+      );
+    fireEvent.click(dispatch);
+    await reported(/sequencer is down/);
+    fixture.hold = null;
+    fixture.balance = 124n; // the fee is 100 wei plus a 25% buffer
+    fireEvent.click(dispatch);
+    await reported(/this trade needs/);
+    expect(fixture.write).not.toHaveBeenCalled();
   });
 
   it("sends nothing when the best searched route does not cover Aave", async () => {
@@ -424,6 +455,25 @@ describe("Flash Loans tab on Arbitrum", () => {
 
     fireEvent.change(screen.getByLabelText("Chain"), { target: { value: "8453" } });
     expect(routerInput).toHaveValue(baseRouter);
+  });
+
+  it("searches Ethereum on Uniswap V3 with its own router, and warns about public sending", async () => {
+    fixture.chainId = 1;
+    show();
+    await screen.findByTestId("flash-search");
+    expect(screen.queryByTestId("flash-dispatch-note")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Chain"), { target: { value: "1" } });
+    expect(await screen.findByText("No router on Ethereum yet")).toBeInTheDocument();
+    expect(screen.getByTestId("flash-dispatch-note")).toHaveTextContent("Flashbots Protect");
+    await waitFor(() => expect(fixture.preview.mock.calls.at(-1)![2]).toBe(AAVE_V3_POOL_ETHEREUM));
+    expect(fixture.preview.mock.calls.at(-1)![1]).toMatchObject({ usdc: ETHEREUM_USDC });
+    fireEvent.change(screen.getByLabelText("Arbitrage Router Contract"), {
+      target: { value: ARB_ROUTER },
+    });
+    expect(localStorage.setItem).toHaveBeenCalledWith("shaggy_dogg_atomic_router:1", ARB_ROUTER);
+    // Arbitrum's router is separate.
+    pickArbitrum();
+    expect(screen.getByLabelText("Arbitrage Router Contract")).toHaveValue("");
   });
 
   it("asks the wallet to switch to Arbitrum before dispatching there", async () => {
