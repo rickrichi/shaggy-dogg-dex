@@ -86,6 +86,7 @@ vi.mock("@/lib/amm/cross-dex-legs", async (original) => ({
   quoteSpreadLeg: (...args: unknown[]) => legs.quote(...args),
   readSpreadLegFeeRate: (...args: unknown[]) => legs.fee(...args),
 }));
+vi.mock("@/components/arbitrage/RecentWinners", () => ({ RecentWinners: () => null }));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
   PAIR_MATRIX_DATA: [],

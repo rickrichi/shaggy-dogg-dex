@@ -77,6 +77,7 @@ vi.mock("@/lib/amm/triangular-quote", async (original) => ({
   ...(await original<typeof import("@/lib/amm/triangular-quote")>()),
   loadTriangularSnapshot: (...args: unknown[]) => fixture.load(...args),
 }));
+vi.mock("@/components/arbitrage/RecentWinners", () => ({ RecentWinners: () => null }));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
   PAIR_MATRIX_DATA: [],

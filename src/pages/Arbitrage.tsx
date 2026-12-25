@@ -59,6 +59,7 @@ import { CeDeFiStudio } from "@/components/arbitrage/CeDeFiStudio";
 import { LiveDeskTab } from "@/components/arbitrage/LiveDeskTab";
 import { PAIR_MATRIX_DATA, PairMatrix100 } from "@/components/arbitrage/PairMatrix100";
 import { ProfitabilityForensicsPanel } from "@/components/arbitrage/ProfitabilityForensicsPanel";
+import { RecentWinners } from "@/components/arbitrage/RecentWinners";
 import {
   TriangularFlashPanel,
   type TriangularFlashQuote,
@@ -333,8 +334,7 @@ const PAGE_META = {
     gradient: "from-purple-600 via-indigo-600 to-blue-600",
     icon: TrendingUp,
     category: "Atomic 3-Hop Cyclical Swap",
-    subtitle:
-      "Base Uniswap V3 cycles: search all 8 middle assets in both directions, funded by an Aave flash loan or your own ETH.",
+    subtitle: `Base cycles through ${TRIANGULAR_CANDIDATES.length} middle assets in both directions, funded by an Aave flash loan or your own ETH.`,
     documentTitle: "📐 Triangular Arbitrage | Shaggy Dogg Arbitrage",
   },
   dualpool: {
@@ -4265,6 +4265,11 @@ export default function Arbitrage() {
               </div>
             </div>
           )}
+          <RecentWinners
+            weth={BASE_FLASH_CHAIN.venues.weth}
+            usdc={BASE_FLASH_CHAIN.venues.usdc}
+            candidates={BASE_FLASH_CHAIN.venues.candidates}
+          />
         </TabsContent>
 
         {/* ── TAB 2: CROSS-DEX SPREADS ── */}

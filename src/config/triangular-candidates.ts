@@ -40,6 +40,16 @@ export const TRIANGULAR_CANDIDATES: readonly TriangularCandidate[] = [
     address: "0xAC1Bd2486aAf3B5C0fc3Fd868558b082a531B2B4" as Address,
     decimals: 18,
   },
+  // Added 2026-12-25 after both appeared in winning trades. Best WETH cycle after Aave's fee at
+  // 0.0625 / 2 WETH: new AERO -0.15% / -0.27%, DRV -0.43% / -0.96%. Not added: fBOMB (-1.9% /
+  // -19.9% on the pools this page trades), O and XDP (no usable WETH pool).
+  {
+    // AERO's replacement token (October 2026); the AERO above is the earlier one.
+    symbol: "AERO (new)",
+    address: "0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee" as Address,
+    decimals: 18,
+  },
+  { symbol: "DRV", address: "0x9d0E8f5b25384C7310CB8C6aE32C8fbeb645d083" as Address, decimals: 18 },
 ];
 
 /**

@@ -96,6 +96,7 @@ vi.mock("@/lib/amm/gas-cost", async (original) => ({
   exactCallFeeWei: async () => 100n,
   arbitrumCallFeeWei: async () => 100n,
 }));
+vi.mock("@/components/arbitrage/RecentWinners", () => ({ RecentWinners: () => null }));
 vi.mock("@/components/launchpad/LaunchpadNav", () => ({ LaunchpadNav: () => null }));
 vi.mock("@/components/arbitrage/PairMatrix100", () => ({
   PAIR_MATRIX_DATA: [],
