@@ -1,6 +1,6 @@
 import { MemoryRouter } from "react-router-dom";
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { BaseComparisonCard } from "./BaseComparisonCard";
@@ -33,6 +33,7 @@ const book = (symbol: string, bid: number, ask: number): VenueState => ({
   takerFee: 0.0026,
   error: null,
 });
+const verify = vi.fn();
 const show = () =>
   render(
     <MemoryRouter>
@@ -43,7 +44,7 @@ const show = () =>
         opportunities={[]}
         isLive
         krakenConfigured={false}
-        onVerifyKraken={vi.fn()}
+        onVerifyKraken={verify}
       />
     </MemoryRouter>
   );
@@ -69,6 +70,22 @@ it("says when Base is out of line with the exchanges", () => {
   base.price = 2010;
   show();
   expect(screen.getByText(/Base is 0\.50% above the exchanges: out of line/)).toBeVisible();
+});
+
+it("runs the Kraken check on click and shows what it found", async () => {
+  let finish!: (result: { tone: "ok"; message: string }) => void;
+  verify.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  show();
+  const button = screen.getByRole("button", { name: "Re-Verify Kraken API" });
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: "Checking Kraken…" })).toBeDisabled();
+  finish({ tone: "ok", message: "Kraken's API is online." });
+  expect(await screen.findByText("Kraken's API is online.")).toBeVisible();
+  verify.mockRejectedValueOnce(new Error("offline"));
+  fireEvent.click(screen.getByRole("button", { name: "Re-Verify Kraken API" }));
+  expect(await screen.findByText(/check failed/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Re-Verify Kraken API" })).toBeEnabled();
 });
 
 it("shows no result from an old Base quote", () => {

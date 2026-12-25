@@ -23,6 +23,7 @@ import { ARB_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
 import { useLiveAccounts } from "@/hooks/useLiveAccounts";
 import { BASE_COMPARABLE_PAIRS } from "@/lib/amm/cedefi-base";
+import { verifyKraken } from "@/lib/kraken-verify";
 import { type KrakenTriangularRoute, useKrakenScanner } from "@/providers/KrakenScannerProvider";
 
 import { BaseComparisonCard } from "./BaseComparisonCard";
@@ -944,7 +945,7 @@ export function CeDeFiStudio({
           opportunities={opportunities}
           isLive={isLive}
           krakenConfigured={Boolean(krakenAccount?.configured)}
-          onVerifyKraken={fetchKrakenAccount}
+          onVerifyKraken={() => verifyKraken(refreshAccounts)}
         />
       )}
       {/* Pure CEX-to-CEX Spatial Arbitrage Spreads */}

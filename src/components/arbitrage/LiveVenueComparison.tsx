@@ -103,7 +103,7 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 interface LiveVenueComparisonProps {
   symbol: string;
   notional: number;
-  onExecuted: () => Promise<void>;
+  onExecuted: () => Promise<unknown>;
 }
 
 export function LiveVenueComparison(props: LiveVenueComparisonProps) {

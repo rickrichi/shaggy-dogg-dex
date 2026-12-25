@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ArrowRight, Flame, Lock, RefreshCw, ShieldCheck } from "lucide-react";
@@ -14,6 +15,7 @@ import {
   OUT_OF_LINE_BPS,
 } from "@/lib/amm/cedefi-base";
 
+import type { KrakenCheck } from "@/lib/kraken-verify";
 import type { Opportunity, VenueState } from "@/types/crypto-arb";
 
 interface BaseComparisonCardProps {
@@ -23,7 +25,7 @@ interface BaseComparisonCardProps {
   opportunities: readonly Opportunity[];
   isLive: boolean;
   krakenConfigured: boolean;
-  onVerifyKraken: () => unknown;
+  onVerifyKraken: () => Promise<KrakenCheck>;
 }
 
 /** Exchange prices for ETH against the best executable price on Base, in both directions. */
@@ -36,6 +38,18 @@ export function BaseComparisonCard({
   krakenConfigured,
   onVerifyKraken,
 }: BaseComparisonCardProps) {
+  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState<KrakenCheck | null>(null);
+  const verify = async () => {
+    setChecking(true);
+    try {
+      setCheck(await onVerifyKraken());
+    } catch {
+      setCheck({ tone: "error", message: "The Kraken check failed. Try again in a moment." });
+    } finally {
+      setChecking(false);
+    }
+  };
   const { data: gasPrice } = useGasPrice({ chainId: 8453, query: { refetchInterval: 10_000 } });
   const base = useBaseEthQuotes(notional);
   const fresh = base.data && Date.now() - base.dataUpdatedAt <= BASE_QUOTE_STALE_MS;
@@ -247,11 +261,14 @@ export function BaseComparisonCard({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => void onVerifyKraken()}
+                onClick={() => void verify()}
+                disabled={checking}
                 className="border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
-                <RefreshCw className="mr-1.5 size-3 text-slate-600" />
-                Re-Verify Kraken API
+                <RefreshCw
+                  className={`mr-1.5 size-3 text-slate-600 ${checking ? "animate-spin" : ""}`}
+                />
+                {checking ? "Checking Kraken…" : "Re-Verify Kraken API"}
               </Button>
 
               <Button
@@ -268,6 +285,12 @@ export function BaseComparisonCard({
               </Button>
             </div>
           </div>
+          <p
+            role="status"
+            className={`text-xs font-medium empty:hidden sm:text-right ${check?.tone === "ok" ? "text-emerald-700" : check?.tone === "warn" ? "text-amber-800" : "text-rose-700"}`}
+          >
+            {checking ? null : check?.message}
+          </p>
         </div>
       </CardContent>
     </Card>
