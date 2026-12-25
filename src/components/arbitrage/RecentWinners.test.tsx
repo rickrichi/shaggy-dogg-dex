@@ -74,6 +74,15 @@ describe("RecentWinners", () => {
     expect(await screen.findByText(/blocks checked this visit/)).toBeVisible();
   });
 
+  it("asks again before saying Base cannot be read", async () => {
+    fixture.scan
+      .mockRejectedValueOnce(new Error("one provider refused"))
+      .mockResolvedValue({ winners: [winner("a", {})], scannedTo: 10_000n, unread: 0 });
+    show();
+    expect(await screen.findByText("+$1.86")).toBeVisible();
+    expect(screen.queryByText(/unavailable right now/)).toBeNull();
+  });
+
   it("says so when Base cannot be read", async () => {
     fixture.scan.mockRejectedValue(new Error("rpc down"));
     show();

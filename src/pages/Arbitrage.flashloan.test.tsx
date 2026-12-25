@@ -337,10 +337,40 @@ describe("Flash Loans tab route search", () => {
     });
     show();
     await screen.findByTestId("flash-search");
-    fireEvent.click(screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "No Profitable Route Right Now: Check Again" })
+    );
     await waitFor(() => expect(fixture.preview.mock.calls.length).toBeGreaterThan(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(fixture.write).not.toHaveBeenCalled();
+  });
+
+  it("shows the minimum profit it applies and says when the best route misses it", async () => {
+    show();
+    await screen.findByTestId("flash-search");
+    const target = screen.getByLabelText("Minimum Net Profit (USD)");
+    expect(target).toHaveValue(5);
+    expect(screen.getByRole("button", { name: /Dispatch Live Aave Flash Loan/ })).toBeEnabled();
+    fireEvent.change(target, { target: { value: "179" } }); // the route's edge is 50 USDC
+    fireEvent.click(screen.getByRole("button", { name: "Below Your $179.00 Target: Check Again" }));
+    await waitFor(() => expect(fixture.preview.mock.calls.length).toBeGreaterThan(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fixture.write).not.toHaveBeenCalled();
+    fireEvent.change(target, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Enter a Minimum Profit" })).toBeDisabled();
+  });
+
+  it("sends when a paying route appears between the quote and the click", async () => {
+    fixture.preview.mockImplementationOnce(async () => {
+      const p = routePreview();
+      return p.kind === "route" ? { ...p, edge: -1n } : p;
+    });
+    show();
+    await screen.findByTestId("flash-search");
+    fireEvent.click(
+      screen.getByRole("button", { name: "No Profitable Route Right Now: Check Again" })
+    );
+    await waitFor(() => expect(fixture.write).toHaveBeenCalled());
   });
 });
 

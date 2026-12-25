@@ -91,7 +91,9 @@ export function RecentWinners({ weth, usdc, candidates }: RecentWinnersProps) {
           if (!ethUsd) throw new Error("ETH price unavailable");
           // One range at a time: a range that fails is asked for again on the next pass.
           for (const range of nextRanges(head, scannedTo.current)) {
-            const result = await scanWinners(CLIENT, range, ethUsd, symbols.current);
+            const read = () => scanWinners(CLIENT, range, ethUsd, symbols.current);
+            // Some of the gateway's providers refuse this request; a retry usually gets another.
+            const result = await read().catch(read).catch(read);
             if (stopped) return;
             scannedTo.current = result.scannedTo;
             const at = Date.now();

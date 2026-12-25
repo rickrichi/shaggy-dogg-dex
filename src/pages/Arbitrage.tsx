@@ -22,6 +22,7 @@ import {
   Pause,
   Play,
   Radio,
+  RefreshCw,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -2921,6 +2922,25 @@ export default function Arbitrage() {
   const currentMeta = ARBITRAGE_PAGE_META[activeArbitrageTab] || ARBITRAGE_PAGE_META.matrix;
   const CurrentIcon = currentMeta.icon;
 
+  // What the Flash Loans button is waiting for. It stays clickable: Dispatch prices every route
+  // again, so a click is a fresh check that sends only if a paying route has just appeared.
+  const flashRoute = flashPreview.data?.kind === "route" ? flashPreview.data : null;
+  const flashTargetValid = Number.isFinite(minNetProfitTarget) && minNetProfitTarget >= 0;
+  const flashWaiting = !isConnected
+    ? "Connect Your Wallet"
+    : !flashTargetValid
+      ? "Enter a Minimum Profit"
+      : flashPreview.isError
+        ? "Live Quote Unavailable: Check Again"
+        : !flashPreview.data
+          ? null
+          : !flashRoute || flashRoute.edge <= 0n
+            ? "No Profitable Route Right Now: Check Again"
+            : flashBorrowAsset === "USDC" &&
+                Number(formatUnits(flashRoute.edge, 6)) < minNetProfitTarget
+              ? `Below Your $${minNetProfitTarget.toFixed(2)} Target: Check Again`
+              : null;
+
   const triFundingChoice = (
     <div className="max-w-xs space-y-1">
       <Label htmlFor="triTabFunding">Funding</Label>
@@ -4626,6 +4646,25 @@ export default function Arbitrage() {
                   </div>
 
                   <div className="space-y-2">
+                    <Label htmlFor="flashProfitTarget">Minimum Net Profit (USD)</Label>
+                    <Input
+                      id="flashProfitTarget"
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={Number.isFinite(minNetProfitTarget) ? minNetProfitTarget : ""}
+                      disabled={isExecutingFlash}
+                      onChange={(e) =>
+                        setMinNetProfitTarget(e.target.value === "" ? NaN : Number(e.target.value))
+                      }
+                    />
+                    <p className="text-[11px] text-gray-500">
+                      Required after Aave&apos;s fee, pool fees and gas. Every arbitrage tab shares
+                      this target.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
                     <Label htmlFor="vipTier">VIP Staking Fee Discount Tier</Label>
                     <select
                       id="vipTier"
@@ -4743,7 +4782,7 @@ export default function Arbitrage() {
                   <div className="space-y-2 pt-2">
                     <Button
                       onClick={() => handleExecuteLiveFlashLoan()}
-                      disabled={isExecutingFlash || !isConnected}
+                      disabled={isExecutingFlash || !isConnected || !flashTargetValid}
                       className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-amber-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-amber-700 hover:to-rose-700"
                       size="lg"
                     >
@@ -4751,6 +4790,11 @@ export default function Arbitrage() {
                         <>
                           <Loader2 className="mr-2 size-4 animate-spin" />
                           Executing Flash Loan on {flashChain.name}...
+                        </>
+                      ) : flashWaiting ? (
+                        <>
+                          <RefreshCw className="mr-2 size-4" />
+                          {flashWaiting}
                         </>
                       ) : (
                         <>
