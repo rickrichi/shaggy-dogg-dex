@@ -126,7 +126,12 @@ beforeEach(() => {
     };
   });
   window.scrollTo = vi.fn();
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
+  // These cover the tab's wallet funding; the flash loan default has its own file.
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => (key.endsWith(":triangular-tab-funding") ? '"WALLET"' : null),
+    setItem: vi.fn(),
+    removeItem: vi.fn(),
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("triangular live panel", () => {

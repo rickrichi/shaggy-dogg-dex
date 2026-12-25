@@ -59,6 +59,10 @@ import { CeDeFiStudio } from "@/components/arbitrage/CeDeFiStudio";
 import { LiveDeskTab } from "@/components/arbitrage/LiveDeskTab";
 import { PAIR_MATRIX_DATA, PairMatrix100 } from "@/components/arbitrage/PairMatrix100";
 import { ProfitabilityForensicsPanel } from "@/components/arbitrage/ProfitabilityForensicsPanel";
+import {
+  TriangularFlashPanel,
+  type TriangularFlashQuote,
+} from "@/components/arbitrage/TriangularFlashPanel";
 import { LaunchpadNav } from "@/components/launchpad/LaunchpadNav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -330,7 +334,7 @@ const PAGE_META = {
     icon: TrendingUp,
     category: "Atomic 3-Hop Cyclical Swap",
     subtitle:
-      "Base Uniswap V3 cycles: search all 8 middle assets in both directions across four sizes within your ETH budget.",
+      "Base Uniswap V3 cycles: search all 8 middle assets in both directions, funded by an Aave flash loan or your own ETH.",
     documentTitle: "📐 Triangular Arbitrage | Shaggy Dogg Arbitrage",
   },
   dualpool: {
@@ -791,6 +795,39 @@ export default function Arbitrage() {
   // ──────────────────────────────────────────────────────────────────────────
   // TAB 1: Triangular Arbitrage State & Execution
   // ──────────────────────────────────────────────────────────────────────────
+  // Who pays for this tab's trade. Kept apart from the Auto-Pilot's own funding setting.
+  const [triTabFunding, setTriTabFunding] = useSavedSetting<TriangularFunding>(
+    savedKey("triangular-tab-funding"),
+    "FLASH",
+    isTriangularFunding
+  );
+  const [triTabMaxBorrow, setTriTabMaxBorrow] = useSavedSetting(
+    savedKey("triangular-tab-maximum"),
+    256,
+    isSavedAmount
+  );
+  const triTabBorrows = activeArbitrageTab === "triangular" && triTabFunding === "FLASH";
+  const triFlashQuote = useQuery({
+    queryKey: ["triangular-flash-quote", triTabMaxBorrow],
+    enabled: triTabBorrows && Number.isFinite(triTabMaxBorrow) && triTabMaxBorrow > 0,
+    refetchInterval: 20_000,
+    queryFn: async (): Promise<TriangularFlashQuote> => {
+      const { client, venues, aavePool } = BASE_FLASH_CHAIN;
+      const block = await client.getBlockNumber();
+      const [preview, ethUsd] = await Promise.all([
+        liveSizedFlash(
+          quoteClientAtBlock(client, block),
+          venues,
+          aavePool,
+          "WETH",
+          parseEther(triTabMaxBorrow.toString()),
+          true
+        ),
+        liveEthUsd(client, venues.uniswapV3Quoter, venues.weth, venues.usdc).catch(() => null),
+      ]);
+      return { ...preview, block, ethUsd: ethUsd || null };
+    },
+  });
   const [triInitialWeth, setTriInitialWeth] = useState<number>(1.0);
   const [triAutoSize, setTriAutoSize] = useState(true);
   const [triWethUsdcPrice, setTriWethUsdcPrice] = useState<number>(3450.0);
@@ -824,7 +861,7 @@ export default function Arbitrage() {
       ? triQuote.snapshot
       : null;
   useEffect(() => {
-    if (activeArbitrageTab !== "triangular" || triModeled) return;
+    if (activeArbitrageTab !== "triangular" || triTabFunding !== "WALLET" || triModeled) return;
     let cancelled = false,
       pending = false;
     setTriQuote({ status: "loading" });
@@ -868,7 +905,7 @@ export default function Arbitrage() {
       clearInterval(poll);
       clearInterval(clock);
     };
-  }, [activeArbitrageTab, triInitialWeth, triModeled, triRefresh, triNativeBalance]);
+  }, [activeArbitrageTab, triTabFunding, triInitialWeth, triModeled, triRefresh, triNativeBalance]);
   const triFeeBps = 30; // 0.30%, assumed per hop only when modeling rates you typed in yourself
   const [triSlippageBps, setTriSlippageBps] = useState<number>(50); // 0.50%
   const [isExecutingTri, setIsExecutingTri] = useState<boolean>(false);
@@ -1626,9 +1663,9 @@ export default function Arbitrage() {
         toast.error("Please connect your Web3 wallet.");
         return;
       }
-      // The Auto-Pilot (which passes maySubmit) always runs on Base with the Base router; a click
-      // on the Flash Loans tab runs on the chain picked there.
-      const chain = maySubmit ? BASE_FLASH_CHAIN : flashChain;
+      // The Auto-Pilot (which passes maySubmit) and every triangle run on Base with the Base router;
+      // a click on the Flash Loans tab runs on the chain picked there.
+      const chain = maySubmit || triangle ? BASE_FLASH_CHAIN : flashChain;
       const chainRouter = chainRouters[chain.id] ?? "";
       const remote = chain.id !== BASE_CHAIN_ID;
       const routerAddress = remote ? chainRouter : customBorrowerAddress;
@@ -1646,7 +1683,11 @@ export default function Arbitrage() {
         );
         return;
       }
-      if (borrowAmount <= 0) {
+      if (triangle && !atomic) {
+        toast.error("Triangles need the atomic flash router: set it in the Flash Loans tab.");
+        return;
+      }
+      if (!(borrowAmount > 0)) {
         toast.error("Enter a valid borrow amount.");
         return;
       }
@@ -2880,6 +2921,22 @@ export default function Arbitrage() {
   const currentMeta = ARBITRAGE_PAGE_META[activeArbitrageTab] || ARBITRAGE_PAGE_META.matrix;
   const CurrentIcon = currentMeta.icon;
 
+  const triFundingChoice = (
+    <div className="max-w-xs space-y-1">
+      <Label htmlFor="triTabFunding">Funding</Label>
+      <select
+        id="triTabFunding"
+        value={triTabFunding}
+        disabled={isExecutingTri || isExecutingFlash}
+        onChange={(e) => setTriTabFunding(e.target.value === "WALLET" ? "WALLET" : "FLASH")}
+        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-sm"
+      >
+        <option value="FLASH">Aave flash loan</option>
+        <option value="WALLET">My wallet ETH</option>
+      </select>
+    </div>
+  );
+
   return (
     <div className="min-h-[calc(100vh-80px)] space-y-6 p-4 duration-500 animate-in fade-in md:p-8">
       {/* Launchpad Sub-Navigation */}
@@ -3824,352 +3881,390 @@ export default function Arbitrage() {
 
         {/* ── TAB 1: TRIANGULAR ARBITRAGE SOLVER ── */}
         <TabsContent value="triangular" className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-7">
-              <Card className="border-purple-100 shadow-sm">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-xl text-gray-900">
-                    <TrendingUp className="size-5 text-purple-600" />
-                    Triangular Cycle: {triSymbols.join(" ➔ ")}
-                  </CardTitle>
-                  <CardDescription>
-                    Native ETH funds a 3-hop swap on Base Uniswap V3 SwapRouter02 (
-                    {UNISWAP_V3_ROUTER_BASE.substring(0, 10)}...), searching both cycle directions
-                    and smaller trade sizes. The output returns to your wallet as WETH.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="space-y-2">
-                      <Label htmlFor="initialWeth">Maximum Capital (native ETH)</Label>
-                      <p className="text-[11px] text-slate-500">
-                        Wallet-funded ETH in; WETH out.{" "}
-                        {typeof triNativeBalance === "bigint"
-                          ? `Available: ${formatEther(triNativeBalance)} ETH before gas.`
-                          : "Native ETH balance is checked before signing."}
-                      </p>
-                      <Input
-                        id="initialWeth"
-                        type="number"
-                        min={0}
-                        step="0.000001"
-                        value={triInitialWeth}
-                        disabled={isExecutingTri}
-                        onChange={(e) => {
-                          setTriAutoSize(false);
-                          setTriInitialWeth(parseFloat(e.target.value) || 0);
-                        }}
-                      />
-                      <p className="text-[11px] text-slate-500">
-                        {triAutoSize ? "Wallet-funded default" : "Manual amount"}
-                        {triWalletDefault
-                          ? `: ${formatEther(triWalletDefault.reserveWei)} ETH reserved for fees; size capped at 1 ETH.`
-                          : ": connect on Base to size from your ETH balance."}
-                      </p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!triWalletDefault || isExecutingTri}
-                        onClick={() => setTriAutoSize(true)}
-                      >
-                        Use wallet-funded default
-                      </Button>
+          {triTabFunding === "FLASH" ? (
+            <TriangularFlashPanel
+              fundingChoice={triFundingChoice}
+              maximum={triTabMaxBorrow}
+              onMaximumChange={setTriTabMaxBorrow}
+              minProfit={minNetProfitTarget}
+              onMinProfitChange={setMinNetProfitTarget}
+              quote={triFlashQuote.data}
+              isLoading={triFlashQuote.isLoading}
+              isError={triFlashQuote.isError}
+              isFetching={triFlashQuote.isFetching}
+              onRefresh={() => void triFlashQuote.refetch()}
+              labelRoute={(row) => routeLabel(row.tokens, BASE_FLASH_CHAIN.venues)}
+              walletProblem={
+                !isConnected
+                  ? "Connect your wallet to execute."
+                  : !isBaseNetwork
+                    ? "Switch your wallet to Base to execute."
+                    : !isAtomicRouter
+                      ? "Set the atomic flash router in the Flash Loans tab to execute."
+                      : null
+              }
+              isExecuting={isExecutingFlash}
+              onExecute={() => {
+                if (triFlashQuote.data?.kind !== "route") return;
+                void handleExecuteLiveFlashLoan(undefined, {
+                  mid: triFlashQuote.data.mid,
+                  maxWeth: triTabMaxBorrow,
+                });
+              }}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <div className="lg:col-span-7">
+                <Card className="border-purple-100 shadow-sm">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-xl text-gray-900">
+                      <TrendingUp className="size-5 text-purple-600" />
+                      Triangular Cycle: {triSymbols.join(" ➔ ")}
+                    </CardTitle>
+                    <CardDescription>
+                      Native ETH funds a 3-hop swap on Base Uniswap V3 SwapRouter02 (
+                      {UNISWAP_V3_ROUTER_BASE.substring(0, 10)}...), searching both cycle directions
+                      and smaller trade sizes. The output returns to your wallet as WETH.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {triFundingChoice}
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="initialWeth">Maximum Capital (native ETH)</Label>
+                        <p className="text-[11px] text-slate-500">
+                          Wallet-funded ETH in; WETH out.{" "}
+                          {typeof triNativeBalance === "bigint"
+                            ? `Available: ${formatEther(triNativeBalance)} ETH before gas.`
+                            : "Native ETH balance is checked before signing."}
+                        </p>
+                        <Input
+                          id="initialWeth"
+                          type="number"
+                          min={0}
+                          step="0.000001"
+                          value={triInitialWeth}
+                          disabled={isExecutingTri}
+                          onChange={(e) => {
+                            setTriAutoSize(false);
+                            setTriInitialWeth(parseFloat(e.target.value) || 0);
+                          }}
+                        />
+                        <p className="text-[11px] text-slate-500">
+                          {triAutoSize ? "Wallet-funded default" : "Manual amount"}
+                          {triWalletDefault
+                            ? `: ${formatEther(triWalletDefault.reserveWei)} ETH reserved for fees; size capped at 1 ETH.`
+                            : ": connect on Base to size from your ETH balance."}
+                        </p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!triWalletDefault || isExecutingTri}
+                          onClick={() => setTriAutoSize(true)}
+                        >
+                          Use wallet-funded default
+                        </Button>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="slippage">Slippage Tolerance (BPS)</Label>
+                        <Input
+                          id="slippage"
+                          type="number"
+                          disabled={isExecutingTri}
+                          value={Number.isFinite(triSlippageBps) ? triSlippageBps : ""}
+                          min={0}
+                          max={10000}
+                          step={1}
+                          onChange={(e) =>
+                            setTriSlippageBps(e.target.value === "" ? NaN : Number(e.target.value))
+                          }
+                        />
+                        <p className="text-[11px] text-gray-500">
+                          {Number.isFinite(triSlippageBps) ? triSlippageBps : "—"} bps ={" "}
+                          {Number.isFinite(triSlippageBps)
+                            ? (triSlippageBps / 100).toFixed(2)
+                            : "—"}
+                          % output tolerance; the profit floor also applies.
+                        </p>
+                      </div>
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="slippage">Slippage Tolerance (BPS)</Label>
+                      <Label htmlFor="triProfitTarget">Minimum Net Profit (USD)</Label>
                       <Input
-                        id="slippage"
+                        id="triProfitTarget"
                         type="number"
-                        disabled={isExecutingTri}
-                        value={Number.isFinite(triSlippageBps) ? triSlippageBps : ""}
                         min={0}
-                        max={10000}
-                        step={1}
+                        step="0.01"
+                        value={Number.isFinite(minNetProfitTarget) ? minNetProfitTarget : ""}
+                        disabled={isExecutingTri}
                         onChange={(e) =>
-                          setTriSlippageBps(e.target.value === "" ? NaN : Number(e.target.value))
+                          setMinNetProfitTarget(
+                            e.target.value === "" ? NaN : Number(e.target.value)
+                          )
                         }
                       />
-                      <p className="text-[11px] text-gray-500">
-                        {Number.isFinite(triSlippageBps) ? triSlippageBps : "—"} bps ={" "}
-                        {Number.isFinite(triSlippageBps) ? (triSlippageBps / 100).toFixed(2) : "—"}%
-                        output tolerance; the profit floor also applies.
+                      <p className="text-[11px] text-slate-500">
+                        Your target is applied after costs. A lower target still requires positive
+                        net profit and the final fee check.
                       </p>
                     </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="triProfitTarget">Minimum Net Profit (USD)</Label>
-                    <Input
-                      id="triProfitTarget"
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={Number.isFinite(minNetProfitTarget) ? minNetProfitTarget : ""}
-                      disabled={isExecutingTri}
-                      onChange={(e) =>
-                        setMinNetProfitTarget(e.target.value === "" ? NaN : Number(e.target.value))
-                      }
-                    />
-                    <p className="text-[11px] text-slate-500">
-                      Your target is applied after costs. A lower target still requires positive net
-                      profit and the final fee check.
+                    <p className="text-xs text-slate-500" role="status">
+                      {triModeled
+                        ? "Modeled rates you entered. This estimate is not executable."
+                        : triLiveSnapshot
+                          ? `Best live quote: ${triLiveSnapshot.quote.tradeWeth} ETH at Base block #${
+                              triLiveSnapshot.context.blockNumber
+                            }; refreshes every 10 seconds. Pool fees and price impact are included.`
+                          : triQuote.status === "loading"
+                            ? "Loading a pinned live quote for the entered size..."
+                            : "Fresh live quote unavailable. No executable estimate is shown."}
                     </p>
-                  </div>
-                  <p className="text-xs text-slate-500" role="status">
-                    {triModeled
-                      ? "Modeled rates you entered. This estimate is not executable."
-                      : triLiveSnapshot
-                        ? `Best live quote: ${triLiveSnapshot.quote.tradeWeth} ETH at Base block #${
-                            triLiveSnapshot.context.blockNumber
-                          }; refreshes every 10 seconds. Pool fees and price impact are included.`
-                        : triQuote.status === "loading"
-                          ? "Loading a pinned live quote for the entered size..."
-                          : "Fresh live quote unavailable. No executable estimate is shown."}
-                  </p>
-                  <Button
-                    variant="outline"
-                    disabled={isExecutingTri}
-                    onClick={() => {
-                      setTriModeled(false);
-                      setTriRefresh((n) => n + 1);
-                    }}
-                  >
-                    {triModeled ? "Use live quotes" : "Refresh live quote"}
-                  </Button>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    <div className="space-y-2">
-                      <Label htmlFor="wethPrice">
-                        Leg 1: {triSymbols[0]}/{triSymbols[1]}
-                      </Label>
-                      <Input
-                        id="wethPrice"
-                        type="number"
-                        disabled={isExecutingTri}
-                        value={triWethUsdcPrice}
-                        onChange={(e) => {
-                          setTriWethUsdcPrice(parseFloat(e.target.value) || 0);
-                          setTriModeled(true);
-                        }}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="usdcMid">
-                        Leg 2: {triSymbols[1]}/{triSymbols[2]}
-                      </Label>
-                      <Input
-                        id="usdcMid"
-                        type="number"
-                        step="0.000001"
-                        disabled={isExecutingTri}
-                        value={triUsdcMidRate}
-                        onChange={(e) => {
-                          setTriUsdcMidRate(parseFloat(e.target.value) || 0);
-                          setTriModeled(true);
-                        }}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="midWeth">
-                        Leg 3: {triSymbols[2]}/{triSymbols[3]}
-                      </Label>
-                      <Input
-                        id="midWeth"
-                        type="number"
-                        step="0.000001"
-                        disabled={isExecutingTri}
-                        value={triMidWethRate}
-                        onChange={(e) => {
-                          setTriMidWethRate(parseFloat(e.target.value) || 0);
-                          setTriModeled(true);
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {isLiveMode && (
-                    <Alert className="border-rose-200 bg-rose-50 text-rose-900">
-                      <AlertTriangle className="size-4 text-rose-600" />
-                      <AlertTitle className="text-xs font-bold uppercase tracking-wider">
-                        Profit-Checked Wallet Execution
-                      </AlertTitle>
-                      <AlertDescription className="text-xs">
-                        A fresh route must cover your ${minNetProfitTarget.toFixed(2)} minimum net
-                        profit and network fees before requesting a wallet signature. Successful
-                        output is WETH; reverted transactions can still spend gas.
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-
-            <div className="lg:col-span-5">
-              <Card className="flex h-full flex-col justify-between border-purple-100 bg-gradient-to-br from-white to-purple-50/40 shadow-sm">
-                <CardHeader>
-                  <CardTitle className="text-lg text-gray-900">
-                    Yield Breakdown & Execution
-                  </CardTitle>
-                  <CardDescription>
-                    {triModeled
-                      ? "Modeled return with assumed 0.30% per-hop fees and $0.08 gas"
-                      : "Live output after pool fees and price impact; L1 fees checked before signing"}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {triangularResult && (
-                    <div className="space-y-2 rounded-xl border border-purple-100 bg-white p-4 text-xs">
-                      <div className="flex justify-between text-gray-500">
-                        <span>Starting Capital:</span>
-                        <span className="font-mono font-bold text-gray-900">
-                          {triangularResult.initialCapital.toFixed(8)} WETH
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-gray-500">
-                        <span>Terminal Output:</span>
-                        <span className="font-mono text-purple-700">
-                          {triangularResult.terminalCapital.toFixed(8)} WETH
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-gray-500">
-                        <span>{triModeled ? "Assumed gas:" : "Buffered L2 gas estimate:"}</span>
-                        <span className="font-mono text-slate-700">
-                          -${triangularResult.gasCostUsd.toFixed(4)} USD
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between border-t pt-2 text-sm">
-                        <span className="font-bold text-gray-900">
-                          {triModeled ? "Modeled Net:" : "Estimated Net (L2 screening):"}
-                        </span>
-                        <span
-                          className={`font-mono text-lg font-black ${
-                            triangularResult.arbitrageDetected
-                              ? "text-emerald-600"
-                              : "text-rose-600"
-                          }`}
-                        >
-                          {triangularResult.netProfit >= 0 ? "+" : ""}
-                          {triangularResult.netProfit.toFixed(8)} WETH (
-                          {(triangularResult.roiBps / 100).toFixed(2)}%)
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  <p className="text-xs text-slate-600">
-                    {triModeled
-                      ? "Switch to live quotes to check execution."
-                      : !triLiveSnapshot
-                        ? "Waiting for a fresh size-matched quote."
-                        : triUnderfunded
-                          ? "Insufficient native ETH for the entered size plus gas."
-                          : triangularResult &&
-                              triangularResult.netProfit * triLiveSnapshot.context.ethUsd <
-                                minNetProfitTarget
-                            ? "Quote is below the minimum net profit; execution is held."
-                            : "Execution requires the minimum profit plus verified L2 and L1 fees. Wallet signing is required."}
-                  </p>
-                  {triLiveSnapshot?.search && (
-                    <div className="space-y-2 rounded-lg border border-purple-100 bg-white p-3 text-xs">
-                      <p className="font-semibold">Live route search</p>
-                      <p>
-                        {triLiveSnapshot.search.candidates} assets · 2 directions ·{" "}
-                        {triLiveSnapshot.search.sizesWei.length} sizes ·{" "}
-                        {triLiveSnapshot.search.routesScreened} routes screened ·{" "}
-                        {triLiveSnapshot.search.fullPathsVerified} complete paths verified.
-                      </p>
-                      {triLiveSnapshot.search.rpcUnavailable > 0 && (
-                        <p className="text-amber-700">
-                          RPC errors left {triLiveSnapshot.search.rpcUnavailable} quotes
-                          unavailable; search coverage is incomplete.
-                        </p>
-                      )}
-                      <p>
-                        Search limit: {formatEther(triLiveSnapshot.search.effectiveMaxWei)} ETH.
-                        Estimated net includes buffered L2 gas; L1 fees and execution still require
-                        verification.
-                      </p>
-                      <p>
-                        {
-                          triLiveSnapshot.search.rows.filter(
-                            (r) =>
-                              r.netAfterL2Wei > 0n &&
-                              Number(formatEther(r.netAfterL2Wei)) *
-                                triLiveSnapshot.context.ethUsd >=
-                                minNetProfitTarget
-                          ).length
-                        }{" "}
-                        routes above the current profit target after L2 screening.
-                      </p>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left">
-                          <thead>
-                            <tr>
-                              <th>Cycle</th>
-                              <th>Size ETH</th>
-                              <th>Est. net USD</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {triLiveSnapshot.search.rows.slice(0, 5).map((r, i) => (
-                              <tr key={i}>
-                                <td>
-                                  {r.direction === "WETH_MID_USDC_WETH"
-                                    ? `WETH → ${r.candidate.symbol} → USDC → WETH`
-                                    : `WETH → USDC → ${r.candidate.symbol} → WETH`}
-                                </td>
-                                <td>{formatEther(r.principal)}</td>
-                                <td>
-                                  {(
-                                    Number(formatEther(r.netAfterL2Wei)) *
-                                    triLiveSnapshot.context.ethUsd
-                                  ).toFixed(6)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-                  <div className="space-y-2 pt-2">
                     <Button
-                      onClick={() => handleExecuteLiveTriangular()}
-                      disabled={
-                        triUnderfunded ||
-                        isExecutingTri ||
-                        !isConnected ||
-                        !isBaseNetwork ||
-                        !triLiveSnapshot ||
-                        !triangularResult ||
-                        triangularResult.netProfit <= 0 ||
-                        !Number.isFinite(minNetProfitTarget) ||
-                        minNetProfitTarget < 0 ||
-                        !Number.isInteger(triSlippageBps) ||
-                        triSlippageBps < 0 ||
-                        triSlippageBps > 10000 ||
-                        triangularResult.netProfit * triLiveSnapshot.context.ethUsd <
-                          minNetProfitTarget
-                      }
-                      className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-purple-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-purple-700 hover:to-rose-700"
-                      size="lg"
+                      variant="outline"
+                      disabled={isExecutingTri}
+                      onClick={() => {
+                        setTriModeled(false);
+                        setTriRefresh((n) => n + 1);
+                      }}
                     >
-                      {isExecutingTri ? (
-                        <>
-                          <Loader2 className="mr-2 size-4 animate-spin" />
-                          Checking route and fees...
-                        </>
-                      ) : (
-                        <>
-                          <Zap className="mr-2 size-4" />⚡ Execute Live Triangular Cycle
-                        </>
-                      )}
+                      {triModeled ? "Use live quotes" : "Refresh live quote"}
                     </Button>
-                  </div>
-                </CardContent>
-              </Card>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div className="space-y-2">
+                        <Label htmlFor="wethPrice">
+                          Leg 1: {triSymbols[0]}/{triSymbols[1]}
+                        </Label>
+                        <Input
+                          id="wethPrice"
+                          type="number"
+                          disabled={isExecutingTri}
+                          value={triWethUsdcPrice}
+                          onChange={(e) => {
+                            setTriWethUsdcPrice(parseFloat(e.target.value) || 0);
+                            setTriModeled(true);
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="usdcMid">
+                          Leg 2: {triSymbols[1]}/{triSymbols[2]}
+                        </Label>
+                        <Input
+                          id="usdcMid"
+                          type="number"
+                          step="0.000001"
+                          disabled={isExecutingTri}
+                          value={triUsdcMidRate}
+                          onChange={(e) => {
+                            setTriUsdcMidRate(parseFloat(e.target.value) || 0);
+                            setTriModeled(true);
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="midWeth">
+                          Leg 3: {triSymbols[2]}/{triSymbols[3]}
+                        </Label>
+                        <Input
+                          id="midWeth"
+                          type="number"
+                          step="0.000001"
+                          disabled={isExecutingTri}
+                          value={triMidWethRate}
+                          onChange={(e) => {
+                            setTriMidWethRate(parseFloat(e.target.value) || 0);
+                            setTriModeled(true);
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {isLiveMode && (
+                      <Alert className="border-rose-200 bg-rose-50 text-rose-900">
+                        <AlertTriangle className="size-4 text-rose-600" />
+                        <AlertTitle className="text-xs font-bold uppercase tracking-wider">
+                          Profit-Checked Wallet Execution
+                        </AlertTitle>
+                        <AlertDescription className="text-xs">
+                          A fresh route must cover your ${minNetProfitTarget.toFixed(2)} minimum net
+                          profit and network fees before requesting a wallet signature. Successful
+                          output is WETH; reverted transactions can still spend gas.
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+
+              <div className="lg:col-span-5">
+                <Card className="flex h-full flex-col justify-between border-purple-100 bg-gradient-to-br from-white to-purple-50/40 shadow-sm">
+                  <CardHeader>
+                    <CardTitle className="text-lg text-gray-900">
+                      Yield Breakdown & Execution
+                    </CardTitle>
+                    <CardDescription>
+                      {triModeled
+                        ? "Modeled return with assumed 0.30% per-hop fees and $0.08 gas"
+                        : "Live output after pool fees and price impact; L1 fees checked before signing"}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {triangularResult && (
+                      <div className="space-y-2 rounded-xl border border-purple-100 bg-white p-4 text-xs">
+                        <div className="flex justify-between text-gray-500">
+                          <span>Starting Capital:</span>
+                          <span className="font-mono font-bold text-gray-900">
+                            {triangularResult.initialCapital.toFixed(8)} WETH
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-gray-500">
+                          <span>Terminal Output:</span>
+                          <span className="font-mono text-purple-700">
+                            {triangularResult.terminalCapital.toFixed(8)} WETH
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-gray-500">
+                          <span>{triModeled ? "Assumed gas:" : "Buffered L2 gas estimate:"}</span>
+                          <span className="font-mono text-slate-700">
+                            -${triangularResult.gasCostUsd.toFixed(4)} USD
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between border-t pt-2 text-sm">
+                          <span className="font-bold text-gray-900">
+                            {triModeled ? "Modeled Net:" : "Estimated Net (L2 screening):"}
+                          </span>
+                          <span
+                            className={`font-mono text-lg font-black ${
+                              triangularResult.arbitrageDetected
+                                ? "text-emerald-600"
+                                : "text-rose-600"
+                            }`}
+                          >
+                            {triangularResult.netProfit >= 0 ? "+" : ""}
+                            {triangularResult.netProfit.toFixed(8)} WETH (
+                            {(triangularResult.roiBps / 100).toFixed(2)}%)
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    <p className="text-xs text-slate-600">
+                      {triModeled
+                        ? "Switch to live quotes to check execution."
+                        : !triLiveSnapshot
+                          ? "Waiting for a fresh size-matched quote."
+                          : triUnderfunded
+                            ? "Insufficient native ETH for the entered size plus gas."
+                            : triangularResult &&
+                                triangularResult.netProfit * triLiveSnapshot.context.ethUsd <
+                                  minNetProfitTarget
+                              ? "Quote is below the minimum net profit; execution is held."
+                              : "Execution requires the minimum profit plus verified L2 and L1 fees. Wallet signing is required."}
+                    </p>
+                    {triLiveSnapshot?.search && (
+                      <div className="space-y-2 rounded-lg border border-purple-100 bg-white p-3 text-xs">
+                        <p className="font-semibold">Live route search</p>
+                        <p>
+                          {triLiveSnapshot.search.candidates} assets · 2 directions ·{" "}
+                          {triLiveSnapshot.search.sizesWei.length} sizes ·{" "}
+                          {triLiveSnapshot.search.routesScreened} routes screened ·{" "}
+                          {triLiveSnapshot.search.fullPathsVerified} complete paths verified.
+                        </p>
+                        {triLiveSnapshot.search.rpcUnavailable > 0 && (
+                          <p className="text-amber-700">
+                            RPC errors left {triLiveSnapshot.search.rpcUnavailable} quotes
+                            unavailable; search coverage is incomplete.
+                          </p>
+                        )}
+                        <p>
+                          Search limit: {formatEther(triLiveSnapshot.search.effectiveMaxWei)} ETH.
+                          Estimated net includes buffered L2 gas; L1 fees and execution still
+                          require verification.
+                        </p>
+                        <p>
+                          {
+                            triLiveSnapshot.search.rows.filter(
+                              (r) =>
+                                r.netAfterL2Wei > 0n &&
+                                Number(formatEther(r.netAfterL2Wei)) *
+                                  triLiveSnapshot.context.ethUsd >=
+                                  minNetProfitTarget
+                            ).length
+                          }{" "}
+                          routes above the current profit target after L2 screening.
+                        </p>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left">
+                            <thead>
+                              <tr>
+                                <th>Cycle</th>
+                                <th>Size ETH</th>
+                                <th>Est. net USD</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {triLiveSnapshot.search.rows.slice(0, 5).map((r, i) => (
+                                <tr key={i}>
+                                  <td>
+                                    {r.direction === "WETH_MID_USDC_WETH"
+                                      ? `WETH → ${r.candidate.symbol} → USDC → WETH`
+                                      : `WETH → USDC → ${r.candidate.symbol} → WETH`}
+                                  </td>
+                                  <td>{formatEther(r.principal)}</td>
+                                  <td>
+                                    {(
+                                      Number(formatEther(r.netAfterL2Wei)) *
+                                      triLiveSnapshot.context.ethUsd
+                                    ).toFixed(6)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                    <div className="space-y-2 pt-2">
+                      <Button
+                        onClick={() => handleExecuteLiveTriangular()}
+                        disabled={
+                          triUnderfunded ||
+                          isExecutingTri ||
+                          !isConnected ||
+                          !isBaseNetwork ||
+                          !triLiveSnapshot ||
+                          !triangularResult ||
+                          triangularResult.netProfit <= 0 ||
+                          !Number.isFinite(minNetProfitTarget) ||
+                          minNetProfitTarget < 0 ||
+                          !Number.isInteger(triSlippageBps) ||
+                          triSlippageBps < 0 ||
+                          triSlippageBps > 10000 ||
+                          triangularResult.netProfit * triLiveSnapshot.context.ethUsd <
+                            minNetProfitTarget
+                        }
+                        className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-purple-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-purple-700 hover:to-rose-700"
+                        size="lg"
+                      >
+                        {isExecutingTri ? (
+                          <>
+                            <Loader2 className="mr-2 size-4 animate-spin" />
+                            Checking route and fees...
+                          </>
+                        ) : (
+                          <>
+                            <Zap className="mr-2 size-4" />⚡ Execute Live Triangular Cycle
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
             </div>
-          </div>
+          )}
         </TabsContent>
 
         {/* ── TAB 2: CROSS-DEX SPREADS ── */}
