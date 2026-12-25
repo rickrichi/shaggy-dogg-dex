@@ -67,7 +67,6 @@ vi.mock("@/lib/amm/bot-market-snapshot", async (original) => ({
 }));
 vi.mock("@/lib/amm/flash-preview", async (original) => ({
   ...(await original<typeof import("@/lib/amm/flash-preview")>()),
-  liveFlashPreview: async () => ({ kind: "held", reason: "not under test" }),
   // The last argument marks the triangular scan; the Aave strategy's own search finds nothing here.
   liveSizedFlash: async (...args: unknown[]) =>
     args[5] ? fixture.triangle(...args) : { kind: "held", reason: "not under test" },

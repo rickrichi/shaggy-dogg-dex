@@ -79,7 +79,7 @@ vi.mock("@/lib/amm/bot-market-snapshot", async (original) => ({
 }));
 vi.mock("@/lib/amm/flash-preview", async (original) => ({
   ...(await original<typeof import("@/lib/amm/flash-preview")>()),
-  liveFlashPreview: (...args: unknown[]) => fixture.preview(...args),
+  liveSizedFlash: (...args: unknown[]) => fixture.preview(...args),
 }));
 vi.mock("@/lib/amm/gas-cost", async (original) => ({
   ...(await original<typeof import("@/lib/amm/gas-cost")>()),
@@ -260,6 +260,10 @@ describe("Flash Loans tab route search", () => {
     });
     show();
     expect(await screen.findByText("Principal Borrowed (least-losing size):")).toBeInTheDocument();
+    expect(screen.getByTestId("flash-size-reason")).toHaveTextContent(
+      "larger loans would lose more"
+    );
+    expect(screen.getByLabelText("Maximum to Borrow")).toHaveValue(25000);
     expect(screen.queryByText("Principal Borrowed (best size):")).toBeNull();
   });
 

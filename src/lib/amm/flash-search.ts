@@ -3,8 +3,8 @@
 // and must repay principal + premium in A, so every candidate route is a cycle that starts and
 // ends in A. The search covers two-hop round trips (A -> X -> A, buying on one pool and selling on
 // another) and three-hop cycles in both directions (A -> B -> M -> A and A -> M -> B -> A, where B
-// is the other of USDC/WETH), for every configured middle asset, at the requested principal and
-// 1/2, 1/4 and 1/8 of it. Every hop may use any pool the router can trade on the chain searched:
+// is the other of USDC/WETH), for every configured middle asset, at the borrow
+// sizes the caller asks for. Every hop may use any pool the router can trade on the chain searched:
 // Uniswap V3 fee tiers and Aero CL pools, plus on Base legacy Aerodrome Slipstream, volatile and
 // stable pools. Each route's
 // edge is its quoted output minus principal and Aave's premium at that size; gas is charged by

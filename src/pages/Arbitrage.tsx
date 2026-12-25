@@ -126,7 +126,7 @@ import {
   spreadModel,
   spreadModelSeed,
 } from "@/lib/amm/cross-dex-legs";
-import { liveFlashPreview, liveSizedFlash, routeLabel } from "@/lib/amm/flash-preview";
+import { liveSizedFlash, routeLabel } from "@/lib/amm/flash-preview";
 import {
   type AtomicSpreadLoan,
   atomicSpreadSteps,
@@ -1517,7 +1517,7 @@ export default function Arbitrage() {
         flashBorrowAmount > 0 ? parseUnits(flashBorrowAmount.toString(), assetConfig.decimals) : 0n;
       // Every quote and the Aave premium are read at one block of the selected chain.
       const block = await flashChain.client.getBlockNumber();
-      const preview = await liveFlashPreview(
+      const preview = await liveSizedFlash(
         quoteClientAtBlock(flashChain.client, block),
         flashChain.venues,
         flashChain.aavePool,
@@ -1650,7 +1650,7 @@ export default function Arbitrage() {
                 }
               : chain.assets.USDC;
         const borrowAmountBigInt = parseUnits(borrowAmount.toString(), assetConfig.decimals);
-        // What is actually borrowed: the searched route may pick a smaller size than entered.
+        // What is actually borrowed: the search picks the most profitable size up to the maximum.
         let sentPrincipal = borrowAmountBigInt;
 
         // Atomic router: price the cycle live on Uniswap V3 and run it as one generic step. The router
@@ -1674,8 +1674,8 @@ export default function Arbitrage() {
             isAutoDispatchingRef.current = false;
             return;
           }
-          // Same search as the panel, pinned to one block: every middle asset, both directions and
-          // four borrow sizes up to the entered amount. The best route may borrow less.
+          // Same search as the panel, pinned to one block: every route, at the most profitable size
+          // up to the entered maximum.
           const quoteBlock = await chain.client.getBlockNumber();
           const pinned = quoteClientAtBlock(chain.client, quoteBlock);
           // A triangle is re-quoted through the scanned middle asset only, which keeps it fast.
@@ -1688,7 +1688,7 @@ export default function Arbitrage() {
                 borrowAmountBigInt,
                 true
               )
-            : await liveFlashPreview(
+            : await liveSizedFlash(
                 pinned,
                 chain.venues,
                 chain.aavePool,
@@ -3429,7 +3429,7 @@ export default function Arbitrage() {
                           </div>
                           <p className="text-[10px] text-slate-500">
                             {triFunding === "FLASH"
-                              ? "Checks every route at 1/256 of this, then finds the most profitable size for any that pays. Your wallet pays only gas."
+                              ? "Checks every route with a small loan first, then finds the most profitable size for any that pays. Your wallet pays only gas."
                               : "Sized from your native ETH balance."}
                           </p>
                         </div>
@@ -4431,13 +4431,16 @@ export default function Arbitrage() {
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="flashAmount">Borrow Capital Amount</Label>
+                      <Label htmlFor="flashAmount">Maximum to Borrow</Label>
                       <Input
                         id="flashAmount"
                         type="number"
                         value={flashBorrowAmount}
                         onChange={(e) => setFlashBorrowAmount(parseFloat(e.target.value) || 0)}
                       />
+                      <p className="text-[11px] text-gray-500" data-testid="flash-size-note">
+                        The search finds the most profitable loan up to this amount.
+                      </p>
                     </div>
                   </div>
 
@@ -4679,7 +4682,7 @@ export default function Arbitrage() {
 }
 
 type FlashPreviewData =
-  | (Awaited<ReturnType<typeof liveFlashPreview>> & { decimals: number; block: bigint })
+  | (Awaited<ReturnType<typeof liveSizedFlash>> & { decimals: number; block: bigint })
   | { kind: "held"; reason: string };
 
 /** The live "Flash Loan Economics" box: principal, Aave's fee, the route and its result before gas. */
@@ -4790,10 +4793,10 @@ function FlashPreviewBox({
           <p className="font-semibold text-slate-700">Live route search</p>
           <p>
             {d.search.candidates} assets · round trips and 3-hop cycles both ways ·{" "}
-            {d.search.sizes.length} sizes · every {chain.venueText} pool on {d.search.pairs} pairs
-            on {chain.name} · {d.search.routesScreened} routes screened ·{" "}
-            {d.search.fullPathsVerified} complete paths verified. Sizes searched:{" "}
-            {d.search.sizes.map((x) => fmt(x)).join(", ")} {asset}.
+            {d.search.sizes.length} {d.search.sizes.length === 1 ? "size" : "sizes"} · every{" "}
+            {chain.venueText} pool on {d.search.pairs} pairs on {chain.name} ·{" "}
+            {d.search.routesScreened} routes screened · {d.search.fullPathsVerified} complete paths
+            verified. Sizes searched: {d.search.sizes.map((x) => fmt(x)).join(", ")} {asset}.
           </p>
           {d.search.rpcUnavailable > 0 && (
             <p className="text-amber-700">
@@ -4802,6 +4805,12 @@ function FlashPreviewBox({
             </p>
           )}
           <p>{d.search.rows.filter((r) => r.edge > 0n).length} routes positive before gas.</p>
+          {!profitable && (
+            <p data-testid="flash-size-reason">
+              Every route was checked with a {fmt(d.principal)} {asset} loan, where price impact is
+              smallest. None paid, so larger loans would lose more.
+            </p>
+          )}
           <table className="w-full text-left">
             <thead>
               <tr>
