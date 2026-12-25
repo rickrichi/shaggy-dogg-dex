@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, TrendingUp, Zap } from "lucide-react";
+import { AlertTriangle, Loader2, Lock, TrendingUp, Zap } from "lucide-react";
 import { formatEther } from "viem";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -73,6 +73,24 @@ export function TriangularFlashPanel({
               ? "The ETH price is unavailable, so the profit target cannot be checked."
               : edgeUsd < minProfit
                 ? `The best route clears ${signedUsd(edgeUsd)} before gas, below your $${minProfit.toFixed(2)} target.`
+                : null;
+  // A faded "Execute" reads as broken, so the held button says what it is waiting for.
+  const heldLabel = !targetValid
+    ? "Enter a Minimum Profit"
+    : isError
+      ? "Live Quote Unavailable"
+      : !quote
+        ? isLoading
+          ? "Searching for a Route..."
+          : "Enter a Maximum Borrow"
+        : !route || route.edge <= 0n
+          ? "No Profitable Route Right Now"
+          : edgeUsd === null
+            ? "ETH Price Unavailable"
+            : edgeUsd < minProfit
+              ? `Waiting for a $${minProfit.toFixed(2)} Profit`
+              : walletProblem
+                ? "Wallet Not Ready"
                 : null;
 
   return (
@@ -236,7 +254,7 @@ export function TriangularFlashPanel({
             )}
             <Button
               onClick={onExecute}
-              disabled={isExecuting || !route || verdict !== null || walletProblem !== null}
+              disabled={isExecuting || heldLabel !== null}
               className="h-auto min-h-11 w-full whitespace-normal bg-gradient-to-r from-purple-600 to-rose-600 py-2.5 text-center font-bold text-white shadow-md hover:from-purple-700 hover:to-rose-700"
               size="lg"
             >
@@ -244,6 +262,11 @@ export function TriangularFlashPanel({
                 <>
                   <Loader2 className="mr-2 size-4 animate-spin" />
                   Checking route and fees...
+                </>
+              ) : heldLabel ? (
+                <>
+                  <Lock className="mr-2 size-4" />
+                  {heldLabel}
                 </>
               ) : (
                 <>

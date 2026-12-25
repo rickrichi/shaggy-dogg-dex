@@ -234,15 +234,15 @@ describe("Triangular tab funded by a flash loan", () => {
     fixture.triangle.mockResolvedValue(triangle("-0.01"));
     show();
     expect(await screen.findByText(/pays back less than Aave is owed/)).toBeVisible();
-    expect(execute()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "No Profitable Route Right Now" })).toBeDisabled();
     fixture.triangle.mockResolvedValue(triangle("0.001")); // $2, below the $5 default
     fireEvent.click(screen.getByRole("button", { name: "Refresh live quote" }));
     expect(
       await screen.findByText(/clears \+\$2\.00 before gas, below your \$5\.00/)
     ).toBeVisible();
-    expect(execute()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Waiting for a $5.00 Profit" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Minimum Net Profit (USD)"), { target: { value: "" } });
-    expect(execute()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Enter a Minimum Profit" })).toBeDisabled();
     expect(fixture.write).not.toHaveBeenCalled();
   });
 
@@ -266,7 +266,7 @@ describe("Triangular tab funded by a flash loan", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh live quote" }));
     expect(await screen.findByText(/Fresh live quote unavailable/)).toBeVisible();
     expect(screen.queryByText("+$1200.00")).toBeNull();
-    expect(execute()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Live Quote Unavailable" })).toBeDisabled();
   });
 
   it("needs a connected wallet on Base", async () => {
@@ -274,7 +274,7 @@ describe("Triangular tab funded by a flash loan", () => {
     fixture.connected = false;
     show();
     expect(await screen.findByText("Connect your wallet to execute.")).toBeVisible();
-    expect(execute()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Wallet Not Ready" })).toBeDisabled();
   });
 
   it("switches to wallet funding and back, leaving the Auto-Pilot's own setting alone", async () => {
