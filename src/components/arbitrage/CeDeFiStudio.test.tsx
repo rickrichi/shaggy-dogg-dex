@@ -7,10 +7,10 @@ import { CeDeFiStudio } from "./CeDeFiStudio";
 
 const stream = vi.hoisted(() => ({ isLive: false }));
 
-vi.mock("wagmi", () => ({
-  useGasPrice: () => ({ data: undefined }),
-  useReadContract: () => ({ data: undefined }),
+vi.mock("./BaseComparisonCard", () => ({
+  BaseComparisonCard: ({ symbol }: { symbol: string }) => <p>Base comparison for {symbol}</p>,
 }));
+vi.mock("./WorldExchangePrices", () => ({ WorldExchangePrices: () => null }));
 vi.mock("@/hooks/useLiveAccounts", () => ({
   useLiveAccounts: () => ({
     krakenAccount: null,
@@ -22,7 +22,20 @@ vi.mock("@/hooks/useLiveAccounts", () => ({
 vi.mock("@/hooks/useCeFiArbStream", () => ({
   useCeFiArbStream: () => ({
     lagMs: 0,
-    venues: [{ symbol: "ETH/USD", exchange: "kraken" }],
+    venues: [
+      {
+        symbol: "ETH/USD",
+        exchange: "kraken",
+        status: "connecting",
+        bid: null,
+        ask: null,
+        bidSize: null,
+        askSize: null,
+        ageMs: null,
+        takerFee: null,
+        error: null,
+      },
+    ],
     opportunities: [],
     isLive: stream.isLive,
     refetchSnapshot: vi.fn(),
@@ -58,4 +71,17 @@ it("keeps the connecting state until the stream is live", () => {
     </KrakenScannerProvider>
   );
   expect(screen.getByText("Connecting to exchange WebSockets...")).toBeVisible();
+});
+
+it.each([
+  ["ETH/USD", true],
+  ["ETH/USDC", true],
+  ["BTC/USD", false],
+])("compares %s with Base: %s", (symbol, shown) => {
+  render(
+    <KrakenScannerProvider>
+      <CeDeFiStudio initialSymbol={symbol} />
+    </KrakenScannerProvider>
+  );
+  expect(screen.queryByText(`Base comparison for ${symbol}`) !== null).toBe(shown);
 });

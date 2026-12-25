@@ -7,38 +7,30 @@ import {
   ArrowRight,
   CheckCircle2,
   Coins,
-  Flame,
   Globe,
   Key,
   Loader2,
-  Lock,
   RefreshCw,
-  ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
-import { type Address, parseEther } from "viem";
-import { useGasPrice, useReadContract } from "wagmi";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { UNISWAP_V2_ROUTER_ABI, UNISWAP_V3_QUOTER_V2_ABI } from "@/config/abis";
-import { UNISWAP_V3_QUOTER_V2_BASE } from "@/config/contracts";
 import { ARB_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
 import { useLiveAccounts } from "@/hooks/useLiveAccounts";
+import { BASE_COMPARABLE_PAIRS } from "@/lib/amm/cedefi-base";
 import { type KrakenTriangularRoute, useKrakenScanner } from "@/providers/KrakenScannerProvider";
 
+import { BaseComparisonCard } from "./BaseComparisonCard";
 import { KrakenTriangleJournal } from "./KrakenTriangleJournal";
 import { LiveVenueComparison } from "./LiveVenueComparison";
+import { WorldExchangePrices } from "./WorldExchangePrices";
 
 import type { Subscription, VenueState } from "@/types/crypto-arb";
-
-const BASE_UNISWAP_ROUTER: Address = "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24";
-const WETH_ADDRESS: Address = "0x4200000000000000000000000000000000000006";
-const USDC_ADDRESS: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
 const PAIR_THRESHOLDS: Record<string, { pct: string; bps: number }> = {
   "BTC/USDT": { pct: "0.10%", bps: 10 },
@@ -90,8 +82,6 @@ export function CeDeFiStudio({
   onBackToMatrix,
   onSelectSymbol,
 }: CeDeFiStudioProps) {
-  const { data: gasPriceData } = useGasPrice({ query: { refetchInterval: 10000 } });
-
   const [notional, setNotional] = useState<number>(1000);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(initialSymbol || "ETH/USD");
 
@@ -236,107 +226,6 @@ export function CeDeFiStudio({
     () => venues.filter((v: VenueState) => v.symbol === selectedSymbol),
     [venues, selectedSymbol]
   );
-
-  // Query live Uniswap V3 concentrated quoter for primary WETH/USDC price on Base (0.05% tier)
-  const { data: v3Quote } = useReadContract({
-    address: UNISWAP_V3_QUOTER_V2_BASE,
-    chainId: 8453,
-    abi: UNISWAP_V3_QUOTER_V2_ABI,
-    functionName: "quoteExactInputSingle",
-    args: [
-      {
-        tokenIn: WETH_ADDRESS,
-        tokenOut: USDC_ADDRESS,
-        amountIn: parseEther("1"),
-        fee: 500,
-        sqrtPriceLimitX96: 0n,
-      },
-    ],
-    query: {
-      refetchInterval: 12_000,
-      staleTime: 6_000,
-    },
-  });
-
-  // Query live Uniswap V2 router as fallback
-  const { data: wethUsdcQuote } = useReadContract({
-    address: BASE_UNISWAP_ROUTER,
-    chainId: 8453,
-    abi: UNISWAP_V2_ROUTER_ABI,
-    functionName: "getAmountsOut",
-    args: [parseEther("1"), [WETH_ADDRESS, USDC_ADDRESS]],
-    query: {
-      refetchInterval: 12_000,
-      staleTime: 6_000,
-    },
-  });
-
-  const onChainWethPrice = useMemo(() => {
-    if (v3Quote && Array.isArray(v3Quote) && (v3Quote[0] as bigint) > 0n) {
-      return Number(v3Quote[0]) / 1e6;
-    }
-    if (wethUsdcQuote && Array.isArray(wethUsdcQuote) && wethUsdcQuote.length > 1) {
-      return Number(wethUsdcQuote[1]) / 1e6;
-    }
-    return null;
-  }, [v3Quote, wethUsdcQuote]);
-
-  // Extract reference CEX prices for active pair from streaming venues
-  const activeVenues = useMemo(
-    () => venues.filter((v: VenueState) => v.symbol === selectedSymbol && v.status === "live"),
-    [venues, selectedSymbol]
-  );
-
-  const krakenVenue = useMemo(
-    () => venues.find((v: VenueState) => v.exchange === "kraken" && v.symbol === selectedSymbol),
-    [venues, selectedSymbol]
-  );
-
-  const bestAskVenue = useMemo(() => {
-    const asks = activeVenues.filter((v) => (v.ask ?? 0) > 0);
-    if (!asks.length) return undefined;
-    return asks.reduce((min, v) => (v.ask! < min.ask! ? v : min));
-  }, [activeVenues]);
-
-  const bestBidVenue = useMemo(() => {
-    const bids = activeVenues.filter((v) => (v.bid ?? 0) > 0);
-    if (!bids.length) return undefined;
-    return bids.reduce((max, v) => (v.bid! > max.bid! ? v : max));
-  }, [activeVenues]);
-
-  const cexRefAsk = krakenVenue?.ask ?? bestAskVenue?.ask ?? 0;
-  const cexRefBid = krakenVenue?.bid ?? bestBidVenue?.bid ?? 0;
-  const cexSpreadUsd = cexRefAsk > 0 && cexRefBid > 0 ? (cexRefAsk - cexRefBid).toFixed(2) : "0.00";
-
-  // Dynamic DEX reference price: uses live Base Uniswap quote for ETH pairs, or cross-market depth
-  const dexRefPrice = useMemo(() => {
-    if (selectedSymbol === "ETH/USDC" && onChainWethPrice && onChainWethPrice > 0) {
-      return onChainWethPrice;
-    }
-    return 0;
-  }, [selectedSymbol, onChainWethPrice, cexRefBid, cexRefAsk]);
-
-  const cexDexSpreadBps = useMemo(() => {
-    if (cexRefAsk <= 0 || dexRefPrice <= 0) return 0;
-    return Number((((dexRefPrice - cexRefAsk) / cexRefAsk) * 10000).toFixed(2));
-  }, [dexRefPrice, cexRefAsk]);
-
-  const baseGasCostUsd =
-    gasPriceData && dexRefPrice > 0
-      ? Number((Number(gasPriceData) / 1e9) * 0.00003 * dexRefPrice).toFixed(4)
-      : "0.0050";
-
-  // Net CeDeFi Profit after CEX Taker Fee (0.26%), DEX Swap Fee (0.30%), and Base L2 Gas
-  const grossProceeds = cexRefAsk > 0 ? (notional / cexRefAsk) * dexRefPrice : 0;
-  const cexFee = notional * 0.0026;
-  const dexFee = grossProceeds * 0.003;
-  const estNetProfitCeDeFi =
-    grossProceeds > 0 ? Number((grossProceeds - notional - cexFee - dexFee - 0.005).toFixed(2)) : 0;
-
-  // Real 0.50% (50 bps) dynamic slippage floor (NOT 1 wei)
-  const slippageBps = 50; // 0.50%
-  const expectedQtyBase = cexRefAsk > 0 ? notional / cexRefAsk : 0;
-  const minAmountOutFloor = expectedQtyBase * (1 - slippageBps / 10000);
 
   return (
     <div className="space-y-6">
@@ -1045,195 +934,18 @@ export function CeDeFiStudio({
         </CardContent>
       </Card>
 
-      {/* The on-chain reference is WETH/USDC only; never compare another denomination. */}
-      {selectedSymbol === "ETH/USDC" && dexRefPrice > 0 && (
-        <Card className="border-2 border-indigo-200 bg-gradient-to-br from-white via-indigo-50/20 to-purple-50/30 shadow-md">
-          <CardHeader className="pb-3">
-            <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Flame className="size-5 text-amber-500" />
-                  <CardTitle className="text-base font-bold text-slate-900">
-                    CeDeFi Spatial Arbitrage Engine (CEX ↔ Base Mainnet DEX)
-                  </CardTitle>
-                  <Badge className="border-indigo-300 bg-indigo-100 font-bold text-indigo-900">
-                    REFERENCE QUOTE
-                  </Badge>
-                </div>
-                <CardDescription className="text-xs">
-                  Cross-venue dislocation between institutional order book VWAP and on-chain Base
-                  AMM reserves.
-                </CardDescription>
-              </div>
-              <div className="text-right">
-                <span className="text-xs font-semibold text-slate-500">Base L2 Gas Estimate:</span>
-                <p className="font-mono text-xs font-bold text-emerald-600">
-                  ${baseGasCostUsd} USD
-                </p>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-              <div className="shadow-xs rounded-lg border border-slate-200 bg-white p-3">
-                <span className="text-[11px] font-semibold uppercase text-slate-500">
-                  Buy Leg (CEX VWAP)
-                </span>
-                <p className="mt-1 font-mono text-lg font-bold text-slate-900">
-                  ${cexRefAsk.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </p>
-                <span className="text-[11px] capitalize text-slate-500">
-                  {krakenVenue ? "Kraken" : "Best CEX"} L2 Ask (Spread: ${cexSpreadUsd})
-                </span>
-              </div>
+      <WorldExchangePrices symbol={selectedSymbol} venues={venues} />
 
-              <div className="shadow-xs rounded-lg border border-slate-200 bg-white p-3">
-                <span className="text-[11px] font-semibold uppercase text-slate-500">
-                  Sell Leg (Base AMM)
-                </span>
-                <p className="mt-1 font-mono text-lg font-bold text-slate-900">
-                  ${dexRefPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </p>
-                <span className="text-[11px] text-slate-500">
-                  {onChainWethPrice
-                    ? v3Quote
-                      ? "Live Uniswap V3 (0.05%) on Base"
-                      : "Live Uniswap V2 on Base"
-                    : "Base AMM Reference"}
-                </span>
-              </div>
-
-              <div className="shadow-xs rounded-lg border border-slate-200 bg-white p-3">
-                <span className="text-[11px] font-semibold uppercase text-slate-500">
-                  Gross Spread
-                </span>
-                <p
-                  className={`mt-1 font-mono text-lg font-bold ${
-                    cexDexSpreadBps > 0 ? "text-emerald-600" : "text-rose-600"
-                  }`}
-                >
-                  {cexDexSpreadBps > 0 ? `+${cexDexSpreadBps}` : cexDexSpreadBps} bps
-                </p>
-                <span className="text-[11px] text-slate-500">Pre-Fee Market Delta</span>
-              </div>
-
-              <div className="shadow-xs rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
-                <span className="text-[11px] font-bold uppercase text-indigo-700">
-                  Net PnL (After All Fees)
-                </span>
-                <p
-                  className={`mt-1 font-mono text-lg font-black ${
-                    estNetProfitCeDeFi > 0 ? "text-emerald-600" : "text-slate-600"
-                  }`}
-                >
-                  {estNetProfitCeDeFi > 0 ? `+$${estNetProfitCeDeFi}` : `$${estNetProfitCeDeFi}`}{" "}
-                  USD
-                </p>
-                <span className="text-[10px] text-slate-500">Incl. Taker, Swap & Gas</span>
-              </div>
-            </div>
-
-            {/* Capital Safety & Execution Gate Console */}
-            <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
-              <div className="flex flex-col justify-between gap-2 border-b border-amber-200/80 pb-3 sm:flex-row sm:items-center">
-                <div className="flex items-center gap-2">
-                  <Lock className="size-4 text-amber-700" />
-                  <span className="text-sm font-bold text-amber-950">
-                    CeDeFi Cross-Exchange Execution Gate
-                  </span>
-                  <Badge className="border-amber-300 bg-amber-100 font-mono text-[10px] font-bold text-amber-900">
-                    READ-ONLY API KEY ENFORCED
-                  </Badge>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-amber-800">
-                  <ShieldCheck className="size-4 text-emerald-600" />
-                  <span className="font-semibold">Dual-Leg Protection Active</span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-3">
-                <div className="space-y-1 rounded-lg border border-amber-200/70 bg-white/80 p-2.5">
-                  <span className="block font-bold text-slate-700">1. Kraken Account Gate</span>
-                  <p className="text-[11px] text-slate-600">
-                    {krakenAccount?.configured ? (
-                      <span className="font-medium text-emerald-700">
-                        ✓ Connected with Read-Only query key. Orders & withdrawals are blocked at
-                        the exchange level to protect your capital.
-                      </span>
-                    ) : (
-                      <span className="text-slate-500">
-                        Query key not configured. Telemetry disabled.
-                      </span>
-                    )}
-                  </p>
-                </div>
-
-                <div className="space-y-1 rounded-lg border border-amber-200/70 bg-white/80 p-2.5">
-                  <span className="block font-bold text-slate-700">2. Dual-Leg Hedging Guard</span>
-                  <p className="text-[11px] text-slate-600">
-                    Unhedged single-leg execution is strictly blocked. An isolated on-chain swap
-                    exposes funds to directional market drift and sandwich attacks.
-                  </p>
-                </div>
-
-                <div className="space-y-1 rounded-lg border border-amber-200/70 bg-white/80 p-2.5">
-                  <span className="block font-bold text-slate-700">3. Bounded Slippage Floor</span>
-                  <p className="text-[11px] text-slate-600">
-                    Calculated slippage floor is clamped at <strong>0.50% (50 bps)</strong> max
-                    depth tolerance ({minAmountOutFloor.toFixed(4)} min out), rejecting zero-floor
-                    swaps.
-                  </p>
-                </div>
-              </div>
-
-              {/* Stage / Verification Action Row */}
-              <div className="flex flex-col items-center justify-between gap-3 pt-1 sm:flex-row">
-                <div className="text-xs text-slate-600">
-                  {estNetProfitCeDeFi > 0 ? (
-                    <span className="font-semibold text-emerald-700">
-                      ● Spread is mathematically viable (+${estNetProfitCeDeFi} USD). Live trade
-                      dispatch is gated until two-sided trade API authorization is provisioned.
-                    </span>
-                  ) : (
-                    <div className="space-y-0.5">
-                      <span className="block font-semibold text-rose-700">
-                        🛑 Spread is unprofitable (${estNetProfitCeDeFi} USD). Anti-Loss gate blocks
-                        execution to preserve your capital.
-                      </span>
-                      <span className="block text-[11px] text-slate-500">
-                        Market equilibrium fee drag is 0.56% (56 bps). Engine automatically triggers
-                        during cross-venue price swings &gt; 56 bps.
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={fetchKrakenAccount}
-                    className="border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    <RefreshCw className="mr-1.5 size-3 text-slate-600" />
-                    Re-Verify Kraken API
-                  </Button>
-
-                  <Button
-                    size="sm"
-                    disabled
-                    className="cursor-not-allowed border border-amber-300 bg-amber-100 font-bold text-amber-900 shadow-none hover:bg-amber-100"
-                  >
-                    <Lock className="mr-1.5 size-3.5" />
-                    {estNetProfitCeDeFi > 0
-                      ? "Live Execution Gated (Query-Only Mode)"
-                      : "Execution Blocked (Negative Spread)"}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {BASE_COMPARABLE_PAIRS.includes(selectedSymbol) && (
+        <BaseComparisonCard
+          symbol={selectedSymbol}
+          notional={notional}
+          venues={venues}
+          opportunities={opportunities}
+          isLive={isLive}
+          krakenConfigured={Boolean(krakenAccount?.configured)}
+          onVerifyKraken={fetchKrakenAccount}
+        />
       )}
       {/* Pure CEX-to-CEX Spatial Arbitrage Spreads */}
       <Card className="border-slate-200 shadow-sm">
