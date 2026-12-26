@@ -7,10 +7,15 @@
 import type { Address } from "viem";
 import type { TriangularCandidate } from "@/lib/amm/bot-market-snapshot";
 
+const CBBTC = "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf" as Address;
+
+/** Besides USDC and WETH, the assets Base flash cycles may pass through: SOL and AERO are cheapest there. */
+export const BASE_FLASH_CONNECTORS: readonly Address[] = [CBBTC];
+
 export const TRIANGULAR_CANDIDATES: readonly TriangularCandidate[] = [
   {
     symbol: "cbBTC",
-    address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf" as Address,
+    address: CBBTC,
     decimals: 8,
   },
   {
@@ -50,6 +55,18 @@ export const TRIANGULAR_CANDIDATES: readonly TriangularCandidate[] = [
     decimals: 18,
   },
   { symbol: "DRV", address: "0x9d0E8f5b25384C7310CB8C6aE32C8fbeb645d083" as Address, decimals: 18 },
+  // Added 2026-12-25: the four with the cheapest cycles of 44 coins measured 11 times over 32 hours,
+  // each bought and sold back by a flash router on live state. Median best cycle after Aave's 0.05%
+  // at $1,000 / $10,000: EURC -0.09% / -0.11%, NVDAc -0.16% / -0.25%, SOL -0.17% / -0.51% (through
+  // cbBTC), VVV -0.32% / -0.42%.
+  { symbol: "EURC", address: "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42" as Address, decimals: 6 },
+  { symbol: "SOL", address: "0x311935Cd80B76769bF2ecC9D8Ab7635b2139cf82" as Address, decimals: 9 },
+  { symbol: "VVV", address: "0xacfE6019Ed1A7Dc6f7B508C02d1b04ec88cC21bf" as Address, decimals: 18 },
+  {
+    symbol: "NVDAc",
+    address: "0xb20000000000000000000078ee7ce2fe4908108c" as Address,
+    decimals: 8,
+  },
 ];
 
 /**

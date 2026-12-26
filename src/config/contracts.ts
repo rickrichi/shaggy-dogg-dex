@@ -113,6 +113,12 @@ export const UNISWAP_V3_QUOTER_V2_ARBITRUM: Address = "0x61fFE014bA17989E743c5F6
 export const UNISWAP_V3_ROUTER_ARBITRUM: Address = "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45";
 export const AAVE_V3_POOL_ARBITRUM: Address = "0x794a61358D6845594F94dc1DB02A252b5b4814aD";
 
+// MorphoFlashPool: Morpho's fee-free flash loans behind Aave's interface, for the flash router. Each
+// address is fixed by its code and its chain's Morpho address (deployments/morpho-flash-pool.json).
+export const MORPHO_FLASH_POOL_BASE: Address = "0x8B9111EfBBA5ac0C321421B873b64B0ee61ccD23";
+export const MORPHO_FLASH_POOL_ARBITRUM: Address = "0x23Ace1Ed9750ec271C75c11B69F2444092F34143";
+export const MORPHO_FLASH_POOL_ETHEREUM: Address = "0x8B9111EfBBA5ac0C321421B873b64B0ee61ccD23";
+
 // Ethereum mainnet, for the Flash Loans tab. Read on-chain 2026-12-25 (code, symbols, live quotes).
 export const UNISWAP_V3_FACTORY_ETHEREUM: Address = "0x1F98431c8aD98523631AE4a59f267346ea31F984";
 export const UNISWAP_V3_QUOTER_V2_ETHEREUM: Address = "0x61fFE014bA17989E743c5F6cB21bF9697530B21e";

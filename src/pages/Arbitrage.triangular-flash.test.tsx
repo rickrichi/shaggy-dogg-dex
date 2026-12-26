@@ -42,6 +42,13 @@ vi.mock("viem", async (original) => {
     }),
   };
 });
+// The router's own setting, read from the chain in the app.
+vi.mock("@/lib/amm/loan-pool", () => ({
+  routerLoanPool: async (_client: unknown, _router: string, pools: { aavePool: string }) => ({
+    address: pools.aavePool,
+    lender: "Aave",
+  }),
+}));
 vi.mock("sonner", () => ({
   toast: { loading: fixture.loading, error: fixture.error, success: vi.fn(), dismiss: vi.fn() },
 }));

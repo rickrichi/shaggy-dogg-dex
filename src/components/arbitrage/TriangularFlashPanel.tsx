@@ -10,8 +10,14 @@ import { Label } from "@/components/ui/label";
 import type { ReactNode } from "react";
 import type { FlashPreview } from "@/lib/amm/flash-preview";
 import type { FlashSearchRow } from "@/lib/amm/flash-search";
+import type { LoanPool } from "@/lib/amm/loan-pool";
 
-export type TriangularFlashQuote = FlashPreview & { block: bigint; ethUsd: number | null };
+export type TriangularFlashQuote = FlashPreview & {
+  block: bigint;
+  /** Who lends the WETH; Morpho charges no fee. */
+  lender: LoanPool["lender"];
+  ethUsd: number | null;
+};
 
 interface TriangularFlashPanelProps {
   /** The funding choice, shown first so it sits in the same place in both modes. */
@@ -35,7 +41,7 @@ interface TriangularFlashPanelProps {
 const amount = (wei: bigint) => Number(formatEther(wei)).toFixed(6);
 const signedUsd = (value: number) => `${value < 0 ? "-" : "+"}$${Math.abs(value).toFixed(2)}`;
 
-/** The Triangular tab when an Aave flash loan pays for the trade instead of the wallet. */
+/** The Triangular tab when a flash loan pays for the trade instead of the wallet. */
 export function TriangularFlashPanel({
   fundingChoice,
   maximum,
@@ -56,6 +62,7 @@ export function TriangularFlashPanel({
   const route = !isError && quote?.kind === "route" ? quote : null;
   const usd = (wei: bigint) => (quote?.ethUsd ? Number(formatEther(wei)) * quote.ethUsd : null);
   const edgeUsd = route ? usd(route.edge) : null;
+  const lender = quote?.lender ?? "Aave";
   const targetValid = Number.isFinite(minProfit) && minProfit >= 0;
   const verdict = !targetValid
     ? "Enter a minimum net profit of zero or more."
@@ -68,7 +75,7 @@ export function TriangularFlashPanel({
         : quote.kind === "held"
           ? quote.reason
           : route && route.edge <= 0n
-            ? "The best route pays back less than Aave is owed, so execution is held. A bigger loan would not change that."
+            ? `The best route pays back less than ${lender} is owed, so execution is held. A bigger loan would not change that.`
             : edgeUsd === null
               ? "The ETH price is unavailable, so the profit target cannot be checked."
               : edgeUsd < minProfit
@@ -103,9 +110,9 @@ export function TriangularFlashPanel({
               Triangular Cycle: {route ? labelRoute(route.cycle) : "searching Base"}
             </CardTitle>
             <CardDescription>
-              Aave lends the WETH, the cycle runs on Uniswap V3, Aero and Aerodrome, and the loan is
-              repaid in the same transaction. If it cannot repay and clear your profit target, the
-              whole trade is undone. Your wallet pays only gas.
+              {lender} lends the WETH, the cycle runs on Uniswap V3, Aero and Aerodrome, and the
+              loan is repaid in the same transaction. If it cannot repay and clear your profit
+              target, the whole trade is undone. Your wallet pays only gas.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -140,7 +147,8 @@ export function TriangularFlashPanel({
                   }
                 />
                 <p className="text-[11px] text-slate-500">
-                  Required after pool fees, Aave&apos;s fee and gas, and enforced by the contract.
+                  Required after pool fees, the loan&apos;s fee and gas, and enforced by the
+                  contract.
                 </p>
               </div>
             </div>
@@ -182,7 +190,7 @@ export function TriangularFlashPanel({
             {route && (
               <dl className="space-y-2 rounded-xl border border-purple-100 bg-white p-4 text-xs text-gray-500">
                 <div className="flex justify-between">
-                  <dt>Borrowed from Aave:</dt>
+                  <dt>Borrowed from {lender}:</dt>
                   <dd className="font-mono font-bold text-gray-900">
                     {amount(route.principal)} WETH
                   </dd>
@@ -194,7 +202,9 @@ export function TriangularFlashPanel({
                   </dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt>Aave fee ({(route.premiumBps / 100).toFixed(2)}%):</dt>
+                  <dt>
+                    {lender} fee ({(route.premiumBps / 100).toFixed(2)}%):
+                  </dt>
                   <dd className="font-mono text-slate-700">-{amount(route.premium)} WETH</dd>
                 </div>
                 <div className="flex items-center justify-between border-t pt-2 text-sm">
@@ -231,7 +241,7 @@ export function TriangularFlashPanel({
                       <tr>
                         <th>Cycle</th>
                         <th>Loan WETH</th>
-                        <th>After Aave fee</th>
+                        <th>{lender === "Morpho" ? "After loan" : "After Aave fee"}</th>
                       </tr>
                     </thead>
                     <tbody>

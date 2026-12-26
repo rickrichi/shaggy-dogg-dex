@@ -16,6 +16,7 @@ import {
   ARBITRUM_USDC,
   ARBITRUM_WETH,
   ETHEREUM_USDC,
+  MORPHO_FLASH_POOL_BASE,
 } from "@/config/contracts";
 import { stepInput } from "@/lib/amm/venue-cycles";
 
@@ -39,11 +40,16 @@ const fixture = vi.hoisted(() => ({
   wallet: undefined as { deployContract: (args: unknown) => Promise<string> } | undefined,
   receipt: vi.fn(),
   hold: null as string | null,
+  lender: "Aave" as "Aave" | "Morpho",
+  guard: vi.fn(),
   balance: 10n ** 18n,
 }));
 vi.mock("@/lib/amm/trade-guards", async (original) => ({
   ...(await original<typeof import("@/lib/amm/trade-guards")>()),
-  checkTrade: async () => ({ hold: fixture.hold, usdcUsd: 1, balanceWei: fixture.balance }),
+  checkTrade: async (...args: unknown[]) => {
+    fixture.guard(...args);
+    return { hold: fixture.hold, usdcUsd: 1, balanceWei: fixture.balance };
+  },
 }));
 vi.mock("viem", async (original) => {
   const actual = await original<typeof import("viem")>();
@@ -53,10 +59,23 @@ vi.mock("viem", async (original) => {
       ...actual.createPublicClient(options),
       getBlockNumber: async () => 123n,
       simulateContract: fixture.simulate,
+      getCode: async () => "0x60",
+      readContract: async () => "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
       waitForTransactionReceipt: fixture.receipt,
     }),
   };
 });
+// The router's own setting, read from the chain in the app.
+vi.mock("@/lib/amm/loan-pool", () => ({
+  routerLoanPool: async (
+    _client: unknown,
+    _router: string,
+    pools: { aavePool: string; morphoPool: string }
+  ) =>
+    fixture.lender === "Morpho"
+      ? { address: pools.morphoPool, lender: "Morpho" }
+      : { address: pools.aavePool, lender: "Aave" },
+}));
 vi.mock("sonner", () => ({
   toast: { loading: fixture.loading, error: fixture.error, success: vi.fn(), dismiss: vi.fn() },
 }));
@@ -185,6 +204,8 @@ function show() {
 
 beforeEach(() => {
   fixture.hold = null;
+  fixture.lender = "Aave";
+  fixture.guard.mockReset();
   fixture.balance = 10n ** 18n;
   window.scrollTo = vi.fn();
   fixture.preview.mockReset();
@@ -272,7 +293,7 @@ describe("Flash Loans tab route search", () => {
     show();
     const search = await screen.findByTestId("flash-search");
     expect(search).toHaveTextContent(
-      "8 assets · round trips and 3-hop cycles both ways · 4 sizes · every Uniswap V3, Aero and Aerodrome pool on 17 pairs on Base · 100 routes screened · 100 complete paths verified"
+      "8 assets · round trips and 3-hop cycles both ways, also through cbBTC · 4 sizes · every Uniswap V3, Aero and Aerodrome pool on 17 pairs on Base · 100 routes screened · 100 complete paths verified"
     );
     expect(screen.getByTestId("route-venues")).toHaveTextContent(
       "Aerodrome CL ts100 / Uniswap V3 0.05% / Uniswap V3 0.01%"
@@ -316,7 +337,9 @@ describe("Flash Loans tab route search", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/Uniswap V2/)).toBeNull();
     expect(
-      screen.getByText(/Sends only when the best route covers Aave's fee, your minimum profit and/)
+      screen.getByText(
+        /Sends only when the best route covers the loan's fee, your minimum profit and/
+      )
     ).toHaveTextContent("a revert loses no capital, only its gas.");
     expect(screen.queryByText(/\$0 capital loss/)).toBeNull();
   });
@@ -375,6 +398,54 @@ describe("Flash Loans tab route search", () => {
     );
     // The last step must return at least what Aave is owed.
     expect(second.amountOutMinimum).toBeGreaterThanOrEqual(SELECTED + parseUnits("3.125", 6));
+  });
+
+  it("prices and guards a free loan when the router borrows from Morpho", async () => {
+    fixture.lender = "Morpho";
+    fixture.preview.mockImplementation(async () => {
+      const p = routePreview();
+      return p.kind === "route"
+        ? {
+            ...p,
+            premiumBps: 0,
+            premium: 0n,
+            owed: p.principal,
+            edge: p.cycle.amountOut - p.principal,
+          }
+        : p;
+    });
+    show();
+    expect(await screen.findByText("Morpho Flash Fee (0.00%, live):")).toBeInTheDocument();
+    expect(screen.getByTestId("flash-search")).toHaveTextContent("also through cbBTC");
+    fireEvent.click(screen.getByRole("button", { name: /Dispatch Live Free Flash Loan/ }));
+    await waitFor(() => expect(fixture.write).toHaveBeenCalled());
+    // Every search used the free pool, and the router must really borrow from it.
+    expect(fixture.preview.mock.calls.every((call) => call[2] === MORPHO_FLASH_POOL_BASE)).toBe(
+      true
+    );
+    expect(fixture.guard.mock.calls.at(-1)?.[3]).toMatchObject({
+      aavePool: MORPHO_FLASH_POOL_BASE,
+    });
+  });
+
+  it("switches the router to free loans with one wallet request", async () => {
+    fixture.write.mockImplementation(async () => {
+      fixture.lender = "Morpho";
+      return "0x1";
+    });
+    fixture.receipt.mockResolvedValue({ status: "success" });
+    show();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Switch this router to free loans" })
+    );
+    expect(await screen.findByText("Loans come from Morpho: no fee.")).toBeInTheDocument();
+    expect(fixture.write).toHaveBeenCalledTimes(1);
+    expect(fixture.write.mock.calls[0]?.[0]).toMatchObject({
+      functionName: "setAavePool",
+      args: [MORPHO_FLASH_POOL_BASE],
+      chainId: 8453,
+    });
+    expect(await screen.findByRole("button", { name: /Dispatch Live Free/ })).toBeInTheDocument();
   });
 
   it("sends nothing when a safety check fails or the wallet cannot pay the gas", async () => {

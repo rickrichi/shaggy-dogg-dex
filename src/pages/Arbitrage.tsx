@@ -58,6 +58,7 @@ import {
 
 import { CeDeFiStudio } from "@/components/arbitrage/CeDeFiStudio";
 import { LiveDeskTab } from "@/components/arbitrage/LiveDeskTab";
+import { LoanSource } from "@/components/arbitrage/LoanSource";
 import { PAIR_MATRIX_DATA, PairMatrix100 } from "@/components/arbitrage/PairMatrix100";
 import { ProfitabilityForensicsPanel } from "@/components/arbitrage/ProfitabilityForensicsPanel";
 import { RecentWinners } from "@/components/arbitrage/RecentWinners";
@@ -91,6 +92,9 @@ import {
   ARBITRUM_WETH,
   ETHEREUM_USDC,
   ETHEREUM_WETH,
+  MORPHO_FLASH_POOL_ARBITRUM,
+  MORPHO_FLASH_POOL_BASE,
+  MORPHO_FLASH_POOL_ETHEREUM,
   UNISWAP_V3_FACTORY_ARBITRUM,
   UNISWAP_V3_FACTORY_BASE,
   UNISWAP_V3_FACTORY_ETHEREUM,
@@ -104,6 +108,7 @@ import {
 import { ARB_PRIVATE_API } from "@/config/crypto-arb";
 import {
   ARBITRUM_FLASH_CANDIDATES,
+  BASE_FLASH_CONNECTORS,
   ETHEREUM_FLASH_CANDIDATES,
   TRIANGULAR_CANDIDATES,
 } from "@/config/triangular-candidates";
@@ -155,6 +160,7 @@ import {
   MEASURED_GAS_UNITS,
   screeningGasUsd,
 } from "@/lib/amm/gas-cost";
+import { type LoanPool, routerLoanPool } from "@/lib/amm/loan-pool";
 import {
   buildProfitabilityReport,
   compareForensicSizes,
@@ -463,6 +469,8 @@ interface FlashChain {
   readonly venueText: string;
   readonly venues: FlashVenues;
   readonly aavePool: Address;
+  /** Lends without a fee to routers whose admin points them at it. */
+  readonly morphoPool: Address;
   readonly client: Pick<
     PublicClient,
     | "getBalance"
@@ -490,8 +498,13 @@ const BASE_FLASH_CHAIN: FlashChain = {
   id: BASE_CHAIN_ID,
   name: "Base",
   venueText: "Uniswap V3, Aero and Aerodrome",
-  venues: { ...BOT_QUOTE_VENUES, aeroCl: { ...AERO_CL, factory: AERO_CL_FACTORY_BASE } },
+  venues: {
+    ...BOT_QUOTE_VENUES,
+    aeroCl: { ...AERO_CL, factory: AERO_CL_FACTORY_BASE },
+    connectors: BASE_FLASH_CONNECTORS,
+  },
   aavePool: BASE_AAVE_POOL,
+  morphoPool: MORPHO_FLASH_POOL_BASE,
   client: BASE_QUOTE_CLIENT,
   explorer: "https://basescan.org",
   assets: {
@@ -517,6 +530,7 @@ const ETHEREUM_FLASH_CHAIN: FlashChain = {
     candidates: ETHEREUM_FLASH_CANDIDATES,
   },
   aavePool: AAVE_V3_POOL_ETHEREUM,
+  morphoPool: MORPHO_FLASH_POOL_ETHEREUM,
   client: ETHEREUM_QUOTE_CLIENT,
   explorer: "https://etherscan.io",
   assets: {
@@ -546,6 +560,7 @@ const ARBITRUM_FLASH_CHAIN: FlashChain = {
     candidates: ARBITRUM_FLASH_CANDIDATES,
   },
   aavePool: AAVE_V3_POOL_ARBITRUM,
+  morphoPool: MORPHO_FLASH_POOL_ARBITRUM,
   client: ARBITRUM_QUOTE_CLIENT,
   explorer: "https://arbiscan.io",
   assets: {
@@ -565,10 +580,10 @@ const FLASH_CHAINS: readonly FlashChain[] = [
   ARBITRUM_FLASH_CHAIN,
   ETHEREUM_FLASH_CHAIN,
 ];
-/** What a chain's flash router must be for a trade to go through it. */
-const flashRouterOf = (chain: FlashChain, address: Address) => ({
+/** What a flash router must be for a trade to go through it, borrowing from the pool it was priced on. */
+const flashRouterOf = (address: Address, loan: LoanPool) => ({
   address,
-  aavePool: chain.aavePool,
+  aavePool: loan.address,
   creationCode: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.bytecode,
 });
 const flashChainById = (id: number): FlashChain =>
@@ -810,25 +825,35 @@ export default function Arbitrage() {
     isSavedAmount
   );
   const triTabBorrows = activeArbitrageTab === "triangular" && triTabFunding === "FLASH";
+  const [customBorrowerAddress, setCustomBorrowerAddress] = useState<string>(() => {
+    const stored = localStorage.getItem(DEFAULT_ATOMIC_ROUTER_KEY);
+    if (!stored || !isAddress(stored) || LEGACY_ATOMIC_ROUTERS.has(stored.toLowerCase())) {
+      return DEPLOYED_ATOMIC_ROUTER;
+    }
+    return stored;
+  });
   const triFlashQuote = useQuery({
-    queryKey: ["triangular-flash-quote", triTabMaxBorrow],
+    queryKey: ["triangular-flash-quote", triTabMaxBorrow, customBorrowerAddress],
     enabled: triTabBorrows && Number.isFinite(triTabMaxBorrow) && triTabMaxBorrow > 0,
     refetchInterval: 20_000,
     queryFn: async (): Promise<TriangularFlashQuote> => {
-      const { client, venues, aavePool } = BASE_FLASH_CHAIN;
-      const block = await client.getBlockNumber();
+      const { client, venues } = BASE_FLASH_CHAIN;
+      const [block, loan] = await Promise.all([
+        client.getBlockNumber(),
+        routerLoanPool(client, customBorrowerAddress, BASE_FLASH_CHAIN),
+      ]);
       const [preview, ethUsd] = await Promise.all([
         liveSizedFlash(
           quoteClientAtBlock(client, block),
           venues,
-          aavePool,
+          loan.address,
           "WETH",
           parseEther(triTabMaxBorrow.toString()),
           true
         ),
         liveEthUsd(client, venues.uniswapV3Quoter, venues.weth, venues.usdc).catch(() => null),
       ]);
-      return { ...preview, block, ethUsd: ethUsd || null };
+      return { ...preview, block, lender: loan.lender, ethUsd: ethUsd || null };
     },
   });
   const [triInitialWeth, setTriInitialWeth] = useState<number>(1.0);
@@ -1222,7 +1247,13 @@ export default function Arbitrage() {
   const [atomicRoute, setAtomicRoute] = useState<
     | { status: "loading" }
     | { status: "none" }
-    | { status: "ready"; quote: AtomicSpreadLoan; quotedAt: number; block: bigint }
+    | {
+        status: "ready";
+        quote: AtomicSpreadLoan;
+        lender: LoanPool["lender"];
+        quotedAt: number;
+        block: bigint;
+      }
   >({ status: "loading" });
   const isCrossDexTab = activeArbitrageTab === "dualpool";
   useEffect(() => {
@@ -1236,16 +1267,21 @@ export default function Arbitrage() {
     const principal = parseEther(dualUnits.toString());
     const quoteNow = async () => {
       try {
-        const block = await BASE_QUOTE_CLIENT.getBlockNumber();
+        const [block, loan] = await Promise.all([
+          BASE_QUOTE_CLIENT.getBlockNumber(),
+          routerLoanPool(BASE_QUOTE_CLIENT, customBorrowerAddress, BASE_FLASH_CHAIN),
+        ]);
         const quote = await liveAtomicSpread(
           quoteClientAtBlock(BASE_QUOTE_CLIENT, block),
           BOT_QUOTE_VENUES,
-          BASE_AAVE_POOL,
+          loan.address,
           principal
         );
         if (!cancelled)
           setAtomicRoute(
-            quote ? { status: "ready", quote, quotedAt: Date.now(), block } : { status: "none" }
+            quote
+              ? { status: "ready", quote, lender: loan.lender, quotedAt: Date.now(), block }
+              : { status: "none" }
           );
       } catch {
         if (!cancelled) setAtomicRoute({ status: "none" });
@@ -1523,13 +1559,6 @@ export default function Arbitrage() {
     isSavedAmount
   );
   const [flashVipTier, setFlashVipTier] = useState<number>(3);
-  const [customBorrowerAddress, setCustomBorrowerAddress] = useState<string>(() => {
-    const stored = localStorage.getItem(DEFAULT_ATOMIC_ROUTER_KEY);
-    if (!stored || !isAddress(stored) || LEGACY_ATOMIC_ROUTERS.has(stored.toLowerCase())) {
-      return DEPLOYED_ATOMIC_ROUTER;
-    }
-    return stored;
-  });
   const [isExecutingFlash, setIsExecutingFlash] = useState<boolean>(false);
   // "wallet": the wallet has not answered yet, nothing is sent. "chain": sent, waiting for its block.
   const [routerDeploy, setRouterDeploy] = useState<"idle" | "wallet" | "chain">("idle");
@@ -1568,9 +1597,15 @@ export default function Arbitrage() {
   const isFlashAtomicRouter = offBase ? isAddress(flashChainRouter) : isAtomicRouter;
   const isFlashWalletChain = chainId === flashChain.id;
 
-  // Live economics: the same route and Aave premium "Dispatch Live Aave Flash Loan" would use.
+  // Live economics: the same route and loan fee the Dispatch button would use.
   const flashPreview = useQuery({
-    queryKey: ["flash-preview", flashChain.id, flashBorrowAsset, flashBorrowAmount],
+    queryKey: [
+      "flash-preview",
+      flashChain.id,
+      flashBorrowAsset,
+      flashBorrowAmount,
+      flashRouterInput,
+    ],
     refetchInterval: 20_000,
     queryFn: async () => {
       if (flashBorrowAsset !== "USDC" && flashBorrowAsset !== "WETH") {
@@ -1579,23 +1614,29 @@ export default function Arbitrage() {
       const assetConfig = flashChain.assets[flashBorrowAsset];
       const principal =
         flashBorrowAmount > 0 ? parseUnits(flashBorrowAmount.toString(), assetConfig.decimals) : 0n;
-      // Every quote and the Aave premium are read at one block of the selected chain.
-      const block = await flashChain.client.getBlockNumber();
+      // Every quote and the loan fee are read at one block of the selected chain.
+      const [block, loan] = await Promise.all([
+        flashChain.client.getBlockNumber(),
+        routerLoanPool(flashChain.client, flashRouterInput, flashChain),
+      ]);
       const preview = await liveSizedFlash(
         quoteClientAtBlock(flashChain.client, block),
         flashChain.venues,
-        flashChain.aavePool,
+        loan.address,
         flashBorrowAsset,
         principal
       );
       return {
         ...preview,
         asset: flashBorrowAsset as "USDC" | "WETH",
+        lender: loan.lender,
         decimals: assetConfig.decimals,
         block,
       };
     },
   });
+
+  const refetchFlashPreview = flashPreview.refetch;
 
   const handleDeployAtomicRouter = useCallback(async () => {
     if (!walletClient || !address) {
@@ -1677,6 +1718,37 @@ export default function Arbitrage() {
     }
   }, [walletClient, address, chainId, flashChain, switchChain, publicClient, addTerminalLog]);
 
+  const handleSwitchLoanPool = useCallback(
+    async (pool: LoanPool) => {
+      const chain = flashChain;
+      if (chainId !== chain.id) {
+        toast.error(`Please switch your wallet to ${chain.name} (Chain ID ${chain.id}).`);
+        if (switchChain) switchChain({ chainId: chain.id });
+        return;
+      }
+      const toastId = toast.loading(`Approve in your wallet: borrow from ${pool.lender}.`);
+      try {
+        const hash = await writeContractAsync({
+          address: flashRouterInput as Address,
+          abi: LAUNCHPAD_ARTIFACTS.AtomicFlashArbitrageRouter.abi,
+          functionName: "setAavePool",
+          args: [pool.address],
+          chainId: chain.id,
+        });
+        const receipt = await chain.client.waitForTransactionReceipt({ hash });
+        if (receipt.status !== "success") throw new Error(`The change failed: ${hash}`);
+        toast.success(`This router now borrows from ${pool.lender}`, { id: toastId });
+        await refetchFlashPreview();
+      } catch (err: unknown) {
+        toast.error("The loan source was not changed", {
+          id: toastId,
+          description: err instanceof Error ? err.message.split("\n")[0] : "Unknown error",
+        });
+      }
+    },
+    [flashChain, flashRouterInput, chainId, switchChain, writeContractAsync, refetchFlashPreview]
+  );
+
   const handleExecuteLiveFlashLoan = useCallback(
     async (maySubmit?: () => boolean, triangle?: TriangleLoan) => {
       if (maySubmit && !maySubmit()) return;
@@ -1719,7 +1791,7 @@ export default function Arbitrage() {
       setIsExecutingFlash(true);
       isAutoDispatchingRef.current = true;
       const toastId = toast.loading(
-        `Searching live routes for a flash loan of up to ${borrowAmount.toLocaleString()} ${borrowAsset} from Aave v3...`
+        `Searching live routes for a flash loan of up to ${borrowAmount.toLocaleString()} ${borrowAsset}...`
       );
 
       try {
@@ -1741,14 +1813,15 @@ export default function Arbitrage() {
         let sentPrincipal = borrowAmountBigInt;
 
         // Atomic router: price the cycle live on Uniswap V3 and run it as one generic step. The router
-        // reverts unless it ends with principal + Aave premium + minNetProfit.
+        // reverts unless it ends with principal + the loan's fee + minNetProfit.
         let genericArgs: FlashArbitrageArgs | null = null;
         let feeWei = 0n;
+        const loan = await routerLoanPool(chain.client, routerAddress, chain);
         const guardCheck = checkTrade(
           chain.client,
           chain.feeds,
           address,
-          flashRouterOf(chain, routerAddress)
+          flashRouterOf(routerAddress, loan)
         );
         if (atomic) {
           if (borrowAsset !== "USDC" && borrowAsset !== "WETH") {
@@ -1770,7 +1843,7 @@ export default function Arbitrage() {
             ? await liveSizedFlash(
                 pinned,
                 { ...chain.venues, candidates: [triangle.mid] },
-                chain.aavePool,
+                loan.address,
                 "WETH",
                 borrowAmountBigInt,
                 true
@@ -1778,7 +1851,7 @@ export default function Arbitrage() {
             : await liveSizedFlash(
                 pinned,
                 chain.venues,
-                chain.aavePool,
+                loan.address,
                 borrowAsset,
                 borrowAmountBigInt
               );
@@ -1787,7 +1860,7 @@ export default function Arbitrage() {
             addTerminalLog(
               "warn",
               preview.kind === "route"
-                ? `🛡️ [HELD] Best of ${preview.search.fullPathsVerified} verified ${chain.venueText} cycles on ${chain.name} (${routeLabel(preview.cycle.tokens, chain.venues)}, ${fmt(preview.principal)} ${borrowAsset}) returns ${fmt(preview.cycle.amountOut)}; Aave needs ${fmt(preview.owed)}. Nothing sent.`
+                ? `🛡️ [HELD] Best of ${preview.search.fullPathsVerified} verified ${chain.venueText} cycles on ${chain.name} (${routeLabel(preview.cycle.tokens, chain.venues)}, ${fmt(preview.principal)} ${borrowAsset}) returns ${fmt(preview.cycle.amountOut)}; ${loan.lender} needs ${fmt(preview.owed)}. Nothing sent.`
                 : `🛡️ [HELD] ${preview.reason} Nothing sent.`
             );
             toast.error("No profitable cycle right now", {
@@ -1855,7 +1928,7 @@ export default function Arbitrage() {
           if (!genericArgs) {
             addTerminalLog(
               "warn",
-              `[HELD] Could not verify that the cycle edge of ${fmt(edge)} ${borrowAsset} after Aave's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
+              `[HELD] Could not verify that the cycle edge of ${fmt(edge)} ${borrowAsset} after the loan's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
             );
             toast.error("Not profitable after target and gas", {
               id: toastId,
@@ -1867,7 +1940,7 @@ export default function Arbitrage() {
           }
           addTerminalLog(
             "info",
-            `📈 [CYCLE] ${cycle.hops.map((h) => poolLabel(h.pool)).join(" / ")} via ${routeLabel(cycle.tokens, chain.venues)} on ${chain.name} returns ${fmt(cycle.amountOut)} ${borrowAsset} for ${fmt(principal)} (Aave fee ${premiumBps} bps).`
+            `📈 [CYCLE] ${cycle.hops.map((h) => poolLabel(h.pool)).join(" / ")} via ${routeLabel(cycle.tokens, chain.venues)} on ${chain.name} returns ${fmt(cycle.amountOut)} ${borrowAsset} for ${fmt(principal)} (${loan.lender} fee ${premiumBps} bps).`
           );
         }
 
@@ -1922,7 +1995,7 @@ export default function Arbitrage() {
 
             toast.error("Pre-Flight Simulation Reverted", {
               id: toastId,
-              description: `Simulation reverted: ${isAntiLoss ? "Insufficient arbitrage spread to cover Aave fee and gas." : revertReason}. Your wallet was protected from paying wasted gas.`,
+              description: `Simulation reverted: ${isAntiLoss ? "Insufficient arbitrage spread to cover the loan's fee and gas." : revertReason}. Your wallet was protected from paying wasted gas.`,
             });
 
             setIsExecutingFlash(false);
@@ -1960,7 +2033,7 @@ export default function Arbitrage() {
           });
         }
 
-        toast.success(`Aave v3 flash loan submitted on ${chain.name}`, {
+        toast.success(`${loan.lender} flash loan submitted on ${chain.name}`, {
           id: toastId,
           description: `Tx: ${hash.substring(0, 10)}...${hash.substring(hash.length - 8)}`,
         });
@@ -1969,7 +2042,7 @@ export default function Arbitrage() {
           id: `tx-${Date.now()}`,
           txHash: hash,
           type: "AAVE_FLASH_LOAN",
-          summary: `Flash Loan ${formatUnits(sentPrincipal, assetConfig.decimals)} ${borrowAsset} via Aave v3 on ${chain.name}${genericArgs ? " (quoted cycle)" : ""}`,
+          summary: `Flash Loan ${formatUnits(sentPrincipal, assetConfig.decimals)} ${borrowAsset} via ${loan.lender} on ${chain.name}${genericArgs ? " (quoted cycle)" : ""}`,
           timestamp: new Date().toLocaleTimeString(),
           status: "SUBMITTED",
           explorerUrl: `${chain.explorer}/tx/${hash}`,
@@ -2158,10 +2231,11 @@ export default function Arbitrage() {
           BASE_AAVE_POOL,
           BOT_QUOTE_VENUES
         );
+        const loan = await routerLoanPool(context.client, customBorrowerAddress, BASE_FLASH_CHAIN);
         const quote = await liveAtomicSpread(
           context.client,
           BOT_QUOTE_VENUES,
-          BASE_AAVE_POOL,
+          loan.address,
           amount
         );
         const owed = amount + (quote?.premium ?? 0n);
@@ -2169,7 +2243,7 @@ export default function Arbitrage() {
           addTerminalLog(
             "warn",
             quote
-              ? `[HELD] Atomic spread returns ${formatUnits(quote.wethOut, 18)} WETH. Aave needs ${formatUnits(owed, 18)} WETH.`
+              ? `[HELD] Atomic spread returns ${formatUnits(quote.wethOut, 18)} WETH. ${loan.lender} needs ${formatUnits(owed, 18)} WETH.`
               : "[HELD] No current atomic spread quote."
           );
           toast.error("No profitable two-sided spread right now", {
@@ -2186,7 +2260,7 @@ export default function Arbitrage() {
           BASE_QUOTE_CLIENT,
           BASE_FLASH_CHAIN.feeds,
           address,
-          flashRouterOf(BASE_FLASH_CHAIN, router)
+          flashRouterOf(router, loan)
         );
         const ethUsd = context.ethUsd;
         const args = await feeCheckedFlashArgs(
@@ -2214,7 +2288,7 @@ export default function Arbitrage() {
         if (!args) {
           addTerminalLog(
             "warn",
-            `[HELD] Could not verify that the spread edge of ${formatUnits(edge, 18)} WETH after Aave's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
+            `[HELD] Could not verify that the spread edge of ${formatUnits(edge, 18)} WETH after the loan's fee covers the $${minNetProfitTarget} target and buffered L2 and L1 fees.`
           );
           toast.error("Not profitable after target and gas", {
             id: toastId,
@@ -2559,6 +2633,12 @@ export default function Arbitrage() {
       // Ranking, path quotes, intermediate outputs, oracle and flash premium share one block.
       const assetConfig = BASE_ASSETS[params.flashBorrowAsset as keyof typeof BASE_ASSETS];
       const flashTriangular = params.strategyTriangular && params.triFunding === "FLASH";
+      const loan = await routerLoanPool(
+        context.client,
+        params.customBorrowerAddress,
+        BASE_FLASH_CHAIN
+      );
+      if (!maySubmit()) return;
       const [live, crossDexQuote, preview, triangle] = await Promise.all([
         params.strategyTriangular && !flashTriangular
           ? scanTriangularWithContext(
@@ -2576,7 +2656,7 @@ export default function Arbitrage() {
           ? liveSizedSpread(
               context.client,
               BOT_QUOTE_VENUES,
-              BASE_AAVE_POOL,
+              loan.address,
               parseEther(params.crossMaxBorrowWeth.toString())
             ).catch(() => null)
           : null,
@@ -2588,7 +2668,7 @@ export default function Arbitrage() {
           ? liveSizedFlash(
               context.client,
               BASE_FLASH_CHAIN.venues,
-              BASE_AAVE_POOL,
+              loan.address,
               params.flashBorrowAsset,
               parseUnits(params.flashBorrowAmount.toString(), assetConfig.decimals)
             ).catch(() => null)
@@ -2597,7 +2677,7 @@ export default function Arbitrage() {
           ? liveSizedFlash(
               context.client,
               BASE_FLASH_CHAIN.venues,
-              BASE_AAVE_POOL,
+              loan.address,
               "WETH",
               parseEther(params.triMaxBorrowWeth.toString()),
               true
@@ -4565,7 +4645,11 @@ export default function Arbitrage() {
                             </p>
                             <p className="font-mono">
                               Returns {Number(formatEther(q.wethOut)).toFixed(6)} WETH vs{" "}
-                              {Number(formatEther(owed)).toFixed(6)} owed (incl. Aave fee):{" "}
+                              {Number(formatEther(owed)).toFixed(6)} owed (
+                              {atomicRoute.lender === "Morpho"
+                                ? "free Morpho loan"
+                                : "incl. Aave fee"}
+                              ):{" "}
                               <span className={net > 0n ? "text-emerald-600" : "text-rose-600"}>
                                 {net > 0n ? "+" : ""}
                                 {Number(formatEther(net)).toFixed(6)} WETH before gas
@@ -4610,12 +4694,12 @@ export default function Arbitrage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2 text-xl text-gray-900">
                     <Zap className="size-5 text-amber-500" />
-                    Uncollateralized Aave v3 Flash Borrow
+                    Uncollateralized Flash Borrow
                   </CardTitle>
                   <CardDescription>
-                    Borrow institutional liquidity directly from Aave v3 on {flashChain.name}{" "}
-                    without collateral. The borrowing contract executes cyclic AMM trades and
-                    settles debt atomically.
+                    Borrow institutional liquidity directly from Aave v3 or, without a fee, from
+                    Morpho on {flashChain.name} without collateral. The borrowing contract executes
+                    cyclic AMM trades and settles debt atomically.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -4682,8 +4766,8 @@ export default function Arbitrage() {
                       }
                     />
                     <p className="text-[11px] text-gray-500">
-                      Required after Aave&apos;s fee, pool fees and gas. Every arbitrage tab shares
-                      this target.
+                      Required after the loan&apos;s fee, pool fees and gas. Every arbitrage tab
+                      shares this target.
                     </p>
                   </div>
 
@@ -4754,12 +4838,21 @@ export default function Arbitrage() {
                       placeholder="0x..."
                     />
                     <p className="text-[11px] leading-relaxed text-gray-600">
-                      Borrows from Aave v3, runs the quoted cycle (USDC or WETH out to one or two
-                      assets and back, each hop on a {flashChain.venueText.replace(" and ", " or ")}{" "}
-                      pool), repays principal plus Aave&apos;s fee in the same transaction, and
-                      sends the net profit to your wallet. It reverts unless the cycle covers the
-                      loan, the fee and your minimum profit.
+                      Borrows from the pool below, runs the quoted cycle (USDC or WETH out to one or
+                      two assets and back, each hop on a{" "}
+                      {flashChain.venueText.replace(" and ", " or ")} pool), repays principal plus
+                      any loan fee in the same transaction, and sends the net profit to your wallet.
+                      It reverts unless the cycle covers the loan, the fee and your minimum profit.
                     </p>
+
+                    {isFlashAtomicRouter && isAddress(flashRouterInput) ? (
+                      <LoanSource
+                        chain={flashChain}
+                        router={flashRouterInput}
+                        account={address}
+                        onSwitch={handleSwitchLoanPool}
+                      />
+                    ) : null}
 
                     {isFlashAtomicRouter ? (
                       <p className="text-[11px] leading-relaxed text-emerald-800">
@@ -4833,7 +4926,12 @@ export default function Arbitrage() {
                         </>
                       ) : (
                         <>
-                          <Zap className="mr-2 size-4" />⚡ Dispatch Live Aave Flash Loan
+                          <Zap className="mr-2 size-4" />⚡{" "}
+                          {flashPreview.data &&
+                          "lender" in flashPreview.data &&
+                          flashPreview.data.lender === "Morpho"
+                            ? "Dispatch Live Free Flash Loan"
+                            : "Dispatch Live Aave Flash Loan"}
                         </>
                       )}
                     </Button>
@@ -4844,9 +4942,10 @@ export default function Arbitrage() {
                     )}
 
                     <p className="text-center text-[11px] text-gray-500">
-                      Sends only when the best route covers Aave&apos;s fee, your minimum profit and
-                      gas, and the simulation passes; otherwise nothing is sent. On-chain the router
-                      reverts unless it ends in profit; a revert loses no capital, only its gas.
+                      Sends only when the best route covers the loan&apos;s fee, your minimum profit
+                      and gas, and the simulation passes; otherwise nothing is sent. On-chain the
+                      router reverts unless it ends in profit; a revert loses no capital, only its
+                      gas.
                     </p>
                   </div>
                 </CardContent>
@@ -4942,10 +5041,14 @@ export default function Arbitrage() {
 }
 
 type FlashPreviewData =
-  | (Awaited<ReturnType<typeof liveSizedFlash>> & { decimals: number; block: bigint })
+  | (Awaited<ReturnType<typeof liveSizedFlash>> & {
+      decimals: number;
+      block: bigint;
+      lender: LoanPool["lender"];
+    })
   | { kind: "held"; reason: string };
 
-/** The live "Flash Loan Economics" box: principal, Aave's fee, the route and its result before gas. */
+/** The live "Flash Loan Economics" box: principal, the loan's fee, the route and its result before gas. */
 function FlashPreviewBox({
   query,
   asset,
@@ -5009,7 +5112,9 @@ function FlashPreviewBox({
         </span>
       </div>
       <div className="flex justify-between text-gray-500">
-        <span>Aave Flash Fee ({(d.premiumBps / 100).toFixed(2)}%, live):</span>
+        <span>
+          {d.lender} Flash Fee ({(d.premiumBps / 100).toFixed(2)}%, live):
+        </span>
         <span className="font-mono text-amber-700">
           {fmt(d.premium)} {asset}
         </span>
@@ -5052,11 +5157,12 @@ function FlashPreviewBox({
         >
           <p className="font-semibold text-slate-700">Live route search</p>
           <p>
-            {d.search.candidates} assets · round trips and 3-hop cycles both ways ·{" "}
-            {d.search.sizes.length} {d.search.sizes.length === 1 ? "size" : "sizes"} · every{" "}
-            {chain.venueText} pool on {d.search.pairs} pairs on {chain.name} ·{" "}
-            {d.search.routesScreened} routes screened · {d.search.fullPathsVerified} complete paths
-            verified. Sizes searched: {d.search.sizes.map((x) => fmt(x)).join(", ")} {asset}.
+            {d.search.candidates} assets · round trips and 3-hop cycles both ways
+            {venues.connectors?.length ? ", also through cbBTC" : ""} · {d.search.sizes.length}{" "}
+            {d.search.sizes.length === 1 ? "size" : "sizes"} · every {chain.venueText} pool on{" "}
+            {d.search.pairs} pairs on {chain.name} · {d.search.routesScreened} routes screened ·{" "}
+            {d.search.fullPathsVerified} complete paths verified. Sizes searched:{" "}
+            {d.search.sizes.map((x) => fmt(x)).join(", ")} {asset}.
           </p>
           {d.search.rpcUnavailable > 0 && (
             <p className="text-amber-700">

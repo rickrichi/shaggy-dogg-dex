@@ -101,7 +101,7 @@ export async function liveSizedFlash(
     readAaveAvailable(client, aavePool, asset === "WETH" ? venues.weth : venues.usdc),
   ]);
   const cap = available < maximum ? available : maximum;
-  if (cap <= 0n) return { kind: "held", reason: `Aave has no ${asset} to lend right now.` };
+  if (cap <= 0n) return { kind: "held", reason: `There is no ${asset} to borrow right now.` };
   const quote = (candidates: FlashVenues["candidates"], sizes: readonly bigint[]) =>
     searchFlashCycles(client, { ...venues, candidates }, asset, cap, premiumBps, {
       sizes,

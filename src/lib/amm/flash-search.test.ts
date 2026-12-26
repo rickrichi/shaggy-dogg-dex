@@ -102,6 +102,26 @@ describe("flash loan route search", () => {
     expect(r.rows.every((row) => row.hops.length === 3)).toBe(true);
   });
 
+  it("also runs cycles through a connector, never twice through one asset", async () => {
+    const via = candidates[0]!.address;
+    const r = await searchFlashCycles(
+      modelClient() as never,
+      { ...venues, connectors: [via, W] },
+      "USDC",
+      parseUnits("2000", 6),
+      5,
+      { sizes: [parseUnits("500", 6)] }
+    );
+    // As without connectors, plus both directions through A for B, C and D; WETH adds nothing.
+    expect(r.routesScreened).toBe(5 + 4 * 2 + 3 * 2);
+    const best = r.rows.find((row) => row.direction === "ASSET_CONNECTOR_MID_ASSET")!;
+    expect(best.tokens).toEqual([U, via, D, U]);
+    expect(best.edge).toBeGreaterThan(0n);
+    expect(r.rows.every((row) => new Set(row.tokens.slice(1)).size === row.tokens.length - 1)).toBe(
+      true
+    );
+  });
+
   it("borrows WETH: finds the reverse direction WETH -> D -> USDC -> WETH", async () => {
     const r = await searchFlashCycles(modelClient() as never, venues, "WETH", 2n * E, 5);
     expect(r.rows[0]!.tokens).toEqual([W, D, U, W]);

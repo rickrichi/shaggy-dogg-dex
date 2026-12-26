@@ -44,6 +44,13 @@ vi.mock("@/lib/amm/profitability-forensics", async (original) => ({
   }),
 }));
 
+// The router's own setting, read from the chain in the app.
+vi.mock("@/lib/amm/loan-pool", () => ({
+  routerLoanPool: async (_client: unknown, _router: string, pools: { aavePool: string }) => ({
+    address: pools.aavePool,
+    lender: "Aave",
+  }),
+}));
 vi.mock("wagmi", () => ({
   useAccount: () => ({
     address: wallet.connected ? "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98" : undefined,

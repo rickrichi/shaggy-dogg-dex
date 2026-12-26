@@ -4,7 +4,8 @@
 // ends in A. The search covers two-hop round trips (A -> X -> A, buying on one pool and selling on
 // another) and three-hop cycles in both directions (A -> B -> M -> A and A -> M -> B -> A, where B
 // is the other of USDC/WETH), for every configured middle asset, at the borrow
-// sizes the caller asks for. Every hop may use any pool the router can trade on the chain searched:
+// sizes the caller asks for. Where the chain names connectors (cbBTC on Base), B may be one of
+// those too. Every hop may use any pool the router can trade on the chain searched:
 // Uniswap V3 fee tiers and Aero CL pools, plus on Base legacy Aerodrome Slipstream, volatile and
 // stable pools. Each route's
 // edge is its quoted output minus principal and Aave's premium at that size; gas is charged by
@@ -17,10 +18,19 @@ import { type RpcCoverage } from "./triangular-search";
 import { type CycleHop, type CycleSeed, type CycleVenues, quoteVenueCycles } from "./venue-cycles";
 
 /** One chain's flash-search venues: its cycle venues, its USDC and WETH, and its middle assets. */
-export type FlashVenues = CycleVenues & Pick<BotQuoteVenues, "weth" | "usdc" | "candidates">;
+export type FlashVenues = CycleVenues &
+  Pick<BotQuoteVenues, "weth" | "usdc" | "candidates"> & {
+    /** Assets besides USDC and WETH that three-hop cycles may pass through on the way to a middle asset. */
+    readonly connectors?: readonly Address[] | undefined;
+  };
 
 export type FlashAsset = "USDC" | "WETH";
-export type FlashDirection = "ROUND_TRIP" | "ASSET_BASE_MID_ASSET" | "ASSET_MID_BASE_ASSET";
+export type FlashDirection =
+  | "ROUND_TRIP"
+  | "ASSET_BASE_MID_ASSET"
+  | "ASSET_MID_BASE_ASSET"
+  | "ASSET_CONNECTOR_MID_ASSET"
+  | "ASSET_MID_CONNECTOR_ASSET";
 
 export interface FlashSearchRow {
   /** The middle asset; for a round trip through the other base asset, that asset. */
@@ -53,6 +63,8 @@ export interface FlashSearch {
   readonly rows: readonly FlashSearchRow[];
 }
 
+const sameAddress = (a: Address, b: Address) => a.toLowerCase() === b.toLowerCase();
+
 export function flashSearchSizes(principal: bigint): bigint[] {
   return [
     ...new Set([principal, principal / 2n, principal / 4n, principal / 8n].filter((x) => x > 0n)),
@@ -77,7 +89,7 @@ export async function searchFlashCycles(
 ): Promise<FlashSearch> {
   if (requestedPrincipal <= 0n) throw new Error("A positive borrow amount is required.");
   if (!Number.isInteger(premiumBps) || premiumBps < 0 || premiumBps > 10_000)
-    throw new Error("Invalid Aave premium.");
+    throw new Error("Invalid flash-loan premium.");
   const start: Address = asset === "USDC" ? venues.usdc : venues.weth;
   const other: Address = asset === "USDC" ? venues.weth : venues.usdc;
   const seen = new Set<string>();
@@ -115,6 +127,20 @@ export async function searchFlashCycles(
         principal,
         tokens: [start, candidate.address, other, start],
       },
+      ...(venues.connectors ?? [])
+        .filter((via) => ![candidate.address, start, other].some((a) => sameAddress(a, via)))
+        .flatMap((via) => [
+          {
+            tag: { candidate, direction: "ASSET_CONNECTOR_MID_ASSET" as const },
+            principal,
+            tokens: [start, via, candidate.address, start],
+          },
+          {
+            tag: { candidate, direction: "ASSET_MID_CONNECTOR_ASSET" as const },
+            principal,
+            tokens: [start, candidate.address, via, start],
+          },
+        ]),
     ]),
   ]);
   const rpc: RpcCoverage = { retries: 0, unavailable: 0 };

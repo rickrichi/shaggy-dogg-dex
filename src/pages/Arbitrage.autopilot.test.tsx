@@ -9,6 +9,13 @@ import Arbitrage from "./Arbitrage";
 
 const feed = vi.hoisted(() => ({ snapshot: null as unknown, blockBase: false }));
 
+// The router's own setting, read from the chain in the app.
+vi.mock("@/lib/amm/loan-pool", () => ({
+  routerLoanPool: async (_client: unknown, _router: string, pools: { aavePool: string }) => ({
+    address: pools.aavePool,
+    lender: "Aave",
+  }),
+}));
 vi.mock("wagmi", () => ({
   useAccount: () => ({ address: undefined, isConnected: false, chainId: 8453 }),
   useSwitchChain: () => ({}),
