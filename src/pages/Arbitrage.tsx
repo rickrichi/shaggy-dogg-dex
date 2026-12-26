@@ -237,6 +237,8 @@ const LEGACY_ATOMIC_ROUTERS = new Set([
   "0x70315019d12a11556c837970675cdc8fa54d186b",
 ]);
 const DEFAULT_ATOMIC_ROUTER_KEY = "shaggy_dogg_atomic_router";
+/** How long the Deploy button waits for an answer from the wallet before it frees itself. */
+export const WALLET_ANSWER_MS = 90_000;
 
 const BASE_ASSETS = {
   WETH: {
@@ -1529,7 +1531,9 @@ export default function Arbitrage() {
     return stored;
   });
   const [isExecutingFlash, setIsExecutingFlash] = useState<boolean>(false);
-  const [isDeployingRouter, setIsDeployingRouter] = useState<boolean>(false);
+  // "wallet": the wallet has not answered yet, nothing is sent. "chain": sent, waiting for its block.
+  const [routerDeploy, setRouterDeploy] = useState<"idle" | "wallet" | "chain">("idle");
+  const routerDeployAttempt = useRef(0);
 
   // A router saved in this browser (the deploy button stores it) or typed in, not the project's.
   const isBrowserRouterOverride =
@@ -1605,8 +1609,22 @@ export default function Arbitrage() {
       return;
     }
 
-    setIsDeployingRouter(true);
-    const toastId = toast.loading(`Deploying AtomicFlashArbitrageRouter on ${chain.name}...`);
+    const attempt = ++routerDeployAttempt.current;
+    // An older request answered late must not change the button of a newer one.
+    const show = (step: "idle" | "wallet" | "chain") => {
+      if (routerDeployAttempt.current === attempt) setRouterDeploy(step);
+    };
+    show("wallet");
+    const toastId = toast.loading("Open your wallet to approve or reject the new router.");
+    // A wallet window that is closed or hidden may never answer.
+    const unanswered = setTimeout(() => {
+      show("idle");
+      toast.error("Your wallet has not answered", {
+        id: toastId,
+        description:
+          "Nothing was deployed. Open your wallet and reject the waiting request, or approve it there and this page will pick it up.",
+      });
+    }, WALLET_ANSWER_MS);
 
     try {
       const hash = await walletClient.deployContract({
@@ -1616,6 +1634,8 @@ export default function Arbitrage() {
         account: address,
         chain: null,
       });
+      clearTimeout(unanswered);
+      show("chain");
 
       toast.loading(
         `Deployment submitted: ${hash.substring(0, 10)}... Waiting for block confirmation...`,
@@ -1627,30 +1647,33 @@ export default function Arbitrage() {
       const receiptClient = publicClient?.chain?.id === chain.id ? publicClient : chain.client;
       {
         const receipt = await receiptClient.waitForTransactionReceipt({ hash });
-        if (receipt.contractAddress) {
-          const newRouter = receipt.contractAddress;
-          if (chain.id !== BASE_CHAIN_ID) {
-            setChainRouters((current) => ({ ...current, [chain.id]: newRouter }));
-            localStorage.setItem(routerKey(chain.id), newRouter);
-          } else {
-            setCustomBorrowerAddress(newRouter);
-            localStorage.setItem(DEFAULT_ATOMIC_ROUTER_KEY, newRouter);
-          }
-          toast.success(`AtomicFlashArbitrageRouter Deployed on ${chain.name}!`, {
-            id: toastId,
-            description: `Contract: ${newRouter}`,
-          });
-          addTerminalLog(
-            "success",
-            `✅ [DEPLOY] AtomicFlashArbitrageRouter deployed at ${newRouter} on ${chain.name}!`
-          );
+        // A failed deployment still reports the address it would have had.
+        if (receipt.status !== "success" || !receipt.contractAddress) {
+          throw new Error(`The deployment failed on ${chain.name}: ${hash}`);
         }
+        const newRouter = receipt.contractAddress;
+        if (chain.id !== BASE_CHAIN_ID) {
+          setChainRouters((current) => ({ ...current, [chain.id]: newRouter }));
+          localStorage.setItem(routerKey(chain.id), newRouter);
+        } else {
+          setCustomBorrowerAddress(newRouter);
+          localStorage.setItem(DEFAULT_ATOMIC_ROUTER_KEY, newRouter);
+        }
+        toast.success(`AtomicFlashArbitrageRouter Deployed on ${chain.name}!`, {
+          id: toastId,
+          description: `Contract: ${newRouter}`,
+        });
+        addTerminalLog(
+          "success",
+          `✅ [DEPLOY] AtomicFlashArbitrageRouter deployed at ${newRouter} on ${chain.name}!`
+        );
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Deployment failed";
       toast.error("Router deployment failed", { id: toastId, description: msg });
     } finally {
-      setIsDeployingRouter(false);
+      clearTimeout(unanswered);
+      show("idle");
     }
   }, [walletClient, address, chainId, flashChain, switchChain, publicClient, addTerminalLog]);
 
@@ -4738,15 +4761,27 @@ export default function Arbitrage() {
                       loan, the fee and your minimum profit.
                     </p>
 
+                    {isFlashAtomicRouter ? (
+                      <p className="text-[11px] leading-relaxed text-emerald-800">
+                        This router is ready to use. You only need the button below to deploy
+                        another one.
+                      </p>
+                    ) : null}
+
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       onClick={handleDeployAtomicRouter}
-                      disabled={isDeployingRouter || !isConnected}
+                      disabled={routerDeploy !== "idle" || !isConnected}
                       className="h-auto min-h-9 w-full whitespace-normal border-emerald-400 bg-emerald-600 py-2 text-center font-bold text-white shadow-sm hover:bg-emerald-700"
                     >
-                      {isDeployingRouter ? (
+                      {routerDeploy === "wallet" ? (
+                        <>
+                          <Loader2 className="mr-2 size-3.5 animate-spin" />
+                          Waiting for your wallet: open it to approve or reject
+                        </>
+                      ) : routerDeploy === "chain" ? (
                         <>
                           <Loader2 className="mr-2 size-3.5 animate-spin" />
                           Deploying Atomic Flash Router on {flashChain.name}...

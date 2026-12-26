@@ -1,7 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type Address, decodeFunctionData, parseUnits } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +19,7 @@ import {
 } from "@/config/contracts";
 import { stepInput } from "@/lib/amm/venue-cycles";
 
-import Arbitrage from "./Arbitrage";
+import Arbitrage, { WALLET_ANSWER_MS } from "./Arbitrage";
 
 import type { FlashPreview } from "@/lib/amm/flash-preview";
 import type { FlashSearchRow } from "@/lib/amm/flash-search";
@@ -36,6 +36,8 @@ const fixture = vi.hoisted(() => ({
   error: vi.fn(),
   chainId: 8453,
   switchChain: vi.fn(),
+  wallet: undefined as { deployContract: (args: unknown) => Promise<string> } | undefined,
+  receipt: vi.fn(),
   hold: null as string | null,
   balance: 10n ** 18n,
 }));
@@ -51,6 +53,7 @@ vi.mock("viem", async (original) => {
       ...actual.createPublicClient(options),
       getBlockNumber: async () => 123n,
       simulateContract: fixture.simulate,
+      waitForTransactionReceipt: fixture.receipt,
     }),
   };
 });
@@ -66,7 +69,7 @@ vi.mock("wagmi", () => ({
   useSwitchChain: () => ({ switchChain: fixture.switchChain }),
   useWriteContract: () => ({ writeContractAsync: fixture.write }),
   usePublicClient: () => undefined,
-  useWalletClient: () => ({}),
+  useWalletClient: () => ({ data: fixture.wallet }),
   useBlockNumber: () => ({}),
   useGasPrice: () => ({}),
 }));
@@ -195,9 +198,74 @@ beforeEach(() => {
   fixture.error.mockReset();
   fixture.switchChain.mockReset();
   fixture.chainId = 8453;
+  fixture.wallet = undefined;
+  fixture.receipt.mockReset();
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe("deploying a router", () => {
+  const HASH = `0x${"33".repeat(32)}`;
+  const ROUTER = "0x67deF53adFfdBbCE8d6F5c9761F91FB2258A5292";
+  const deployButton = () => screen.getByRole("button", { name: /Deploy Atomic Flash Router/ });
+  /** A wallet that answers only when the test tells it to. */
+  function slowWallet() {
+    let answer: (hash: string) => void = () => undefined;
+    let refuse: (e: Error) => void = () => undefined;
+    fixture.wallet = {
+      deployContract: () =>
+        new Promise<string>((resolve, reject) => {
+          answer = resolve;
+          refuse = reject;
+        }),
+    };
+    return { answer: () => answer(HASH), refuse: () => refuse(new Error("User rejected")) };
+  }
+
+  it("says it waits for the wallet, frees itself, and still takes a late approval", async () => {
+    const wallet = slowWallet();
+    fixture.receipt.mockResolvedValue({ status: "success", contractAddress: ROUTER });
+    show();
+    await screen.findByTestId("flash-search");
+    expect(screen.getByText(/This router is ready to use/)).toBeInTheDocument();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(deployButton());
+      expect(screen.getByRole("button", { name: /Waiting for your wallet/ })).toBeDisabled();
+      expect(screen.queryByText(/Deploying Atomic Flash Router/)).toBeNull();
+      act(() => void vi.advanceTimersByTime(WALLET_ANSWER_MS));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(deployButton()).toBeEnabled();
+    expect(fixture.error.mock.calls[0]?.[0]).toBe("Your wallet has not answered");
+    await act(async () => wallet.answer());
+    await waitFor(() => expect(screen.getByDisplayValue(ROUTER)).toBeInTheDocument());
+    expect(deployButton()).toBeEnabled();
+  });
+
+  it("frees the button at once when the wallet refuses", async () => {
+    const wallet = slowWallet();
+    show();
+    await screen.findByTestId("flash-search");
+    fireEvent.click(deployButton());
+    await act(async () => wallet.refuse());
+    expect(deployButton()).toBeEnabled();
+    expect(fixture.error.mock.calls[0]?.[0]).toBe("Router deployment failed");
+  });
+
+  it("never saves the address of a deployment that failed on chain", async () => {
+    const wallet = slowWallet();
+    fixture.receipt.mockResolvedValue({ status: "reverted", contractAddress: ROUTER });
+    show();
+    await screen.findByTestId("flash-search");
+    fireEvent.click(deployButton());
+    await act(async () => wallet.answer());
+    await waitFor(() => expect(fixture.error).toHaveBeenCalled());
+    expect(screen.queryByDisplayValue(ROUTER)).toBeNull();
+    expect(localStorage.setItem).not.toHaveBeenCalledWith("shaggy_dogg_atomic_router", ROUTER);
+  });
+});
 
 describe("Flash Loans tab route search", () => {
   it("shows the searched route, its coverage and the selected borrow size", async () => {
