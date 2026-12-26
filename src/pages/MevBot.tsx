@@ -5,6 +5,7 @@ import { AlertTriangle, Bot, ChevronDown, ExternalLink, Loader2 } from "lucide-r
 import { avalanche } from "viem/chains";
 
 import { AtomicBracketingCard } from "@/components/mev/AtomicBracketing";
+import { AuctionBidderCard } from "@/components/mev/AuctionBidder";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CHAIN_CONFIG } from "@/config/chains/config";
@@ -716,6 +717,8 @@ export default function MevBot() {
         nothing is signed or sent. Anyone can view the telemetry. Operator actions require a
         connected wallet.
       </p>
+
+      <AuctionBidderCard now={now} />
 
       {q.isLoading ? (
         <div className="flex items-center gap-2">
