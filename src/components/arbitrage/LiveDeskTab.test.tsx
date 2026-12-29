@@ -5,7 +5,14 @@ import { LiveDeskTab } from "./LiveDeskTab";
 
 import type { Snapshot } from "@/types/crypto-arb";
 
-vi.mock("@/config/crypto-arb", () => ({ ARB_PRIVATE_API: false, ARB_API_URL: "" }));
+vi.mock("@/config/crypto-arb", () => ({
+  ARB_PRIVATE_API: false,
+  ARB_API_URL: "",
+  ARB_LIVE_API_URL: "/api/private-arb",
+}));
+vi.mock("@/hooks/useLiveAccounts", () => ({
+  useLiveAccounts: () => ({ connected: false, connectionError: "Owner sign-in required" }),
+}));
 vi.mock("./BaseExecutionComparison", () => ({
   BaseExecutionComparison: ({ notional }: { notional: number }) => <p>Base quote for {notional}</p>,
 }));

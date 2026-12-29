@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ARB_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
+import { ARB_LIVE_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
+import { useLiveAccounts } from "@/hooks/useLiveAccounts";
 
 interface Quote {
   id?: string;
@@ -81,7 +82,7 @@ class RequestError extends Error {
 }
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`${ARB_API_URL}${path}`, {
+  const response = await fetch(`${ARB_LIVE_API_URL}${path}`, {
     method: body === undefined ? "GET" : "POST",
     ...(body === undefined
       ? {}
@@ -104,19 +105,23 @@ interface LiveVenueComparisonProps {
   symbol: string;
   notional: number;
   onExecuted: () => Promise<unknown>;
+  accountConnection?: { connected: boolean; connectionError?: string | null | undefined };
 }
 
 export function LiveVenueComparison(props: LiveVenueComparisonProps) {
-  // Quotes and execution use exchange accounts, which exist only in the local crypto-arb backend.
-  if (!ARB_PRIVATE_API) {
+  const ownConnection = useLiveAccounts(!ARB_PRIVATE_API && props.accountConnection === undefined);
+  const { connected, connectionError } = props.accountConnection ?? ownConnection;
+  if (!ARB_PRIVATE_API && !connected) {
     return (
       <Card>
         <CardHeader>
           <CardTitle>Live execution</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          Exchange account balances, executable quotes, and order history are available in the
-          Shaggy Dogg desktop app with your connected accounts.
+          {connectionError ?? "Connecting to your private live desk…"}{" "}
+          <a className="font-medium underline" href="/arbitrage/bot">
+            Owner sign-in
+          </a>
         </CardContent>
       </Card>
     );

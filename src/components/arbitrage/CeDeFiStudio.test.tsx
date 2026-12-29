@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { KrakenScannerProvider } from "@/providers/KrakenScannerProvider";
@@ -50,6 +50,37 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("does not claim verified funds or overwrite the user's budget when selecting shortcuts", () => {
+  render(
+    <KrakenScannerProvider>
+      <CeDeFiStudio initialSymbol="ETH/USD" />
+    </KrakenScannerProvider>
+  );
+  expect(screen.getByText("Pair shortcuts")).toBeVisible();
+  expect(screen.queryByText(/Your Funded Kraken Pairs/)).not.toBeInTheDocument();
+  const budget = screen.getByRole("spinbutton", { name: "Trade notional in USD" });
+  fireEvent.change(budget, { target: { value: "750" } });
+  fireEvent.click(screen.getByRole("button", { name: "#50 ETH/USDC" }));
+  expect(budget).toHaveValue(750);
+  expect(screen.queryByText("Withdrawals OFF")).not.toBeInTheDocument();
+});
+
+it("shows the exact credential names required by the private live backend", () => {
+  render(
+    <KrakenScannerProvider>
+      <CeDeFiStudio initialSymbol="ETH/USD" />
+    </KrakenScannerProvider>
+  );
+  for (const name of [
+    "ARB_KRAKEN_API_KEY",
+    "ARB_KRAKEN_API_SECRET",
+    "ARB_ALPACA_API_KEY",
+    "ARB_ALPACA_SECRET_KEY",
+  ]) {
+    expect(screen.getByText(name)).toBeVisible();
+  }
+});
 
 it("says a live stream has no quotes for an unlisted pair instead of spinning forever", () => {
   stream.isLive = true;

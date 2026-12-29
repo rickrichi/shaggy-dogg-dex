@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ARB_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
+import { ARB_LIVE_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
+import { useLiveAccounts } from "@/hooks/useLiveAccounts";
 
 interface TriangleExecution {
   id: string;
@@ -13,12 +14,16 @@ interface TriangleExecution {
   orders: Array<{ id: string | null; clientOrderId: string; symbol: string; status: string }>;
 }
 
-export function KrakenTriangleJournal() {
+export function KrakenTriangleJournal({
+  connected: suppliedConnected,
+}: { connected?: boolean } = {}) {
+  const ownConnection = useLiveAccounts(!ARB_PRIVATE_API && suppliedConnected === undefined);
+  const connected = suppliedConnected ?? ownConnection.connected;
   const [executions, setExecutions] = useState<TriangleExecution[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const refresh = useCallback(async () => {
-    const response = await fetch(`${ARB_API_URL}/api/kraken/triangular/executions`, {
+    const response = await fetch(`${ARB_LIVE_API_URL}/api/kraken/triangular/executions`, {
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error("Triangle history unavailable");
@@ -27,21 +32,21 @@ export function KrakenTriangleJournal() {
   }, []);
 
   useEffect(() => {
-    if (!ARB_PRIVATE_API) return;
+    if (!ARB_PRIVATE_API && !connected) return;
     const poll = () => {
       void refresh().catch(() => setError("Triangle history unavailable"));
     };
     poll();
     const timer = window.setInterval(poll, 5000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, connected]);
 
   const reconcile = async (id: string) => {
     setBusy(true);
     setError("");
     try {
       const response = await fetch(
-        `${ARB_API_URL}/api/kraken/triangular/executions/${encodeURIComponent(id)}/reconcile`,
+        `${ARB_LIVE_API_URL}/api/kraken/triangular/executions/${encodeURIComponent(id)}/reconcile`,
         {
           method: "POST",
           headers: { "X-Trade-Intent": "live" },
@@ -58,7 +63,7 @@ export function KrakenTriangleJournal() {
     }
   };
 
-  if (!ARB_PRIVATE_API || (!executions.length && !error)) return null;
+  if ((!ARB_PRIVATE_API && !connected) || (!executions.length && !error)) return null;
   return (
     <section className="space-y-3 rounded-lg border p-4" aria-label="Kraken triangle history">
       <h3 className="font-semibold">Kraken triangle history</h3>

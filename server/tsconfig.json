@@ -2,7 +2,7 @@
   "compilerOptions": {
     // ── Target & Module System ──────────────────────────────────────────────
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
 
@@ -46,7 +46,7 @@
     "sourceMap": true,
 
     // ── Performance & Compatibility ──────────────────────────────────────────
-    "skipLibCheck": true,
+    "skipLibCheck": false,
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
