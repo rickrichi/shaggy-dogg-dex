@@ -21,7 +21,14 @@ desktop/
 release/
 .desktop-build/
 scripts/
-server/
+# The web build fingerprints and imports the shared paymaster module under server/src.
+# Keep API source available; omit its credentials, dependencies and runtime output.
+server/.env
+server/.env.*
+server/node_modules/
+server/dist/
+server/dist-rpc/
+server/data/
 supabase/
 coverage/
 dist/

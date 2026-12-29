@@ -1,0 +1,15 @@
+# Replace this hostname and set AGENTS_PUBLIC_ORIGIN to its HTTPS origin.
+# Run this proxy on the independent DEX service host, never the Golden-Fleas VM.
+agents-backend.example.com {
+    encode zstd gzip
+    request_body {
+        max_size 64KB
+    }
+    @agent_api path /api/agents/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/api/agents/mcp
+    handle @agent_api {
+        reverse_proxy 127.0.0.1:8790
+    }
+    handle {
+        respond 404
+    }
+}

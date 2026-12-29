@@ -30,9 +30,10 @@ export function useLiveAccounts() {
   const [connected, setConnected] = useState(false);
   const [now, setNow] = useState(Date.now);
 
+  /** Reads both accounts now; resolves to the ones that answered. */
   const refresh = useCallback(async () => {
     // Accounts live only in the local crypto-arb backend; the public site has none to ask.
-    if (!ARB_PRIVATE_API) return;
+    if (!ARB_PRIVATE_API) return {};
     const results = await Promise.allSettled(
       (["alpaca", "kraken"] as const).map(async (venue) => {
         const response = await fetch(`${ARB_API_URL}/api/${venue}/account`, {
@@ -42,13 +43,12 @@ export function useLiveAccounts() {
         return [venue, (await response.json()) as LiveAccount] as const;
       })
     );
-    setAccounts((previous) => {
-      const next = { ...previous };
-      for (const result of results) {
-        if (result.status === "fulfilled") next[result.value[0]] = result.value[1];
-      }
-      return next;
-    });
+    const answered: Partial<Record<"alpaca" | "kraken", LiveAccount>> = {};
+    for (const result of results) {
+      if (result.status === "fulfilled") answered[result.value[0]] = result.value[1];
+    }
+    setAccounts((previous) => ({ ...previous, ...answered }));
+    return answered;
   }, []);
 
   useEffect(() => {

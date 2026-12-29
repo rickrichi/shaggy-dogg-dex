@@ -171,3 +171,13 @@ latest heartbeat was **12:14:08 UTC**.
 [production-runtime.json](base-case-validation/production-runtime.json) records the matching
 deployed bundle/module hashes, pinned projected-block logic, current session IDs, preserved risk
 counter, and successful production-RPC projected expiry measurement.
+
+### Restart clarification
+
+No additional restart was needed after this rollout. The deployment had already recreated and
+started the unified `mev-authority` container, which started its hosted services. All twelve
+instances subsequently passed health checks at **2026-12-02 12:14:12 UTC**.
+
+The reported **zero restarts** refers to each hosted instance's restart counter after startup:
+none had entered an automatic failure/restart cycle. It does not mean the deployment skipped
+the container restart. This records the verified post-deployment state, not a new live health check.

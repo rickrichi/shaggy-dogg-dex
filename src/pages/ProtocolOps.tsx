@@ -9,6 +9,7 @@ import { MrwdLpStakerPanel } from "@/components/MrwdLpStakerPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { LUCK_PROGRAM } from "@/lib/lp-reward-programs";
 
 const MRWD_CONTRACTS = [
   {
@@ -110,6 +111,7 @@ export default function ProtocolOps() {
 
       {/* Live UniswapV3Staker LP Rewards & Uncollected Fees */}
       <MrwdLpStakerPanel />
+      <MrwdLpStakerPanel program={LUCK_PROGRAM} />
 
       {/* 56-Aggregator Audit & Routing Visibility */}
       <MrwdAggregatorAuditCard />

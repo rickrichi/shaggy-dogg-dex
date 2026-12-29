@@ -1,7 +1,16 @@
 import tempfile
 import unittest
 from pathlib import Path
-from kraken_base_hedge import Journal, reconcile_order, confirmed_swap, USDC, WETH, ROUTER, TRANSFER
+
+from kraken_base_hedge import (
+    ROUTER,
+    TRANSFER,
+    USDC,
+    WETH,
+    Journal,
+    confirmed_swap,
+    reconcile_order,
+)
 
 
 class HedgeTests(unittest.TestCase):
@@ -12,7 +21,10 @@ class HedgeTests(unittest.TestCase):
             journal.reserve({"id": "tx1", "state": "submitting"})
             journal.db.close()
             restarted = Journal(path)
-            self.assertEqual(restarted.get("tx1")["state"], "submitting")
+            entry = restarted.get("tx1")
+            if entry is None:
+                self.fail("Expected persisted journal entry for tx1")
+            self.assertEqual(entry["state"], "submitting")
             with self.assertRaises(ValueError):
                 restarted.reserve({"id": "tx1", "state": "submitting"})
             with self.assertRaises(ValueError):
@@ -21,7 +33,13 @@ class HedgeTests(unittest.TestCase):
 
     def test_partial_fill_records_actual_exposure(self):
         row = {"clientOrderId": "abc", "quantity": "1.5", "receivedWeth": "1.500000001"}
-        order = {"clientOrderId": "abc", "id": "kraken-id", "filled": 0.5, "status": "canceled", "cost": 1000}
+        order = {
+            "clientOrderId": "abc",
+            "id": "kraken-id",
+            "filled": 0.5,
+            "status": "canceled",
+            "cost": 1000,
+        }
         self.assertEqual(reconcile_order(row, order)["state"], "partial_fill")
         self.assertEqual(row["remainingExposureEth"], "1.000000001")
         order["clientOrderId"] = "other"
@@ -31,14 +49,42 @@ class HedgeTests(unittest.TestCase):
     def test_receipt_requires_exact_assets_and_recipient(self):
         # ABI/receipt fixtures use canonical Base token addresses, no token contracts are mocked or deployed.
         wallet = "0x" + "12" * 20
-        word = lambda value: hex(value)[2:].zfill(64)
-        addr = lambda value: value[2:].zfill(64)
-        data = "0x38ed1739" + "".join([word(1000000), word(100), word(160), addr(wallet), word(9999999999), word(2), addr(USDC), addr(WETH)])
+
+        def word(value: int) -> str:
+            return hex(value)[2:].zfill(64)
+
+        def addr(value: str) -> str:
+            return value[2:].zfill(64)
+
+        data = "0x38ed1739" + "".join(
+            [
+                word(1000000),
+                word(100),
+                word(160),
+                addr(wallet),
+                word(9999999999),
+                word(2),
+                addr(USDC),
+                addr(WETH),
+            ]
+        )
         tx = {"hash": "tx", "from": wallet, "to": ROUTER, "input": data}
-        receipt = {"status": "0x1", "transactionHash": "tx", "logs": [
-            {"address": USDC, "topics": [TRANSFER, "0x" + addr(wallet), "0x" + addr(ROUTER)], "data": hex(1000000)},
-            {"address": WETH, "topics": [TRANSFER, "0x" + addr(ROUTER), "0x" + addr(wallet)], "data": hex(100)},
-        ]}
+        receipt = {
+            "status": "0x1",
+            "transactionHash": "tx",
+            "logs": [
+                {
+                    "address": USDC,
+                    "topics": [TRANSFER, "0x" + addr(wallet), "0x" + addr(ROUTER)],
+                    "data": hex(1000000),
+                },
+                {
+                    "address": WETH,
+                    "topics": [TRANSFER, "0x" + addr(ROUTER), "0x" + addr(wallet)],
+                    "data": hex(100),
+                },
+            ],
+        }
         self.assertEqual(str(confirmed_swap(tx, receipt, wallet)[0]), "1")
         receipt["logs"][1]["address"] = USDC
         with self.assertRaises(ValueError):

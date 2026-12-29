@@ -317,7 +317,7 @@ function SwapCard({ chainId }: { chainId: V4ChainId }) {
           value={tokenOut}
           onChange={setTokenOut}
         />
-        <div className="flex items-center gap-2 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
           Slippage
           {[10, 50, 100].map((b) => (
             <Button
@@ -425,41 +425,43 @@ function PoolsCard({
             pool”.
           </p>
         ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="text-slate-500">
-              <tr>
-                <th className="py-1">Fee</th>
-                <th>
-                  Price ({t1.symbol} per {t0.symbol})
-                </th>
-                <th>Tick</th>
-                <th>Liquidity</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody className="font-mono">
-              {pools.data.map((p) => (
-                <tr key={p.id} className="border-t">
-                  <td className="py-1.5">{p.key.fee / 10_000}%</td>
-                  <td>
-                    {sqrtPriceX96ToPrice(p.sqrtPriceX96, t0.decimals, t1.decimals).toPrecision(6)}
-                  </td>
-                  <td>{p.tick}</td>
-                  <td>{p.liquidity.toString()}</td>
-                  <td>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onPick(p, t0, t1)}
-                    >
-                      Add liquidity
-                    </Button>
-                  </td>
+          <div className="max-w-full overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-500">
+                <tr>
+                  <th className="py-1 pr-3">Fee</th>
+                  <th className="pr-3">
+                    Price ({t1.symbol} per {t0.symbol})
+                  </th>
+                  <th className="pr-3">Tick</th>
+                  <th className="pr-3">Liquidity</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="font-mono">
+                {pools.data.map((p) => (
+                  <tr key={p.id} className="border-t">
+                    <td className="whitespace-nowrap py-1.5 pr-3">{p.key.fee / 10_000}%</td>
+                    <td className="whitespace-nowrap pr-3">
+                      {sqrtPriceX96ToPrice(p.sqrtPriceX96, t0.decimals, t1.decimals).toPrecision(6)}
+                    </td>
+                    <td className="whitespace-nowrap pr-3">{p.tick}</td>
+                    <td className="whitespace-nowrap pr-3">{p.liquidity.toString()}</td>
+                    <td className="whitespace-nowrap py-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onPick(p, t0, t1)}
+                      >
+                        Add liquidity
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -866,7 +868,7 @@ function PositionsCard({ chainId }: { chainId: V4ChainId }) {
   });
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-2">
+      <CardHeader className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <CardTitle>Your v4 positions</CardTitle>
           <CardDescription>
@@ -917,12 +919,12 @@ function PositionsCard({ chainId }: { chainId: V4ChainId }) {
         {address && scan.isSuccess && (ids.length === 0 || views.data?.length === 0) && (
           <p className="text-slate-600">No open v4 positions found for this wallet.</p>
         )}
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           <Input
             value={idText}
             onChange={(e) => setIdText(e.currentTarget.value)}
             placeholder="Position ID"
-            className="h-8 w-48 font-mono text-xs"
+            className="h-8 min-w-0 flex-1 font-mono text-xs sm:max-w-48"
             inputMode="numeric"
           />
           <Button
@@ -1061,7 +1063,7 @@ export default function UniswapV4() {
         </div>
       </div>
       <Tabs value={tab} onValueChange={setTab} key={chainId}>
-        <TabsList>
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:flex sm:w-fit">
           <TabsTrigger value="swap">Swap</TabsTrigger>
           <TabsTrigger value="pools">Pools</TabsTrigger>
           <TabsTrigger value="new">New position</TabsTrigger>
@@ -1090,7 +1092,7 @@ export default function UniswapV4() {
           <CreatePoolCard chainId={chainId} />
         </TabsContent>
       </Tabs>
-      <p className="text-xs text-slate-500">
+      <p className="break-all text-xs text-slate-500">
         Contracts: PoolManager {V4[chainId].poolManager}, PositionManager{" "}
         {V4[chainId].positionManager}, Universal Router {V4[chainId].universalRouter}.{" "}
         <a

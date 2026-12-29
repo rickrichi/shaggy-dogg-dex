@@ -1,0 +1,26 @@
+services:
+  flash-shadow:
+    build: .
+    image: lumsian-flash-executor:shadow
+    container_name: lumsian-flash-shadow
+    restart: unless-stopped
+    stop_grace_period: 45s
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 384m
+    cpus: 0.50
+    environment:
+      BASE_RPC_HTTP: ${BASE_RPC_HTTP:?Set a read RPC endpoint}
+    volumes:
+      - ./state:/state
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+# This service has no signing key or --live flag. It cannot submit transactions.
+# Live activation requires approved limits, operator authorization and a separate
+# reviewed service configuration; do not add a key to this shadow service.

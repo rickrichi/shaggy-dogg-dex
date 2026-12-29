@@ -1,6 +1,7 @@
 import { decodeAbiParameters, decodeFunctionData } from "viem";
 import { describe, expect, it } from "vitest";
 
+import { LUCK_PROGRAM } from "@/lib/lp-reward-programs";
 import { MRWD } from "@/lib/mrwd-pro";
 
 import {
@@ -147,5 +148,24 @@ describe("call builders", () => {
       data
     );
     expect(decoded).toEqual(key);
+  });
+});
+
+describe("call builders for LUCK", () => {
+  const LUCK = LUCK_PROGRAM.token;
+
+  it("swaps ETH for LUCK on its 0.30% pool", () => {
+    const [, [inner]] = swapCall(1000n, 10_000n, owner, 99n, LUCK).args;
+    const { args } = decodeFunctionData({ abi: routerAbi, data: inner! });
+    expect(args![0]).toMatchObject({ tokenIn: WETH, tokenOut: LUCK, fee: 3000 });
+  });
+
+  it("mints a full-range WETH/LUCK position, WETH as token0", () => {
+    const eth = E18 / 1000n;
+    const [mint] = mintCall(S, eth, eth * P, owner, 99n, LUCK).args[0].map((data) =>
+      decodeFunctionData({ abi: positionManagerAbi, data })
+    );
+    expect(mint!.args![0]).toMatchObject({ token0: WETH, token1: LUCK, fee: 3000 });
+    expect(BigInt(WETH) < BigInt(LUCK)).toBe(true);
   });
 });

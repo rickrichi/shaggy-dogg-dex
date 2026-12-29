@@ -217,13 +217,14 @@ function ArbExecutorDeployCardInner() {
           </CardTitle>
           <CardDescription>
             Zero-capital Uniswap v4 flash-borrow executor · Pre-configured for ShaggyDogg (
-            <code className="text-xs">{SHAGGY_DOGG_OWNER}</code>)
+            <code className="break-all text-xs">{SHAGGY_DOGG_OWNER}</code>)
           </CardDescription>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant={targetChain === "ethereum" ? "default" : "outline"}
+            className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-center"
             aria-pressed={targetChain === "ethereum"}
             onClick={() => {
               setLocalError(null);
@@ -235,6 +236,7 @@ function ArbExecutorDeployCardInner() {
           <Button
             size="sm"
             variant={targetChain === "base" ? "default" : "outline"}
+            className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-center"
             aria-pressed={targetChain === "base"}
             onClick={() => {
               setLocalError(null);
@@ -328,34 +330,25 @@ function ArbExecutorDeployCardInner() {
             <div className="text-xs text-muted-foreground">
               Owner (controls settings &amp; ETH float)
             </div>
-            <input
-              type="text"
-              value={ownerInput}
-              readOnly
-              className="mt-1 w-full rounded border bg-background px-2 py-1 font-mono text-xs"
-            />
+            <code className="mt-1 block w-full select-all break-all rounded border bg-background px-2 py-1 font-mono text-xs">
+              {ownerInput}
+            </code>
           </div>
           <div className="rounded-md border p-3">
             <div className="text-xs text-muted-foreground">
               Beneficiary (receives 100% of arb profits)
             </div>
-            <input
-              type="text"
-              value={beneficiaryInput}
-              readOnly
-              className="mt-1 w-full rounded border bg-background px-2 py-1 font-mono text-xs"
-            />
+            <code className="mt-1 block w-full select-all break-all rounded border bg-background px-2 py-1 font-mono text-xs">
+              {beneficiaryInput}
+            </code>
           </div>
           <div className="rounded-md border p-3">
             <div className="text-xs text-muted-foreground">
               Operator (VM hot key — gas only, cannot withdraw)
             </div>
-            <input
-              type="text"
-              value={operatorInput}
-              readOnly
-              className="mt-1 w-full rounded border bg-background px-2 py-1 font-mono text-xs"
-            />
+            <code className="mt-1 block w-full select-all break-all rounded border bg-background px-2 py-1 font-mono text-xs">
+              {operatorInput}
+            </code>
           </div>
         </div>
 

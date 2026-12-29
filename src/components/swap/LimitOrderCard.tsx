@@ -516,14 +516,14 @@ export const LimitOrderCard = memo<LimitOrderCardProps>(({ tokens, chainId, onCo
         {/* Expiry */}
         <div className="space-y-2">
           <Label className="text-sm font-medium text-gray-700">Expiry</Label>
-          <div className="grid grid-cols-5 gap-2">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
             {(Object.keys(EXPIRY_OPTIONS) as ExpiryOption[]).map((option) => (
               <Button
                 key={option}
                 variant={expiry === option ? "default" : "outline"}
                 size="sm"
                 onClick={() => setExpiry(option)}
-                className="text-xs"
+                className="px-2 text-xs"
               >
                 {EXPIRY_OPTIONS[option].label}
               </Button>

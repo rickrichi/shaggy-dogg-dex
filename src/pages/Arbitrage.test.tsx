@@ -74,6 +74,7 @@ describe("Arbitrage Sub-Page Routing & Metadata Configuration", () => {
     expect(TAB_ALIASES["100-pair-matrix"]).toBe("matrix");
     expect(TAB_ALIASES["cross-dex"]).toBe("dualpool");
     expect(TAB_ALIASES["flash-loans"]).toBe("flashloan");
+    expect(TAB_ALIASES.flashloans).toBe("flashloan");
     expect(TAB_ALIASES["ai-autopilot"]).toBe("autopilot");
   });
 });

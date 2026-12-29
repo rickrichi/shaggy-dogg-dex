@@ -29,7 +29,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -52,7 +52,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -75,7 +75,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -129,7 +129,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       # Contracts import OpenZeppelin from node_modules (contracts/foundry.toml remappings).
@@ -139,8 +139,10 @@ jobs:
       - name: Verify canonical Solidity sources
         run: node scripts/verify-contract-sources.mjs
 
+      # Fork tests read Base through the public endpoint, which sometimes answers 502 or
+      # "block not found". Re-run only the recorded failures once before failing the job.
       - name: Compile and test Solidity contracts
-        run: forge test --root contracts -vvv
+        run: forge test --root contracts -vvv || forge test --root contracts --rerun -vvv
 
   build:
     name: Build Application
@@ -154,7 +156,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -193,7 +195,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Run npm audit

@@ -1,5 +1,5 @@
 import { decodeFunctionData, encodeFunctionData } from "viem";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AERODROME_ROUTER_ABI,
@@ -15,6 +15,7 @@ import {
   admitVenueQuotes,
   AERODROME_ROUTER,
   isV3Route,
+  quoteSmartRoutes,
   routeCandidates,
   routeQuoteCall,
   routeSwapCall,
@@ -47,6 +48,147 @@ describe("Executable router plans", () => {
     expect(admitVenueQuotes(quotes).excluded).toEqual([]);
   });
 
+  describe("with probe quotes, a large trade", () => {
+    const routes = routeCandidates(usdc, weth);
+    type Venue = "Uniswap V3" | "Uniswap V2" | "Aerodrome" | "PancakeSwap V2" | "BaseSwap";
+    const at = (venue: Venue, output: bigint) => ({
+      route: routes.find((candidate) => candidate.venue === venue)!,
+      output,
+    });
+    const trade = 1_000_000n;
+    const probe = (quotes: Array<ReturnType<typeof at>>) => ({
+      amount: 1_000n,
+      tradeAmount: trade,
+      quotes,
+    });
+    // Market: 47_600 per unit. The probe sells 1/1000 of the trade.
+    const marketProbe = probe([
+      at("Uniswap V3", 47_600_000n),
+      at("Aerodrome", 47_500_000n),
+      at("Uniswap V2", 46_100_000n),
+      at("PancakeSwap V2", 1_480_000n),
+      at("BaseSwap", 1_580_000n),
+    ]);
+
+    it("keeps the deep venue that the trade-size median wrongly excluded (1 cbBTC → $1,388 regression)", () => {
+      const full = [
+        at("Uniswap V3", 47_600_000_000n),
+        at("Aerodrome", 18_200_000_000n),
+        at("Uniswap V2", 1_388_000_000n),
+        at("PancakeSwap V2", 1_500_000n),
+        at("BaseSwap", 1_100_000n),
+      ];
+      expect(admitVenueQuotes(full).excluded.map((q) => q.route.venue)).toContain("Uniswap V3");
+      const result = admitVenueQuotes(full, marketProbe);
+      expect(result.admitted[0]!.route.venue).toBe("Uniswap V3");
+      expect(result.admitted.map((q) => q.route.venue)).toEqual([
+        "Uniswap V3",
+        "Aerodrome",
+        "Uniswap V2",
+      ]);
+      expect(result.excluded.map((q) => q.route.venue)).toEqual(["PancakeSwap V2", "BaseSwap"]);
+    });
+
+    it("still excludes an off-market pool whose probe price is too high, even if its trade-size output is low", () => {
+      const result = admitVenueQuotes(
+        [
+          at("Uniswap V3", 47_000_000_000n),
+          at("Aerodrome", 40_000_000_000n),
+          at("Uniswap V2", 5_000_000_000n),
+        ],
+        probe([
+          at("Uniswap V3", 47_600_000n),
+          at("Aerodrome", 47_500_000n),
+          at("Uniswap V2", 90_000_000n),
+        ])
+      );
+      expect(result.excluded.map((q) => q.route.venue)).toEqual(["Uniswap V2"]);
+    });
+
+    it("excludes a trade-size quote that pays more than the market price allows", () => {
+      const result = admitVenueQuotes(
+        [
+          at("Uniswap V3", 47_000_000_000n),
+          at("Aerodrome", 46_000_000_000n),
+          at("Uniswap V2", 70_000_000_000n),
+        ],
+        probe(
+          [at("Uniswap V3", 47_600_000n), at("Aerodrome", 47_500_000n)].concat([
+            at("BaseSwap", 47_400_000n),
+          ])
+        )
+      );
+      expect(result.admitted[0]!.route.venue).toBe("Uniswap V3");
+      expect(result.excluded.map((q) => q.route.venue)).toEqual(["Uniswap V2"]);
+    });
+
+    it("falls back to the trade-size gate when probe outputs are too small to compare or too few venues answered", () => {
+      const full = [at("Uniswap V3", 2_250n), at("Aerodrome", 2_200n), at("PancakeSwap V2", 320n)];
+      const tiny = probe([at("Uniswap V3", 2n), at("Aerodrome", 2n), at("PancakeSwap V2", 1n)]);
+      expect(admitVenueQuotes(full, tiny)).toEqual(admitVenueQuotes(full));
+      const few = probe([at("Uniswap V3", 47_600_000n), at("Aerodrome", 47_500_000n)]);
+      expect(admitVenueQuotes(full, few)).toEqual(admitVenueQuotes(full));
+    });
+  });
+
+  describe("quoteSmartRoutes probing", () => {
+    const routes = routeCandidates(usdc, weth);
+    const venueOutput = (venue: string, deep: bigint, thin: bigint) =>
+      venue === "Uniswap V3" ? deep : venue === "Aerodrome" || venue === "Uniswap V2" ? thin : 0n;
+    const answer = (
+      amount: bigint,
+      call: { functionName: string; args: readonly unknown[] },
+      i: number
+    ) => {
+      const venue = routes[i]!.venue;
+      const output =
+        amount === 1_000_000_000n
+          ? venueOutput(venue, 47_600_000_000n, 1_000_000_000n)
+          : venueOutput(venue, 47_600_000n, 47_000_000n);
+      return output === 0n
+        ? { status: "failure" as const, error: new Error("no pool") }
+        : {
+            status: "success" as const,
+            result: isV3Route(routes[i]!) ? [output, 0n, 0, 0n] : [1n, output],
+          };
+    };
+    const client = (probeFails = false) => {
+      const multicall = vi.fn(
+        async ({
+          contracts,
+        }: {
+          contracts: Array<{ functionName: string; args: readonly unknown[] }>;
+        }) => {
+          const first = contracts[0]!;
+          const amount = (
+            first.functionName === "getAmountsOut"
+              ? first.args[0]
+              : ((first.args[0] as { amountIn?: bigint }).amountIn ?? first.args[1])
+          ) as bigint;
+          if (probeFails && multicall.mock.calls.length > 1) throw new Error("rpc down");
+          return contracts.map((c, i) => answer(amount, c, i));
+        }
+      );
+      return { getBlockNumber: vi.fn(async () => 100n), multicall };
+    };
+
+    it("probes only when the trade-size gate excludes a venue, then routes to the deep venue", async () => {
+      const c = client();
+      const result = await quoteSmartRoutes(c as never, usdc, weth, 1_000_000_000n);
+      expect(c.multicall).toHaveBeenCalledTimes(2);
+      expect(c.multicall.mock.calls[1]![0]).toMatchObject({ blockNumber: 100n });
+      expect(result.best!.route.venue).toBe("Uniswap V3");
+      expect(result.excluded).toEqual([]);
+    });
+
+    it("keeps the trade-size decision when the probe call fails", async () => {
+      const c = client(true);
+      const result = await quoteSmartRoutes(c as never, usdc, weth, 1_000_000_000n);
+      expect(c.multicall).toHaveBeenCalledTimes(2);
+      expect(result.excluded.map((q) => q.route.venue)).toContain("Uniswap V3");
+    });
+  });
+
   it("compares Uniswap V3 fee tiers, Uniswap V2, and Aerodrome pools without degenerate wrapped routes", () => {
     const routes = routeCandidates(usdc, weth);
     expect(routes.filter((r) => SPONSORED_ROUTE_VENUES.includes(r.venue))).toHaveLength(7);
@@ -65,15 +207,7 @@ describe("Executable router plans", () => {
   describe("encodes the selected router's path and preserves minimum output", () => {
     const routes = routeCandidates(usdc, weth, SPONSORED_ROUTE_VENUES);
     const swapCall = (route: (typeof routes)[number]) =>
-      routeSwapCall(
-        route,
-        usdc,
-        weth,
-        1000000n,
-        300000000000000n,
-        AERODROME_ROUTER,
-        2000000000n
-      );
+      routeSwapCall(route, usdc, weth, 1000000n, 300000000000000n, AERODROME_ROUTER, 2000000000n);
 
     it("on Uniswap V3", () => {
       expect(routes.some((route) => route.venue === "Uniswap V3")).toBe(true);

@@ -64,31 +64,73 @@ export interface SmartRouteQuote {
  * A venue quote must remain reasonably close to the cross-venue median. We only
  * apply the gate when at least three independent venues answered, so a thin
  * market with one or two usable venues is not rejected on weak evidence.
+ *
+ * Without a probe the gate compares trade-size outputs, which is sound only
+ * while the trade is small relative to every venue's depth. On a large trade
+ * thin venues return little, the median falls to their level, and a deep venue
+ * at the market price looks like an outlier. With a probe (the same routes
+ * quoted at a small fraction of the amount) the gate separates the two causes:
+ * a venue is excluded when its probe price is off-market, or when its
+ * trade-size output pays more than the median probe price allows. Depth alone
+ * never excludes a venue, and an off-market pool is still caught.
  */
 export const MAX_QUOTE_DEVIATION_BPS = 3_500n;
-export function admitVenueQuotes(quotes: SmartRouteQuote[]) {
-  const bestByVenue = new Map<SmartRouteVenue, SmartRouteQuote>();
+/** The probe is the trade amount divided by this. */
+export const QUOTE_PROBE_DIVISOR = 1_000n;
+/** Median probe output, in buy-token base units, below which rounding could matter. */
+export const MIN_PROBE_OUTPUT = 10_000n;
+export interface QuoteProbe {
+  /** Amount each probe quote sold. */
+  amount: bigint;
+  /** Amount the trade-size quotes sold. */
+  tradeAmount: bigint;
+  quotes: SmartRouteQuote[];
+}
+const bestPerVenue = (quotes: SmartRouteQuote[]) => {
+  const best = new Map<SmartRouteVenue, SmartRouteQuote>();
   for (const quote of quotes) {
-    const current = bestByVenue.get(quote.route.venue);
-    if (!current || quote.output > current.output) bestByVenue.set(quote.route.venue, quote);
+    const current = best.get(quote.route.venue);
+    if (!current || quote.output > current.output) best.set(quote.route.venue, quote);
   }
+  return best;
+};
+const medianOutput = (best: Map<SmartRouteVenue, SmartRouteQuote>) =>
+  [...best.values()].map(({ output }) => output).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))[
+    Math.floor(best.size / 2)
+  ]!;
+const deviates = (output: bigint, median: bigint) =>
+  ((output > median ? output - median : median - output) * 10_000n) / median >
+  MAX_QUOTE_DEVIATION_BPS;
+const split = (quotes: SmartRouteQuote[], unsafe: Set<SmartRouteVenue>) => ({
+  admitted: quotes.filter((quote) => !unsafe.has(quote.route.venue)),
+  excluded: quotes.filter((quote) => unsafe.has(quote.route.venue)),
+});
+export function admitVenueQuotes(quotes: SmartRouteQuote[], probe?: QuoteProbe) {
+  const bestByVenue = bestPerVenue(quotes);
   if (bestByVenue.size < 3) return { admitted: quotes, excluded: [] as SmartRouteQuote[] };
 
-  const venueOutputs = [...bestByVenue.values()]
-    .map(({ output }) => output)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const median = venueOutputs[Math.floor(venueOutputs.length / 2)]!;
+  const probeByVenue = probe && probe.amount > 0n ? bestPerVenue(probe.quotes) : undefined;
+  const probeMedian =
+    probeByVenue && probeByVenue.size >= 3 ? medianOutput(probeByVenue) : undefined;
   const unsafeVenues = new Set<SmartRouteVenue>();
-  for (const quote of bestByVenue.values()) {
-    const difference = quote.output > median ? quote.output - median : median - quote.output;
-    if ((difference * 10_000n) / median > MAX_QUOTE_DEVIATION_BPS) {
-      unsafeVenues.add(quote.route.venue);
+  if (probe && probeByVenue && probeMedian !== undefined && probeMedian >= MIN_PROBE_OUTPUT) {
+    const limit = 10_000n + MAX_QUOTE_DEVIATION_BPS;
+    for (const quote of bestByVenue.values()) {
+      const probed = probeByVenue.get(quote.route.venue);
+      const offMarket = probed !== undefined && deviates(probed.output, probeMedian);
+      // output / tradeAmount > median / probeAmount × (1 + 35%), in integers.
+      const aboveMarket =
+        quote.output * probe.amount * 10_000n > probeMedian * probe.tradeAmount * limit;
+      if (offMarket || aboveMarket) unsafeVenues.add(quote.route.venue);
     }
+    return split(quotes, unsafeVenues);
   }
-  return {
-    admitted: quotes.filter((quote) => !unsafeVenues.has(quote.route.venue)),
-    excluded: quotes.filter((quote) => unsafeVenues.has(quote.route.venue)),
-  };
+
+  const median = medianOutput(bestByVenue);
+  for (const quote of bestByVenue.values()) {
+    if (deviates(quote.output, median)) unsafeVenues.add(quote.route.venue);
+  }
+  return split(quotes, unsafeVenues);
 }
 /** Per-hop V3 fees, whether the route is single- or multi-hop. */
 export const v3RouteFees = (route: SmartRoute): number[] => route.fees ?? [route.fee ?? 3000];
@@ -379,6 +421,25 @@ export function routeSwapCall(
     ...(sell.address === "native" ? { value: amount } : {}),
   };
 }
+type QuoteResult = { status: "success"; result: unknown } | { status: "failure"; error: Error };
+/** Positive outputs of a quote multicall, best first. */
+function quoteOutputs(routes: SmartRoute[], results: readonly QuoteResult[]): SmartRouteQuote[] {
+  return results
+    .flatMap((r, i) => {
+      if (r.status !== "success") return [];
+      const route = routes[i]!;
+      let output: bigint | undefined;
+      if (isV3Route(route)) {
+        const res = r.result as readonly [bigint, bigint, number, bigint] | readonly bigint[];
+        output = Array.isArray(res) ? res[0] : undefined;
+      } else {
+        const amounts = r.result as readonly bigint[];
+        output = amounts.at(-1);
+      }
+      return output && output > 0n ? [{ route, output }] : [];
+    })
+    .sort((a, b) => (a.output > b.output ? -1 : a.output < b.output ? 1 : 0));
+}
 export async function quoteSmartRoutes(
   client: Pick<PublicClient, "getBlockNumber" | "multicall">,
   sell: Token,
@@ -395,21 +456,26 @@ export async function quoteSmartRoutes(
     allowFailure: true,
     contracts: routes.map((route) => routeQuoteCall(route, amount)),
   });
-  const rawQuotes = results
-    .flatMap((r, i) => {
-      if (r.status !== "success") return [];
-      const route = routes[i]!;
-      let output: bigint | undefined;
-      if (isV3Route(route)) {
-        const res = r.result as readonly [bigint, bigint, number, bigint] | readonly bigint[];
-        output = Array.isArray(res) ? res[0] : undefined;
-      } else {
-        const amounts = r.result as readonly bigint[];
-        output = amounts.at(-1);
-      }
-      return output && output > 0n ? [{ route, output }] : [];
-    })
-    .sort((a, b) => (a.output > b.output ? -1 : a.output < b.output ? 1 : 0));
-  const { admitted: quotes, excluded } = admitVenueQuotes(rawQuotes);
+  const rawQuotes = quoteOutputs(routes, results);
+  let admission = admitVenueQuotes(rawQuotes);
+  const probeAmount = amount / QUOTE_PROBE_DIVISOR;
+  // Only a trade that trips the gate pays for probe quotes; otherwise the result is unchanged.
+  if (admission.excluded.length > 0 && probeAmount > 0n) {
+    try {
+      const probeResults = await client.multicall({
+        blockNumber,
+        allowFailure: true,
+        contracts: routes.map((route) => routeQuoteCall(route, probeAmount)),
+      });
+      admission = admitVenueQuotes(rawQuotes, {
+        amount: probeAmount,
+        tradeAmount: amount,
+        quotes: quoteOutputs(routes, probeResults),
+      });
+    } catch {
+      // Without probe evidence keep the trade-size gate's decision.
+    }
+  }
+  const { admitted: quotes, excluded } = admission;
   return { quotes, excluded, blockNumber, observedAt, best: quotes[0] ?? null };
 }

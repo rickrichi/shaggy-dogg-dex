@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { YieldVaultPanel } from "@/components/YieldVaultPanel";
+import { LUCK_PROGRAM } from "@/lib/lp-reward-programs";
 
 // Mutt Rewards (MRWD) staking for Equilnyxs Pro is live (whitepaper v2.0 §11.1); the DEX tools
 // below are still planned.
@@ -75,8 +76,8 @@ export default function Stake() {
 
       {/* Cross-Link Banner */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50/80 via-purple-50/60 to-white p-4 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
             <Sparkles className="size-5" />
           </div>
           <div>
@@ -88,7 +89,7 @@ export default function Stake() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link to="/launchpad">
             <Button size="sm" variant="outline" className="border-indigo-300 text-indigo-700">
               Launchpad Studio
@@ -106,6 +107,7 @@ export default function Stake() {
       </div>
 
       <MrwdLpStakerPanel />
+      <MrwdLpStakerPanel program={LUCK_PROGRAM} />
       <Card className="overflow-hidden border-indigo-200 shadow-sm">
         <CardContent className="flex flex-col items-start justify-between gap-4 bg-gradient-to-r from-indigo-50 via-purple-50/60 to-white p-5 sm:flex-row sm:items-center">
           <div>

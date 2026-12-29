@@ -1,6 +1,6 @@
-# Shaggy Mutt DEX, Mutt Rewards ($MRWD) & Doggy Snacks ($DSNAK)
+# Shaggy Mutt DEX, Mutt Rewards ($MRWD), Doggy Snacks ($DSNAK) & LuckMutt ($LUCK)
 
-> Official canonical entity, contract, and liquidity registry for Shaggy Mutt DEX (https://dex.lumsian.com), Mutt Rewards ($MRWD), Doggy Snacks ($DSNAK), and Shaggy Dogg ($SD) on Base Mainnet (Chain ID 8453).
+> Official canonical entity, contract, and liquidity registry for Shaggy Mutt DEX (https://dex.lumsian.com), Mutt Rewards ($MRWD), Doggy Snacks ($DSNAK), LuckMutt ($LUCK), and Shaggy Dogg ($SD) on Base Mainnet (Chain ID 8453).
 
 ## Canonical Token Identity 1: Mutt Rewards (MRWD)
 - **Name:** Mutt Rewards (plural)
@@ -31,6 +31,24 @@
 - **GeckoTerminal Pool Page:** https://www.geckoterminal.com/base/pools/0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4
 - **BaseScan Token Page:** https://basescan.org/token/0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB
 
+## Canonical Token Identity 3: LuckMutt (LUCK)
+- **Name:** LuckMutt
+- **Symbol:** LUCK
+- **Network:** Base Mainnet (Ethereum Layer 2, Chain ID `8453`)
+- **ERC-20 Contract Address:** `0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0`
+- **CAIP-19 Identifier:** `eip155:8453/erc20:0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0`
+- **Total Supply:** `1,000,000,000,000` (1 trillion LUCK, 18 decimals, minted once at deployment; no owner, administrator, proxy, transfer tax, blacklist, pause, or mint function)
+- **Classification:** Liquidity-rewards token: 600B LUCK pays staked LUCK/WETH Uniswap V3 liquidity over 16 quarters (first period starts 2026-12-27 07:55:39 UTC)
+- **Canonical Pool:** `0x04B8d07FccaA411b930e2Bf477C81979eb8004AE` (Uniswap V3 LUCK/WETH 0.30% pool on Base, launched 2026-12-20)
+- **Locked Launch Liquidity:** Uniswap V3 NFT `#6995620` held by LuckMutt LP timelock `0x26C7fE401ba48a818dbbFe62af4381bB7d9Adcd4` until 2029-07-01T00:00:00Z
+- **Incentive Scheduler (600B LUCK):** `0x9fd40A43621a160241f417B23dD09e047db19070` (pays through `UniswapV3Staker` `0x42bE4D6527829FeFA1493e1fb9F3676d2425C3C1`)
+- **Vesting (Treasury 150B / Team 50B):** `0x4E877850CE19d52F45F04FEDdBFCCB82D9D852d7` / `0x951F04C52B0369b5954bC9b227B90e04464fE533` (nothing until 2027-12-20, then linear to 2030-12-19)
+- **Pro Staking:** `0x3c6473162a92fba0f63B6715d6325B7161d129f9`
+- **Official Token Page:** https://dex.lumsian.com/luck
+- **Direct Swap Page (ETH -> LUCK):** https://dex.lumsian.com/swap?input=ETH&output=0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0
+- **Sourcify Exact-Match Verification:** https://repo.sourcify.dev/8453/0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0
+- **BaseScan Token Page:** https://basescan.org/token/0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0
+
 ## Companion Base Mainnet Contracts (Chain ID 8453)
 - **MuttIncentiveScheduler:** `0xCAbf284806b800d9A771B55857B9fCF735ea7109` (600B MRWD LP reward reserve across 16 quarters; Quarter 1 active on `UniswapV3Staker` `0x42bE4D6527829FeFA1493e1fb9F3676d2425C3C1` with 55.45B MRWD funded)
 - **MuttProStaking:** `0x67dBC193bF510225EBf189ab25dC3b34a32c1766` (Lock 1,000,000,000 MRWD for 30 days with 0% exit fee to unlock Equilnyxs Pro access)
@@ -46,8 +64,10 @@
 - [Shaggy Mutt DEX Home](https://dex.lumsian.com/)
 - [Official Mutt Rewards ($MRWD) Page](https://dex.lumsian.com/mrwd)
 - [Official Doggy Snacks ($DSNAK) Page](https://dex.lumsian.com/dsnak)
+- [Official LuckMutt ($LUCK) Page & LP Rewards](https://dex.lumsian.com/luck)
 - [Swap ETH -> MRWD](https://dex.lumsian.com/swap?input=ETH&output=MRWD)
 - [Swap ETH -> DSNAK](https://dex.lumsian.com/swap?input=ETH&output=0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB)
+- [Swap ETH -> LUCK](https://dex.lumsian.com/swap?input=ETH&output=0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0)
 - [Staking & V3 LP Rewards](https://dex.lumsian.com/stake)
 - [Protocol Hub & 56-Aggregator Audit](https://dex.lumsian.com/protocol)
 - [Technical Whitepaper (HTML)](https://dex.lumsian.com/whitepaper)

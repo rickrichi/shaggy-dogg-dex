@@ -20,6 +20,16 @@ describe('launch verification', () => {
     expect(keccak256(TEMPLATE)).toBe(FIXED_SUPPLY_TOKEN_CREATION.keccak256)
   })
 
+  it('accepts the exact template shipped by the frontend while retaining the previous build', () => {
+    const shipped = readFileSync(new URL('../../../src/lib/launchpad/artifacts.ts', import.meta.url), 'utf8')
+      .match(/FixedSupplyToken:\s*\{[\s\S]*?bytecode:\s*"(0x[0-9a-f]+)"/)?.[1] as Hex | undefined
+    expect(shipped).toBeDefined()
+    expect({ size: size(shipped!), keccak256: keccak256(shipped!) }).toEqual(FIXED_SUPPLY_TOKEN_CREATION)
+    expect(FIXED_SUPPLY_TOKEN_TEMPLATES).toContainEqual({
+      size: 2688, keccak256: '0x79c0fdb5ead4387a0654d300cdc9f5bdd4d44308fb256d5e860fbeefd31e1662',
+    })
+  })
+
   it('still counts a launch from the previous template build', async () => {
     const previous = (
       JSON.parse(readFileSync(new URL('./fixedSupplyToken.v1.json', import.meta.url), 'utf8')) as { bytecode: Hex }

@@ -1,16 +1,18 @@
 // src/App.tsx
 import { lazy, Suspense, useEffect, useState } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
 
 import { RainbowKitProvider } from "@rainbow-me/rainbowkit";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster as Sonner } from "sonner";
 import { WagmiProvider } from "wagmi";
 
+import { AppRouter } from "./components/AppRouter";
 import { Layout } from "./components/Layout";
 import { ThemeProvider } from "./components/theme-provider";
 import { Toaster } from "./components/ui/toaster";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { KrakenScannerProvider } from "./providers/KrakenScannerProvider";
 import { wagmiConfig } from "./wagmi";
 
 import "@rainbow-me/rainbowkit/styles.css";
@@ -28,16 +30,22 @@ const DexSetup = lazy(() => import("./pages/DexSetup"));
 const Portfolio = lazy(() => import("./pages/Portfolio"));
 const Activity = lazy(() => import("./pages/Activity"));
 const Admin = lazy(() => import("./pages/Admin"));
+const PrivateArbConsole = lazy(() => import("./pages/PrivateArbConsole"));
 const Launchpad = lazy(() => import("./pages/Launchpad"));
 const LaunchpadExplore = lazy(() => import("./pages/LaunchpadExplore"));
 const ProtocolOps = lazy(() => import("./pages/ProtocolOps"));
 const Paymaster = lazy(() => import("./pages/Paymaster"));
 const Stake = lazy(() => import("./pages/Stake"));
+const Luck = lazy(() => import("./pages/Luck"));
 const DexStaking = lazy(() => import("./pages/DexStaking"));
 const Arbitrage = lazy(() => import("./pages/Arbitrage"));
 const MarketData = lazy(() => import("./pages/MarketData"));
 const Markets = lazy(() => import("./pages/Markets"));
 const NotFound = lazy(() => import("./pages/NotFound"));
+const Agents = lazy(() => import("./pages/Agents"));
+const AgentAssistant = lazy(() => import("./pages/AgentAssistant"));
+const AgentReview = lazy(() => import("./pages/AgentReview"));
+const AgentOrderReview = lazy(() => import("./pages/AgentOrderReview"));
 
 // Optional (dev only): React Query Devtools
 const ReactQueryDevtools = import.meta.env.DEV
@@ -206,7 +214,7 @@ export const Providers = ({ children }: RouterWrapperProps): JSX.Element => (
           <TooltipProvider>
             <Sonner />
             <Toaster />
-            {children}
+            <KrakenScannerProvider>{children}</KrakenScannerProvider>
           </TooltipProvider>
         </RainbowKitProvider>
       </QueryClientProvider>
@@ -230,6 +238,7 @@ export const AppRoutes = (): JSX.Element => (
         <Route path="/dex" element={<BaseDex key="swap" />} />
         <Route path="/own-dex" element={<BaseDex key="swap" />} />
         <Route path="/stake" element={<Stake />} />
+        <Route path="/luck" element={<Luck />} />
         <Route path="/stake/dexes" element={<DexStaking />} />
         <Route path="/launchpad/:step?" element={<Launchpad />} />
         <Route path="/create-token" element={<Launchpad />} />
@@ -251,6 +260,13 @@ export const AppRoutes = (): JSX.Element => (
         <Route path="/portfolio" element={<Portfolio />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/admin/arb-engine" element={<PrivateArbConsole />} />
+        <Route path="/arbitrage/bot" element={<PrivateArbConsole />} />
+        <Route path="/launchpad/arbitrage/bot" element={<PrivateArbConsole />} />
+        <Route path="/agents" element={<Agents />} />
+        <Route path="/agents/assistant" element={<AgentAssistant />} />
+        <Route path="/agents/review/:planId" element={<AgentReview />} />
+        <Route path="/agents/review-order/:planId" element={<AgentOrderReview />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
 
@@ -304,16 +320,19 @@ const App = (): JSX.Element => {
 
   return (
     <Providers>
-      <BrowserRouter>
+      <AppRouter>
         <AppRoutes />
 
         {/* Keep diagnostics in page flow so they cannot cover wallet or deployment actions. */}
         {import.meta.env.DEV && (
-          <aside aria-label="API diagnostics" className="mx-auto max-w-7xl px-4 pb-4 sm:px-6 lg:px-8">
+          <aside
+            aria-label="API diagnostics"
+            className="mx-auto max-w-7xl px-4 pb-4 sm:px-6 lg:px-8"
+          >
             <ApiDiagnostic />
           </aside>
         )}
-      </BrowserRouter>
+      </AppRouter>
     </Providers>
   );
 };

@@ -1,0 +1,22 @@
+{
+  "include": [
+    "scripts",
+    "desktop"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    "contracts",
+    "dist",
+    "release"
+  ],
+  "venvPath": "../crypto-arb/backend",
+  "venv": ".venv",
+  "extraPaths": [
+    "scripts",
+    "../crypto-arb/backend"
+  ],
+  "pythonVersion": "3.14",
+  "typeCheckingMode": "basic"
+}

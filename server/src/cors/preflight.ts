@@ -10,6 +10,8 @@ import type { MiddlewareHandler } from 'hono'
 export const preflight = (): MiddlewareHandler => {
   return async (c, next) => {
     if (c.req.method !== 'OPTIONS') return next()
+    // Wallets may call the public, cookie-free ERC-7677 adapter from their own origin.
+    if (c.req.path === '/api/paymaster/service') return next()
 
     const origin = c.req.header('Origin') ?? null
     const echo = vetOrigin(origin) // uses DEFAULT_ALLOWED inside origins.ts

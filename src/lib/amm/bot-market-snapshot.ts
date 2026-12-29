@@ -65,11 +65,35 @@ export interface TriangularCandidate {
   readonly decimals: number;
 }
 
+/**
+ * Aero's concentrated-liquidity venue. Pools are found through `factory`, quoted by address with
+ * the Metaquoter's quoteExactInputSingleV3, and swapped through `router`, whose exactInputSingle
+ * takes the same arguments as the Slipstream router's.
+ */
+export interface AeroClVenue {
+  readonly factory: Address;
+  readonly quoter: Address;
+  readonly router: Address;
+  readonly tickSpacings: readonly number[];
+}
+
 export interface BotQuoteVenues {
   readonly uniswapV3Quoter: Address;
   readonly uniswapV3Router: Address;
   readonly aerodromeRouter: Address;
   readonly aerodromeFactory: Address;
+  /** Aerodrome Slipstream (concentrated liquidity). When set, atomic spreads also price these pools. */
+  readonly aerodromeCl?: {
+    readonly quoter: Address;
+    readonly router: Address;
+    readonly tickSpacings: readonly number[];
+    /** Slipstream pool factory; when absent it is read from the quoter's factory(). */
+    readonly factory?: Address;
+  };
+  /** Uniswap V3 factory, for pool discovery; when absent every fee tier is quoted blind. */
+  readonly uniswapV3Factory?: Address;
+  /** Aero CL pools (the October 2026 deployment), quoted per pool through the Metaquoter. */
+  readonly aeroCl?: AeroClVenue;
   readonly weth: Address;
   readonly usdc: Address;
   readonly candidates: readonly TriangularCandidate[];
@@ -81,7 +105,20 @@ export interface V3Path {
   readonly fees: readonly [number, number, number];
 }
 
+export interface QuoteSearchDiagnostics {
+  readonly candidateCount: number;
+  readonly rankedCandidates: readonly string[];
+  readonly fullyQuotedCandidates: readonly string[];
+  readonly direction: "WETH_USDC_MID_WETH" | "WETH_MID_USDC_WETH";
+  readonly referenceProbeUsdc: string;
+  readonly paths: ReadonlyArray<{ path: V3Path; amountOut: bigint | null }>;
+}
+
 export interface LiveBotQuotes {
+  readonly legRates?: readonly [number, number, number];
+  readonly quotedAtMs: number;
+  readonly intermediateAmounts: readonly [bigint, bigint, bigint, bigint];
+  readonly diagnostics: QuoteSearchDiagnostics;
   /** Fee-inclusive rates along `triangularPath`; their product is the path's real output. */
   readonly wethUsdcPrice: number;
   readonly usdcMidRate: number;
@@ -169,7 +206,15 @@ export async function rankMidAssetCandidates(
         ALL_TIERS.map((fee) => ({
           ...quoter,
           functionName: "quoteExactInputSingle",
-          args: [{ tokenIn: usdc, tokenOut: c.address, amountIn: RANK_PROBE_USDC, fee, sqrtPriceLimitX96: 0n }],
+          args: [
+            {
+              tokenIn: usdc,
+              tokenOut: c.address,
+              amountIn: RANK_PROBE_USDC,
+              fee,
+              sqrtPriceLimitX96: 0n,
+            },
+          ],
         }))
       ),
     });
@@ -182,7 +227,8 @@ export async function rankMidAssetCandidates(
     best: bestSingleHop(firstLeg, idx * ALL_TIERS.length),
   }));
   const withMid = midAmounts.filter(
-    (m): m is { candidate: TriangularCandidate; best: { fee: number; out: bigint } } => m.best !== null
+    (m): m is { candidate: TriangularCandidate; best: { fee: number; out: bigint } } =>
+      m.best !== null
   );
   if (withMid.length === 0) return [];
 
@@ -195,7 +241,13 @@ export async function rankMidAssetCandidates(
           ...quoter,
           functionName: "quoteExactInputSingle",
           args: [
-            { tokenIn: candidate.address, tokenOut: weth, amountIn: best.out, fee, sqrtPriceLimitX96: 0n },
+            {
+              tokenIn: candidate.address,
+              tokenOut: weth,
+              amountIn: best.out,
+              fee,
+              sqrtPriceLimitX96: 0n,
+            },
           ],
         }))
       ),
@@ -230,7 +282,8 @@ export async function fetchLiveBotQuotes(
   venues: BotQuoteVenues,
   tradeWeth: number
 ): Promise<LiveBotQuotes | null> {
-  if (!(tradeWeth > 0)) return null;
+  if (!Number.isFinite(tradeWeth) || !(tradeWeth > 0)) return null;
+  const quotedAtMs = Date.now();
   const amountIn = parseEther(tradeWeth.toString());
   const { weth, usdc } = venues;
   const quoter = { address: venues.uniswapV3Quoter, abi: UNISWAP_V3_QUOTER_V2_ABI as Abi };
@@ -305,7 +358,7 @@ export async function fetchLiveBotQuotes(
 
   const chosen = best as { path: V3Path; out: bigint } | null;
   const uni = uniswap as { fee: number; out: bigint } | null;
-  if (!chosen || !uni || !positive(aeroOut) || !aeroPool || aeroPool === ZERO_ADDRESS) return null;
+  if (!chosen) return null;
 
   // The path's middle token is the winning candidate; look it up for its decimals.
   const midCandidate = survivors.find((c) => c.address === chosen.path.tokens[2]);
@@ -332,7 +385,7 @@ export async function fetchLiveBotQuotes(
           address: venues.aerodromeFactory,
           abi: AERODROME_FACTORY_ABI as Abi,
           functionName: "getFee",
-          args: [aeroPool, false],
+          args: [aeroPool ?? ZERO_ADDRESS, false],
         },
       ],
     });
@@ -343,21 +396,40 @@ export async function fetchLiveBotQuotes(
   const midMid = quotedAmount(second[1]);
   const feeResult = second[2];
   const aeroFeeBps = feeResult?.status === "success" ? (feeResult.result as bigint) : undefined;
-  if (!positive(usdcMid) || !positive(midMid) || aeroFeeBps === undefined) return null;
+  if (!positive(usdcMid) || !positive(midMid)) return null;
 
-  const aerodromeFeeRate = Number(aeroFeeBps) / 10_000; // Aerodrome fees are in basis points
-  if (!(aerodromeFeeRate >= 0 && aerodromeFeeRate < 0.1)) return null;
-  const uniswapFeeRate = uni.fee / 1_000_000; // V3 fees are in hundredths of a basis point
+  const rawAeroFee = aeroFeeBps === undefined ? NaN : Number(aeroFeeBps) / 10_000;
+  const hasAeroReference =
+    positive(aeroOut) &&
+    !!aeroPool &&
+    aeroPool !== ZERO_ADDRESS &&
+    rawAeroFee >= 0 &&
+    rawAeroFee < 0.1;
+  // An unrelated cross-venue reference must never suppress a complete triangular path.
+  // Zero prices explicitly make the legacy spread model unavailable.
+  const aerodromeFeeRate = hasAeroReference ? rawAeroFee : 0;
+  const uniswapFeeRate = (uni?.fee ?? f1) / 1_000_000; // V3 fees are in hundredths of a basis point
 
   const usdc1 = Number(formatUnits(usdcMid, 6));
   // Each candidate has its own decimals (cbBTC=8, USDT=6, most others=18) -- getting this wrong
   // would be off by orders of magnitude, not a rounding error.
   const mid1 = Number(formatUnits(midMid, midCandidate.decimals));
   const weth2 = Number(formatUnits(chosen.out, 18));
-  const uniswapExecutionPrice = Number(formatUnits(uni.out, 6)) / tradeWeth;
-  const aerodromeExecutionPrice = Number(formatUnits(aeroOut, 6)) / tradeWeth;
+  const uniswapExecutionPrice = Number(formatUnits(uni?.out ?? usdcMid, 6)) / tradeWeth;
+  const aerodromeExecutionPrice =
+    hasAeroReference && aeroOut ? Number(formatUnits(aeroOut, 6)) / tradeWeth : 0;
 
   return {
+    quotedAtMs,
+    intermediateAmounts: [amountIn, usdcMid, midMid, chosen.out],
+    diagnostics: {
+      candidateCount: venues.candidates.length,
+      rankedCandidates: ranked.map((c) => c.symbol),
+      fullyQuotedCandidates: survivors.map((c) => c.symbol),
+      direction: "WETH_USDC_MID_WETH",
+      referenceProbeUsdc: "2000",
+      paths: paths.map((path, i) => ({ path, amountOut: quotedAmount(results[i]) ?? null })),
+    },
     wethUsdcPrice: usdc1 / tradeWeth,
     usdcMidRate: mid1 / usdc1,
     midWethRate: weth2 / mid1,
@@ -366,7 +438,7 @@ export async function fetchLiveBotQuotes(
     triangularTerminalWeth: weth2,
     triangularTerminalWei: chosen.out,
     uniswapEthPrice: uniswapExecutionPrice / (1 - uniswapFeeRate),
-    uniswapFeeTier: uni.fee,
+    uniswapFeeTier: uni?.fee ?? f1,
     uniswapFeeRate,
     aerodromeEthPrice: aerodromeExecutionPrice / (1 - aerodromeFeeRate),
     aerodromeFeeRate,

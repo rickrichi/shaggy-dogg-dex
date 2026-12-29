@@ -1,6 +1,7 @@
 import { decodeFunctionData } from "viem";
 import { describe, expect, it } from "vitest";
 
+import { LUCK_PROGRAM } from "@/lib/lp-reward-programs";
 import { MRWD } from "@/lib/mrwd-pro";
 
 import {
@@ -92,5 +93,28 @@ describe("MRWD quarter rollover", () => {
     expect(names(calls)).toEqual(["unstakeToken", "stakeToken", "stakeToken", "claimReward"]);
     expect(decodeFunctionData({ abi: stakerActionsAbi, data: calls[0]! }).args).toEqual([key, 7n]);
     expect(decodeFunctionData({ abi: stakerActionsAbi, data: calls[2]! }).args).toEqual([next, 8n]);
+  });
+});
+
+describe("staker calls for another reward token", () => {
+  const LUCK = LUCK_PROGRAM.token;
+  const luckKey = { ...key, rewardToken: LUCK };
+  const claimed = (calls: Array<`0x${string}`>) =>
+    calls
+      .map((data) => decodeFunctionData({ abi: stakerActionsAbi, data }))
+      .filter((c) => c.functionName === "claimReward")
+      .map((c) => c.args);
+
+  it("claims the token it is given in every builder", () => {
+    expect(claimed(claimBankedCalls(owner, LUCK))).toEqual([[LUCK, owner, 0n]]);
+    expect(claimed(claimCalls(luckKey, 7n, owner, 999n, LUCK))).toEqual([[LUCK, owner, 0n]]);
+    expect(claimed(unstakeCalls(luckKey, 7n, owner, true, LUCK))).toEqual([[LUCK, owner, 0n]]);
+    expect(claimed(moveCalls([{ tokenId: 7n, from: null }], luckKey, owner, LUCK))).toEqual([
+      [LUCK, owner, 0n],
+    ]);
+  });
+
+  it("still claims MRWD when no token is given", () => {
+    expect(claimed(claimBankedCalls(owner))).toEqual([[MRWD, owner, 0n]]);
   });
 });

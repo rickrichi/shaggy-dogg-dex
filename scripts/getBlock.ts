@@ -178,10 +178,9 @@ async function main(): Promise<void> {
   console.log(`📡 RPC: ${rpcUrl.replace(/\/v2\/.*$/, '/v2/***')}`)
 
   try {
-    const block = await client.getBlock({
-      blockTag: typeof options.block === 'string' ? options.block : undefined,
-      blockNumber: typeof options.block === 'bigint' ? options.block : undefined,
-    })
+    const block = await client.getBlock(
+      typeof options.block === 'bigint' ? { blockNumber: options.block } : { blockTag: options.block }
+    )
 
     console.log(`\n✅ Block ${block.number}`)
     console.log('─'.repeat(80))

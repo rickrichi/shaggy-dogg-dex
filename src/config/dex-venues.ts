@@ -1,5 +1,6 @@
 import { BASE_V2_VENUES, BASE_V3_VENUES } from "@/config/contracts";
 import { routeVenuesForChain, type SmartRouteVenue } from "@/lib/amm/smart-routing";
+import { LUCK_PROGRAM, MRWD_PROGRAM, rewardProgramForPool } from "@/lib/lp-reward-programs";
 
 export type VenueKind = "v2" | "v3" | "aerodrome";
 
@@ -155,14 +156,17 @@ export const poolPlannerForVenue = (venue: string) => POOL_PLANNERS[venue];
 export const MRWD_ADDRESS = "0xC17227AAa33C54634B6cE7AD0bf33A156563c179" as const;
 export const WETH_ADDRESS = "0x4200000000000000000000000000000000000006" as const;
 export const USDC_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as const;
-export const MRWD_UNISWAP_V3_POOL = "0xa7D4D975988DAa77B46c5d637717e2dFE07FbDB5" as const;
+export const MRWD_UNISWAP_V3_POOL = MRWD_PROGRAM.pool;
+export const LUCK_UNISWAP_V3_POOL = LUCK_PROGRAM.pool;
 
-/** Pools with a verified rewards program, each with live staking controls. */
-const REWARD_PROGRAMS = [{ venue: "Uniswap V3", pool: MRWD_UNISWAP_V3_POOL }] as const;
+/**
+ * The verified rewards program, with live staking controls, among a venue's pools. Every program
+ * is a Uniswap V3 pool.
+ */
+export const rewardProgramFor = (venue: string, poolAddresses: readonly string[]) =>
+  venue === "Uniswap V3"
+    ? poolAddresses.map(rewardProgramForPool).find((program) => program !== undefined)
+    : undefined;
 
 export const hasRewardProgram = (venue: string, poolAddresses: readonly string[]) =>
-  REWARD_PROGRAMS.some(
-    (program) =>
-      program.venue === venue &&
-      poolAddresses.some((pool) => pool.toLowerCase() === program.pool.toLowerCase())
-  );
+  rewardProgramFor(venue, poolAddresses) !== undefined;

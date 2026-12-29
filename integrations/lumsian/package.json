@@ -1,0 +1,10 @@
+{
+  "name": "@lumsian/dex-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lumsian DEX local MCP adapter and command line client",
+  "engines": { "node": ">=22.13" },
+  "bin": { "lumsian-dex": "./cli.mjs", "lumsian-dex-mcp": "./mcp.mjs" },
+  "dependencies": { "@modelcontextprotocol/sdk": "1.32.2" }
+}

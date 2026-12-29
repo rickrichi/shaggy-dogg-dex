@@ -11,12 +11,12 @@
 
 import { formatUnits, type Hex } from "viem";
 
+import { type AtomicSpreadLoan, spreadVenueLabel } from "./flash-routes";
 import { ShaggyDoggQuantAiEngine } from "./quant-ai-engine";
-
-import type { AtomicSpreadLoan } from "./flash-routes";
 
 // Uniswap V3 SwapRouter02 on Base: the router the live triangular and Uniswap spread handlers use.
 const UNISWAP_V3_SWAP_ROUTER_02 = "0x2626664c2603336E57B271c5C0b26F421741e481";
+const DEFAULT_FLASH_ROUTER = "0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd";
 
 export interface BotConfig {
   readonly minNetProfitUsd: number;
@@ -34,6 +34,16 @@ export interface BotConfig {
 }
 
 export interface MarketSnapshot {
+  /** Independent Aave oracle USD values; swap rates remain execution rates. */
+  readonly valuationEthUsd?: number;
+  readonly usdcUsd?: number;
+  readonly triangularQuote?: {
+    readonly principal: bigint;
+    readonly amountOut: bigint;
+    readonly route?: string;
+    /** Aave's fee when a flash loan funds the principal; absent when the wallet funds it. */
+    readonly premium?: bigint;
+  };
   readonly wethUsdcPrice: number;
   readonly usdcMidRate: number;
   readonly midWethRate: number;
@@ -73,9 +83,9 @@ interface BorrowQuote {
   premium: bigint;
 }
 
-function valueBorrowQuote(quote: BorrowQuote, ethUsd: number) {
+function valueBorrowQuote(quote: BorrowQuote, ethUsd: number, usdcUsd = 1) {
   const decimals = quote.asset === "WETH" ? 18 : 6;
-  const usdPrice = quote.asset === "WETH" ? ethUsd : 1;
+  const usdPrice = quote.asset === "WETH" ? ethUsd : usdcUsd;
   const borrowAmount = Number(formatUnits(quote.principal, decimals));
   return {
     asset: quote.asset,
@@ -127,7 +137,12 @@ export interface OpportunityEvaluation {
   readonly summary: string;
   readonly disqualificationReason?: string;
   readonly breakdown?: OpportunityBreakdown;
-  readonly simulationStatus?: "PENDING" | "PASSED" | "REVERTED_ANTI_LOSS" | "REVERTED_ERROR";
+  readonly simulationStatus?:
+    | "NOT_RUN"
+    | "PENDING"
+    | "PASSED"
+    | "REVERTED_ANTI_LOSS"
+    | "REVERTED_ERROR";
   readonly simulationError?: string;
   readonly executionPlan?: {
     readonly targetRouter: string;
@@ -149,6 +164,20 @@ export class AiArbitrageBotEngine {
     const timestampStr = new Date(market.timestamp).toISOString();
     const evalId = `eval-${market.timestamp}-${Math.random().toString(36).substring(2, 7)}`;
 
+    if (!Number.isFinite(config.minNetProfitUsd) || config.minNetProfitUsd < 0) {
+      return {
+        id: evalId,
+        timestamp: timestampStr,
+        qualified: false,
+        strategy: "NONE",
+        grossSpreadPct: 0,
+        projectedNetProfitUsd: 0,
+        estimatedGasCostUsd: 0,
+        confidenceScore: 0,
+        summary: "Execution held: invalid minimum profit target",
+        disqualificationReason: "Enter a finite nonnegative profit target.",
+      };
+    }
     // 1. Gas Price Ceiling Guard (Pre-Flight Check)
     if (market.currentGasGwei > config.maxGasCeilingGwei) {
       return {
@@ -193,12 +222,15 @@ export class AiArbitrageBotEngine {
         confidence: netProfitUsd > 0 ? 99.1 : 20,
         summary: `${description} (${inputAmount} borrowed)`,
         breakdown: {
-          grossProfitUsd, flashLoanFeeUsd, estimatedGasUsd: gasUsd, netProfitUsd,
+          grossProfitUsd,
+          flashLoanFeeUsd,
+          estimatedGasUsd: gasUsd,
+          netProfitUsd,
           minProfitFloorUsd: config.minNetProfitUsd,
           returnOnCapitalBps: (netProfitUsd / notionalUsd) * 10000,
         },
         plan: {
-          targetRouter: config.flashRouter ?? "0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd",
+          targetRouter: config.flashRouter ?? DEFAULT_FLASH_ROUTER,
           action: "executeGenericArbitrage",
           inputAsset: asset,
           inputAmount,
@@ -210,40 +242,73 @@ export class AiArbitrageBotEngine {
     // 2. Evaluate Strategy A: Triangular Arbitrage
     if (config.strategies.triangular) {
       try {
-        const triResult = ShaggyDoggQuantAiEngine.calculateCrossDexTriangularArbitrage({
-          initialWeth: config.tradeCapitalEth,
-          wethUsdcPrice: market.wethUsdcPrice,
-          usdcMidRate: market.usdcMidRate,
-          midWethRate: market.midWethRate,
-          midSymbol: market.midSymbol ?? "MID",
-          poolFeeBps: market.triangularFeesIncluded ? 0 : 30, // flat 0.30% only for modelled rates
-          gasCostUsd: market.gasCostUsd?.triangular ?? 0.08,
-        });
-
-        const netUsd = triResult.netProfit * market.wethUsdcPrice;
-        const grossSpreadPct = (triResult.grossProfit / config.tradeCapitalEth) * 100;
+        const exact = market.triangularQuote;
+        const triResult = exact
+          ? null
+          : ShaggyDoggQuantAiEngine.calculateCrossDexTriangularArbitrage({
+              initialWeth: config.tradeCapitalEth,
+              wethUsdcPrice: market.wethUsdcPrice,
+              usdcMidRate: market.usdcMidRate,
+              midWethRate: market.midWethRate,
+              midSymbol: market.midSymbol ?? "MID",
+              poolFeeBps: market.triangularFeesIncluded ? 0 : 30,
+              gasCostUsd: market.gasCostUsd?.triangular ?? 0.08,
+            });
+        const valuation = market.valuationEthUsd ?? market.wethUsdcPrice;
+        const principal = exact ? Number(formatUnits(exact.principal, 18)) : config.tradeCapitalEth;
+        const terminal = exact
+          ? Number(formatUnits(exact.amountOut, 18))
+          : triResult!.terminalCapital;
+        const gasUsd = market.gasCostUsd?.triangular ?? 0.08;
+        if (
+          !(principal > 0) ||
+          !(valuation > 0) ||
+          !Number.isFinite(terminal) ||
+          !Number.isFinite(gasUsd) ||
+          gasUsd < 0
+        )
+          throw new Error("Invalid triangular accounting.");
+        const grossWeth = exact
+          ? Number(formatUnits(exact.amountOut - exact.principal, 18))
+          : triResult!.grossProfit;
+        const grossUsd = grossWeth * valuation;
+        const loanFee = exact?.premium;
+        const loanFeeUsd = loanFee ? Number(formatUnits(loanFee, 18)) * valuation : 0;
+        const netUsd = grossUsd - loanFeeUsd - gasUsd;
+        const grossSpreadPct = (grossWeth / principal) * 100;
+        const route =
+          exact?.route ?? triResult?.pairRoute ?? `WETH->USDC->${market.midSymbol ?? "MID"}->WETH`;
         candidates.push({
           strategy: "TRIANGULAR",
           netProfitUsd: netUsd,
           grossSpreadPct,
-          gasUsd: triResult.gasCostUsd,
-          confidence: triResult.arbitrageDetected ? 97.5 : 45.0,
-          summary: `Triangular ${triResult.pairRoute.replace(/->/g, " ➔ ")} (${config.tradeCapitalEth} WETH)`,
+          gasUsd,
+          confidence: netUsd > 0 ? 97.5 : 45.0,
+          summary: `Triangular ${route.replace(/->/g, " ➔ ")} (${principal} WETH${loanFee === undefined ? "" : " borrowed"})`,
           breakdown: {
-            grossProfitUsd: triResult.grossProfit * market.wethUsdcPrice,
-            flashLoanFeeUsd: 0,
-            estimatedGasUsd: triResult.gasCostUsd,
+            grossProfitUsd: grossUsd,
+            flashLoanFeeUsd: loanFeeUsd,
+            estimatedGasUsd: gasUsd,
             netProfitUsd: netUsd,
             minProfitFloorUsd: config.minNetProfitUsd,
-            returnOnCapitalBps: triResult.roiBps,
+            returnOnCapitalBps: (netUsd / (principal * valuation)) * 10_000,
           },
-          plan: {
-            targetRouter: UNISWAP_V3_SWAP_ROUTER_02,
-            action: "exactInput",
-            inputAsset: "WETH",
-            inputAmount: `${config.tradeCapitalEth} ETH`,
-            minExpectedOut: `${(triResult.terminalCapital * (1 - config.maxSlippageBps / 10_000)).toFixed(5)} WETH`,
-          },
+          plan:
+            loanFee === undefined
+              ? {
+                  targetRouter: UNISWAP_V3_SWAP_ROUTER_02,
+                  action: "exactInput",
+                  inputAsset: "WETH",
+                  inputAmount: `${principal} ETH`,
+                  minExpectedOut: `${(terminal * (1 - config.maxSlippageBps / 10_000)).toFixed(5)} WETH`,
+                }
+              : {
+                  targetRouter: config.flashRouter ?? DEFAULT_FLASH_ROUTER,
+                  action: "executeGenericArbitrage",
+                  inputAsset: "WETH",
+                  inputAmount: `${principal} WETH`,
+                  minExpectedOut: `+$${netUsd.toFixed(2)} USD Net Profit`,
+                },
         });
       } catch {
         // Skip on invalid pricing inputs
@@ -253,12 +318,22 @@ export class AiArbitrageBotEngine {
     // 3. Evaluate Strategy B: Cross-DEX Spreads (Uniswap vs Aerodrome)
     if (config.strategies.crossDex && market.crossDexQuote) {
       const quote = market.crossDexQuote;
-      const ethUsd = Number(formatUnits(quote.usdcMid, 6)) / Number(formatUnits(quote.principal, 18));
+      const ethUsd =
+        market.valuationEthUsd ??
+        Number(formatUnits(quote.usdcMid, 6)) / Number(formatUnits(quote.principal, 18));
       addLoanCandidate(
         "CROSS_DEX",
-        valueBorrowQuote({ asset: "WETH", principal: quote.principal, amountOut: quote.wethOut, premium: quote.premium }, ethUsd),
+        valueBorrowQuote(
+          {
+            asset: "WETH",
+            principal: quote.principal,
+            amountOut: quote.wethOut,
+            premium: quote.premium,
+          },
+          ethUsd
+        ),
         market.gasCostUsd?.crossDex ?? 0.08,
-        `Cross-DEX sell on ${quote.sellVenue}, buy on ${quote.buyVenue}`
+        `Cross-DEX sell on ${spreadVenueLabel(quote.sellVenue, quote)}, buy on ${spreadVenueLabel(quote.buyVenue, quote)}`
       );
     } else if (config.strategies.crossDex && market.crossDexQuote === undefined) {
       try {
@@ -309,7 +384,14 @@ export class AiArbitrageBotEngine {
     const flashGasUsd = market.gasCostUsd?.flashLoan ?? 0.15;
     if (config.strategies.flashLoan && market.flashQuote) {
       addLoanCandidate(
-        "FLASH_LOAN", valueBorrowQuote(market.flashQuote, market.wethUsdcPrice), flashGasUsd, "Aave flash loan"
+        "FLASH_LOAN",
+        valueBorrowQuote(
+          market.flashQuote,
+          market.valuationEthUsd ?? market.wethUsdcPrice,
+          market.usdcUsd ?? 1
+        ),
+        flashGasUsd,
+        "Aave flash loan"
       );
     } else if (config.strategies.flashLoan && market.flashQuote === undefined) {
       try {
@@ -326,13 +408,18 @@ export class AiArbitrageBotEngine {
           },
           gasCostUsd: flashGasUsd,
         });
-        addLoanCandidate("FLASH_LOAN", {
-          asset: "USDC",
-          borrowAmount: config.flashBorrowUsdc,
-          notionalUsd: config.flashBorrowUsdc,
-          grossProfitUsd: model.grossProfit + model.flashLoanPremium,
-          flashLoanFeeUsd: model.flashLoanPremium,
-        }, flashGasUsd, "Aave flash loan");
+        addLoanCandidate(
+          "FLASH_LOAN",
+          {
+            asset: "USDC",
+            borrowAmount: config.flashBorrowUsdc,
+            notionalUsd: config.flashBorrowUsdc,
+            grossProfitUsd: model.grossProfit + model.flashLoanPremium,
+            flashLoanFeeUsd: model.flashLoanPremium,
+          },
+          flashGasUsd,
+          "Aave flash loan"
+        );
       } catch {
         // Skip on invalid model inputs.
       }
@@ -351,7 +438,9 @@ export class AiArbitrageBotEngine {
         projectedNetProfitUsd: 0,
         estimatedGasCostUsd: 0,
         confidenceScore: 0,
-        summary: waitingForFlashQuote ? "No current flash route quote" : "No enabled strategies to evaluate",
+        summary: waitingForFlashQuote
+          ? "No current flash route quote"
+          : "No enabled strategies to evaluate",
         disqualificationReason: waitingForFlashQuote
           ? "Waiting for a fresh flash route quote at the selected borrow amount."
           : "Enable at least one arbitrage strategy.",
@@ -372,7 +461,7 @@ export class AiArbitrageBotEngine {
         summary: `${best.summary} | Net Profit: $${best.netProfitUsd.toFixed(2)}`,
         disqualificationReason: `Negative or zero return ($${best.netProfitUsd.toFixed(2)}). Anti-Loss Guard prevented transaction execution.`,
         breakdown: best.breakdown,
-        simulationStatus: "REVERTED_ANTI_LOSS",
+        simulationStatus: "NOT_RUN",
       };
     }
 
@@ -389,7 +478,7 @@ export class AiArbitrageBotEngine {
         summary: `${best.summary} | Net Profit: +$${best.netProfitUsd.toFixed(2)}`,
         disqualificationReason: `Projected profit +$${best.netProfitUsd.toFixed(2)} is below your minimum target of $${config.minNetProfitUsd.toFixed(2)}.`,
         breakdown: best.breakdown,
-        simulationStatus: "REVERTED_ANTI_LOSS",
+        simulationStatus: "NOT_RUN",
       };
     }
 
@@ -403,9 +492,9 @@ export class AiArbitrageBotEngine {
       projectedNetProfitUsd: best.netProfitUsd,
       estimatedGasCostUsd: best.gasUsd,
       confidenceScore: best.confidence,
-      summary: `🚀 OPPORTUNITY CONFIRMED: ${best.summary} clears all anti-loss gates!`,
+      summary: `Quote clears estimated-cost screening: ${best.summary}. Full fee check and simulation required.`,
       breakdown: best.breakdown,
-      simulationStatus: "PENDING",
+      simulationStatus: "NOT_RUN",
       ...(best.plan ? { executionPlan: best.plan } : {}),
     };
   }

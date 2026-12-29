@@ -14,6 +14,7 @@ import {
   type OperatorGasStatus,
   RevenueCard,
 } from "@/components/mev/PlatformInsights";
+import { RouteSizingCard } from "@/components/mev/RouteSizing";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -201,9 +202,129 @@ export interface BackrunRow {
     blindNetEth: number;
     blindDecision: string;
   };
+  /** After-the-fact (pool-only) rows only: the exact score cleared the floor. Never sendable. */
+  wouldSend?: boolean;
+}
+
+interface HintKindStats {
+  seen: number;
+  landed: number;
+  notLanded: number;
+  unobservable?: number;
+  sent: number;
+  sentLanded: number;
+  rate: number | null;
+}
+
+export interface HintLandingSummary {
+  since: string;
+  windowBlocks: number;
+  minSamples: number;
+  lowRate: number;
+  tracked: number;
+  dropped: number;
+  blocksRead: number;
+  blockReadErrors: number;
+  totals: Omit<HintKindStats, "rate">;
+  byShape: Array<HintKindStats & { shape: string }>;
+  byTarget: Array<HintKindStats & { target: string }>;
+  rankedSkips: number;
+}
+
+/** A row scored after the user's swap had landed: shadow telemetry, never a send decision. */
+export function isAfterLanding(r: Pick<BackrunRow, "poolOnly">): boolean {
+  return !!r.poolOnly;
+}
+
+const SHAPE_FLAGS: Record<string, string> = {
+  T: "to",
+  S: "selector",
+  C: "calldata",
+  H: "tx hash",
+  L: "logs",
+  G: "gas price",
+  U: "gas used",
+};
+
+/** "1tx:TSL" -> "1 tx · to, selector, logs" */
+export function hintShapeLabel(shape: string): string {
+  const [kind = "", flags = ""] = shape.split(":");
+  const k = kind === "1tx" ? "1 tx" : kind === "bundle" ? "bundle" : "no tx";
+  const f =
+    flags === "-" || flags === ""
+      ? "nothing"
+      : [...flags].map((c) => SHAPE_FLAGS[c] ?? c).join(", ");
+  return `${k} · reveals ${f}`;
+}
+
+const pct = (x: number | null) => (x === null ? "—" : `${(x * 100).toFixed(1)}%`);
+
+export function HintLanding({ h }: { h: HintLandingSummary | undefined }) {
+  if (!h || h.totals.seen === 0) return null;
+  const resolved = h.totals.landed + h.totals.notLanded;
+  const rows = [
+    ...h.byShape
+      .slice(0, 6)
+      .map((x) => ({ key: `s:${x.shape}`, label: hintShapeLabel(x.shape), ...x })),
+    ...h.byTarget
+      .filter((x) => x.target !== "hidden")
+      .slice(0, 6)
+      .map((x) => ({
+        key: `t:${x.target}`,
+        label: `calls ${x.target.slice(0, 6)}…${x.target.slice(-4)}`,
+        ...x,
+      })),
+  ];
+  return (
+    <div className="space-y-1 rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+      <div>
+        <strong className="text-foreground">Which hints land:</strong>{" "}
+        {h.totals.seen.toLocaleString()} hints tracked since{" "}
+        {h.since.slice(0, 16).replace("T", " ")} UTC · {resolved.toLocaleString()} measurable
+        outcomes · {h.totals.unobservable?.toLocaleString() ?? "0"} unobservable (excluded from
+        rates) · {h.totals.landed.toLocaleString()} landed (
+        {pct(resolved ? h.totals.landed / resolved : null)}) within {h.windowBlocks} blocks · we
+        sent on {h.totals.sent.toLocaleString()}, of which {h.totals.sentLanded.toLocaleString()}{" "}
+        user txs landed. When busy, the last evaluator slot went to likelier kinds{" "}
+        {h.rankedSkips.toLocaleString()} times (a kind is ranked once it has {h.minSamples} resolved
+        hints and lands under {pct(h.lowRate)}).
+      </div>
+      <div className="max-w-full overflow-x-auto">
+        <table className="w-full">
+          <thead className="text-left">
+            <tr>
+              <th className="pr-3">Kind</th>
+              <th className="pr-3">Seen</th>
+              <th className="pr-3">Landed</th>
+              <th className="pr-3">Rate</th>
+              <th>Ours (user tx landed)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className="border-t">
+                <td className="pr-3">{r.label}</td>
+                <td className="pr-3 tabular-nums">{r.seen.toLocaleString()}</td>
+                <td className="pr-3 tabular-nums">{r.landed.toLocaleString()}</td>
+                <td
+                  className={`pr-3 tabular-nums ${r.rate !== null && r.rate < h.lowRate ? "text-amber-600" : ""}`}
+                >
+                  {pct(r.rate)}
+                </td>
+                <td className="tabular-nums">
+                  {r.sent.toLocaleString()} ({r.sentLanded.toLocaleString()})
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 export interface BackrunSummary {
+  hintLanding?: HintLandingSummary;
   opportunities?: BackrunRow[];
   chain: string;
   mode: "shadow" | "live";
@@ -217,6 +338,7 @@ export interface BackrunSummary {
     poolOnlyLanded?: number;
     poolOnlySimulated?: number;
     blindWorthSending?: number;
+    poolOnlyWouldSend?: number;
     blindBundlesSent?: number;
     skippedBusy: number;
     simulated: number;
@@ -340,7 +462,7 @@ const MISS_LABEL: Record<MissOutcome, string> = {
   competitor_backran: "competitor moved our route first",
   would_have_succeeded: "still profitable; builder/bid lost",
   would_have_reverted: "stale or no longer profitable",
-  inconclusive: "inconclusive after audit failures",
+  inconclusive: "inconclusive",
 };
 
 export interface CompetitorLoss {
@@ -602,12 +724,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
+/** The Tier 2 authority switch is one global setting; every place that changes it signs the same way. */
+function useTier2Control(onApplied?: () => void) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<string | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
-  if (!t?.enabled) return null;
-  const rate = `${(t.agreementRate * 100).toFixed(1)}%`;
   const setAuthority = async (enabled: boolean) => {
     setPending("Authorizing…");
     setControlError(null);
@@ -651,6 +772,7 @@ function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Tier 2 control failed.");
       await queryClient.invalidateQueries({ queryKey: ["mev-arb-summary"] });
+      onApplied?.();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Tier 2 control failed.";
       setControlError(
@@ -664,6 +786,86 @@ function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
       setPending(null);
     }
   };
+  return { pending, controlError, setAuthority };
+}
+
+/** Tier 2 change requested by an agent's prepare_mev_tier2 link (/mev?tier2=on|off). */
+export function requestedTier2(search: string): boolean | null {
+  const value = new URLSearchParams(search).get("tier2");
+  return value === "on" ? true : value === "off" ? false : null;
+}
+
+function clearTier2Request() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("tier2");
+  window.history.replaceState(window.history.state, "", url);
+}
+
+export function Tier2RequestBanner({
+  chains,
+}: {
+  chains: Array<{ tier2?: Tier2TelemetrySummary }>;
+}) {
+  const [requested, setRequested] = useState(() => requestedTier2(window.location.search));
+  const dismiss = () => {
+    clearTier2Request();
+    setRequested(null);
+  };
+  const { pending, controlError, setAuthority } = useTier2Control(dismiss);
+  const telemetry = chains.flatMap((c) => (c.tier2?.enabled ? [c.tier2] : []));
+  if (requested === null || !telemetry.length) return null;
+  const current = telemetry.some((t) => t.authorityEnabled);
+  const blocked = requested && !current && !telemetry.some((t) => t.eligible);
+  const label = requested ? "ON" : "OFF";
+  return (
+    <Card className="border-amber-400 bg-amber-50 dark:bg-amber-950/30">
+      <CardContent className="space-y-2 p-4 text-sm">
+        <div className="font-semibold">
+          Change prepared by an AI agent: turn Tier 2 execution authority {label}
+        </div>
+        {requested === current ? (
+          <p>Tier 2 authority is already {label}. Nothing to change.</p>
+        ) : (
+          <p>
+            Nothing has changed yet. It applies only when the executor-owner wallet, connected with
+            the Connect button, signs. Check that you asked for this before signing.
+          </p>
+        )}
+        {blocked ? (
+          <p className="text-destructive">
+            Tier 2 is still in burn-in (not eligible), so it cannot be turned on yet.
+          </p>
+        ) : null}
+        {controlError ? <p className="text-destructive">{controlError}</p> : null}
+        <div className="flex gap-2">
+          {requested !== current ? (
+            <button
+              type="button"
+              className="rounded-md bg-foreground px-3 py-1.5 text-background disabled:opacity-50"
+              disabled={pending !== null || blocked}
+              onClick={() => void setAuthority(requested)}
+            >
+              {pending ?? `Sign and turn ${label}`}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="rounded-md border px-3 py-1.5"
+            disabled={pending !== null}
+            onClick={dismiss}
+          >
+            Dismiss
+          </button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Tier2Telemetry({ t }: { t: Tier2TelemetrySummary | undefined }) {
+  const { pending, controlError, setAuthority } = useTier2Control();
+  if (!t?.enabled) return null;
+  const rate = `${(t.agreementRate * 100).toFixed(1)}%`;
   return (
     <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-2">
@@ -730,9 +932,65 @@ const ago = (iso: string | null, now: number) => {
       : `${Math.round(s / 3600)} h ago`;
 };
 
+/** Sends and simulations older than this are history, not news: summarised, not listed. */
+export const FRESH_MS = 24 * 3600_000;
+type Submission = ChainSummary["submissions"][number];
+
+/**
+ * The sends worth showing: every landed trade (the greatest, any age, newest first, at most 5),
+ * then the last 24 h of other sends newest first. Older misses are only counted.
+ */
+export function sendsToShow(subs: Submission[], now: number) {
+  const age = (s: Submission) => now - Date.parse(s.t);
+  const newestFirst = [...subs].sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
+  const greatest = newestFirst.filter((s) => s.status === "landed").slice(0, 5);
+  const latest = newestFirst.filter((s) => s.status !== "landed" && age(s) < FRESH_MS);
+  return {
+    greatest,
+    latest,
+    hidden: subs.length - greatest.length - latest.length,
+    lastAt: newestFirst[0]?.t ?? null,
+  };
+}
+
+/** The lifetime best while it is fresh; otherwise the best net of the last 24 h of checks. */
+export function freshBest(c: Pick<ChainSummary, "best" | "recent">, now: number): ArbRow | null {
+  const fresh = (r: ArbRow) => now - Date.parse(r.t) < FRESH_MS;
+  if (c.best && fresh(c.best)) return c.best;
+  return [...c.recent].filter(fresh).sort((a, b) => b.netEth - a.netEth)[0] ?? null;
+}
+
+function SendItem({ s, now, ex }: { s: Submission; now: number; ex: string }) {
+  return (
+    <li className="flex flex-wrap items-center gap-2">
+      {ago(s.t, now)} · {s.pair} · {s.status}
+      {s.status === "landed" ? ` · +${s.profitQuote} ${s.quote}` : ""}
+      {s.tx && (s.status === "landed" || s.status === "reverted") ? (
+        <a
+          className="inline-flex items-center gap-1 underline"
+          href={`${ex}/tx/${s.tx}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {s.tx.slice(0, 10)}… <ExternalLink className="size-3" />
+        </a>
+      ) : s.tx ? (
+        <code
+          className="text-xs"
+          title="Private transaction hash; it will not exist on a block explorer unless included"
+        >
+          {s.tx.slice(0, 10)}…
+        </code>
+      ) : null}
+    </li>
+  );
+}
+
 function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
   const live = !!c.lastBlockAt && now - Date.parse(c.lastBlockAt) < STALE_MS;
   const ex = EXPLORER[c.chain] ?? "https://etherscan.io";
+  const sends = sendsToShow(c.submissions, now);
+  const best = freshBest(c, now);
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -765,8 +1023,9 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             Shadow net-threshold sensitivity ({c.thresholdSensitivity.samples} priced routes):{" "}
             {Object.entries(c.thresholdSensitivity.thresholds)
-              .map(([threshold, value]) =>
-                `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`,
+              .map(
+                ([threshold, value]) =>
+                  `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`
               )
               .join(" · ")}
           </div>
@@ -846,13 +1105,15 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
           </table>
         </div>
 
-        {c.best ? (
+        {best ? (
           <div className="rounded-md border p-3">
-            <div className="mb-1 text-xs text-muted-foreground">Best simulated so far</div>
-            {c.best.pair}: buy on {c.best.buy}, sell on {c.best.sell},{" "}
-            {c.best.amountIn.toPrecision(4)} {c.best.quote} in →{" "}
-            {fmtSigned(c.best.profitQuote, c.best.quote)} · gas {fmtSigned(c.best.gasEth, "ETH")} ·
-            net <strong>{fmtSigned(c.best.netEth, "ETH")}</strong> · {c.best.decision}
+            <div className="mb-1 text-xs text-muted-foreground">
+              Best simulated in the last 24 h · {ago(best.t, now)}
+            </div>
+            {best.pair}: buy on {best.buy}, sell on {best.sell}, {best.amountIn.toPrecision(4)}{" "}
+            {best.quote} in → {fmtSigned(best.profitQuote, best.quote)} · gas{" "}
+            {fmtSigned(best.gasEth, "ETH")} · net <strong>{fmtSigned(best.netEth, "ETH")}</strong> ·{" "}
+            {best.decision}
           </div>
         ) : null}
 
@@ -884,7 +1145,14 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
                       {r.amountIn.toPrecision(4)} {r.quote}
                     </td>
                     <td className="pr-3 tabular-nums">{fmtSigned(r.profitQuote, r.quote)}</td>
-                    <td className="pr-3 tabular-nums">{fmtSigned(r.netEth, "ETH")}{c.chain === "base" && r.shortfallEth !== undefined && r.shortfallEth > 0 && <div className="text-xs text-muted-foreground">{r.shortfallEth.toPrecision(3)} ETH below floor</div>}</td>
+                    <td className="pr-3 tabular-nums">
+                      {fmtSigned(r.netEth, "ETH")}
+                      {c.chain === "base" && r.shortfallEth !== undefined && r.shortfallEth > 0 && (
+                        <div className="text-xs text-muted-foreground">
+                          {r.shortfallEth.toPrecision(3)} ETH below floor
+                        </div>
+                      )}
+                    </td>
                     <td>
                       {r.decision === "send" ? (
                         <Badge className="bg-emerald-600">worth sending</Badge>
@@ -902,34 +1170,39 @@ function ChainCard({ c, now }: { c: ChainSummary; now: number }) {
         )}
 
         {c.submissions.length ? (
-          <div>
-            <div className="mb-1 text-xs text-muted-foreground">Transactions sent</div>
-            <ul className="space-y-1">
-              {c.submissions.map((s) => (
-                <li key={s.tx ?? s.t} className="flex flex-wrap items-center gap-2">
-                  {ago(s.t, now)} · {s.pair} · {s.status}
-                  {s.status === "landed" ? ` · +${s.profitQuote} ${s.quote}` : ""}
-                  {s.tx && (s.status === "landed" || s.status === "reverted") ? (
-                    <a
-                      className="inline-flex items-center gap-1 underline"
-                      href={`${ex}/tx/${s.tx}`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {s.tx.slice(0, 10)}… <ExternalLink className="size-3" />
-                    </a>
-                  ) : s.tx ? (
-                    <code
-                      className="text-xs"
-                      title="Private transaction hash; it will not exist on a block explorer unless included"
-                    >
-                      {s.tx.slice(0, 10)}…
-                    </code>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-1 text-xs text-muted-foreground">
+          <div className="space-y-2">
+            {sends.greatest.length ? (
+              <div>
+                <div className="mb-1 text-xs text-muted-foreground">Landed trades</div>
+                <ul className="space-y-1">
+                  {sends.greatest.map((s) => (
+                    <SendItem key={s.tx ?? s.t} s={s} now={now} ex={ex} />
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <div>
+              <div className="mb-1 text-xs text-muted-foreground">Sent in the last 24 h</div>
+              {sends.latest.length ? (
+                <ul className="space-y-1">
+                  {sends.latest.map((s) => (
+                    <SendItem key={s.tx ?? s.t} s={s} now={now} ex={ex} />
+                  ))}
+                </ul>
+              ) : (
+                <div className="text-muted-foreground">
+                  Nothing sent in the last 24 h (last send {ago(sends.lastAt, now)}).
+                </div>
+              )}
+              {sends.hidden > 0 ? (
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {sends.hidden === 1
+                    ? "1 older send that did not land is not listed."
+                    : `${sends.hidden} older sends that did not land are not listed.`}
+                </div>
+              ) : null}
+            </div>
+            <div className="text-xs text-muted-foreground">
               Private submissions marked not included were never placed on-chain, so block explorers
               will not have a transaction page for them.
             </div>
@@ -1046,25 +1319,26 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
             ? ` — ${t.poolOnlyLanded} matched after landing, ${t.poolOnlySimulated ?? 0} priced`
             : ""}
           ) · {t.simulated} simulated · {t.profitableBeforeGas} profitable before gas ·{" "}
-          <strong>{t.worthSending} cleared the simulated floor (includes post-trade replay)</strong>
+          <strong>{t.worthSending} cleared the simulated floor</strong>
+          {t.poolOnlyWouldSend !== undefined
+            ? ` · ${t.poolOnlyWouldSend} after-landing replays would have (never sendable, not counted; lifetime figures from before 2026-12-12 still include them)`
+            : " (includes post-trade replay)"}
           {t.blindWorthSending !== undefined ? ` (${t.blindWorthSending} blind)` : ""}
-          {b.mode === "live"
-            ? ` · ${acceptedBundles(t)} · ${t.landed} landed`
-            : ""}
+          {b.mode === "live" ? ` · ${acceptedBundles(t)} · ${t.landed} landed` : ""}
         </div>
         {b.sessionTotals ? (
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             Current session: {b.sessionTotals.simulated} simulated · {b.sessionTotals.worthSending}{" "}
-            cleared the simulated floor (includes replay) · {acceptedBundles(b.sessionTotals)} · {b.sessionTotals.landed}{" "}
-            landed. Lifetime: {t.simulated} simulated · {acceptedBundles(t)} · {t.landed}{" "}
-            landed.
+            cleared the simulated floor (includes replay) · {acceptedBundles(b.sessionTotals)} ·{" "}
+            {b.sessionTotals.landed} landed. Lifetime: {t.simulated} simulated ·{" "}
+            {acceptedBundles(t)} · {t.landed} landed.
           </div>
         ) : null}
         {b.execution ? (
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             {b.sessionExecution ? "Current-session" : "Lifetime"} submission audit:{" "}
-            {(b.sessionExecution ?? b.execution).attempts}{" "}
-            attempts → {(b.sessionExecution ?? b.execution).accepted} relay accepted →{" "}
+            {(b.sessionExecution ?? b.execution).attempts} attempts →{" "}
+            {(b.sessionExecution ?? b.execution).accepted} relay accepted →{" "}
             <strong>{(b.sessionExecution ?? b.execution).landed} landed</strong> ·{" "}
             {(b.sessionExecution ?? b.execution).rejected} rejected ·{" "}
             {(b.sessionExecution ?? b.execution).notIncluded} not included ·{" "}
@@ -1095,8 +1369,9 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             Shadow net-threshold sensitivity ({b.thresholdSensitivity.samples} priced routes):{" "}
             {Object.entries(b.thresholdSensitivity.thresholds)
-              .map(([threshold, value]) =>
-                `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`,
+              .map(
+                ([threshold, value]) =>
+                  `${threshold} ETH → ${value.opportunities} (${value.netEth.toFixed(6)} ETH)`
               )
               .join(" · ")}
           </div>
@@ -1143,6 +1418,7 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
             ) : null}
           </div>
         ) : null}
+        <HintLanding h={b.hintLanding} />
         <CompetitorLosses losses={b.competitorLosses} />
         <OrderFlowFeeds feeds={b.orderFlow} />
         {b.blindDiagnostics ? (
@@ -1220,14 +1496,52 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
         {b.opportunities?.length ? (
           <section aria-label="Priced backrun outcomes" className="space-y-2">
             <h4 className="font-semibold">Why did this backrun land or miss?</h4>
-            <div className="overflow-x-auto"><table className="w-full text-left text-xs">
-              <thead><tr><th>Opportunity</th><th>Route</th><th>Estimated net</th><th>Gas / builder bid</th><th>Target block</th><th>Outcome</th></tr></thead>
-              <tbody>{b.opportunities.map(r => <tr key={r.opportunityId} className="border-t">
-                <td className="pr-3">{r.opportunityId}</td><td>{r.pair} · {r.buy} → {r.sell}</td>
-                <td>{fmtSigned(r.netEth, "ETH")}</td><td>{fmtSigned(r.gasEth, "ETH")} / {fmtSigned(r.bribeEth, "ETH")}</td>
-                <td>{r.targetBlock ?? "—"}</td><td>{r.outcome ?? "Unknown"}{r.auditOutcome && <div>{r.auditOutcome.split("_").join(" ")}</div>}{r.auditDiagnosis && r.auditDiagnosis !== r.auditOutcome && <div className="text-muted-foreground">Diagnosis: {diagnosisLabel(r.auditDiagnosis)}</div>}{r.receiptProfitQuote !== undefined && <div>Executor profit {r.receiptProfitQuote} {r.receiptQuote}</div>}{r.receiptGasWei && <div>Gas paid {fmtSigned(Number(r.receiptGasWei) / 1e18, "ETH")}</div>}</td>
-              </tr>)}</tbody>
-            </table></div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th>Opportunity</th>
+                    <th>Route</th>
+                    <th>Estimated net</th>
+                    <th>Gas / builder bid</th>
+                    <th>Target block</th>
+                    <th>Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.opportunities.map((r) => (
+                    <tr key={r.opportunityId} className="border-t">
+                      <td className="pr-3">{r.opportunityId}</td>
+                      <td>
+                        {r.pair} · {r.buy} → {r.sell}
+                      </td>
+                      <td>{fmtSigned(r.netEth, "ETH")}</td>
+                      <td>
+                        {fmtSigned(r.gasEth, "ETH")} / {fmtSigned(r.bribeEth, "ETH")}
+                      </td>
+                      <td>{r.targetBlock ?? "—"}</td>
+                      <td>
+                        {r.outcome ?? "Unknown"}
+                        {r.auditOutcome && <div>{r.auditOutcome.split("_").join(" ")}</div>}
+                        {r.auditDiagnosis && r.auditDiagnosis !== r.auditOutcome && (
+                          <div className="text-muted-foreground">
+                            Diagnosis: {diagnosisLabel(r.auditDiagnosis)}
+                          </div>
+                        )}
+                        {r.receiptProfitQuote !== undefined && (
+                          <div>
+                            Executor profit {r.receiptProfitQuote} {r.receiptQuote}
+                          </div>
+                        )}
+                        {r.receiptGasWei && (
+                          <div>Gas paid {fmtSigned(Number(r.receiptGasWei) / 1e18, "ETH")}</div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         ) : null}
         {b.recent.length ? (
@@ -1281,7 +1595,12 @@ function BackrunCard({ b, now }: { b: BackrunSummary; now: number }) {
                       ) : null}
                     </td>
                     <td>
-                      {r.decision === "send" ? (
+                      {isAfterLanding(r) ? (
+                        <span className="text-muted-foreground">
+                          scored after landing · not sent
+                          {r.wouldSend || r.decision === "send" ? " (would have cleared)" : ""}
+                        </span>
+                      ) : r.decision === "send" ? (
                         <Badge className="bg-emerald-600">worth sending</Badge>
                       ) : (
                         <span className="text-muted-foreground">{r.decision}</span>
@@ -1458,6 +1777,7 @@ export default function MevArb({ now }: { now: number }) {
         at many sizes, then subtracts gas. Only trades that clear the minimum after gas are ever
         sent.
       </p>
+      {q.data ? <Tier2RequestBanner chains={q.data.chains} /> : null}
       <ArbExecutorDeployCard />
       {q.isError ? (
         <Card className="border-destructive">
@@ -1470,16 +1790,14 @@ export default function MevArb({ now }: { now: number }) {
       {q.data ? (
         <div className="grid grid-cols-1 gap-4">
           <ArbitrageMathCard insights={q.data.insights} rows={engineRows(q.data)} />
+          <RouteSizingCard />
           <EquityFunnelCard insights={q.data.insights} rows={engineRows(q.data)} />
           <RevenueCard insights={q.data.insights} now={now} />
           {q.data.insights ? <BaseSpeedCard sends={q.data.insights.baseSends} /> : null}
           {q.data.insights ? <EthereumLossCard insights={q.data.insights} /> : null}
           <OperatorGasCard chains={q.data.chains} />
           {q.data.routeReport ? (
-            <RouteRolloutCard
-              lifetime={q.data.routeReport}
-              session={q.data.sessionRouteReport}
-            />
+            <RouteRolloutCard lifetime={q.data.routeReport} session={q.data.sessionRouteReport} />
           ) : null}
           {q.data.chains.map((c) => (
             <ChainCard key={c.chain} c={c} now={now} />

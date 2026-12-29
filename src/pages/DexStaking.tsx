@@ -32,6 +32,7 @@ import {
   BASE_DEX_VENUES,
   hasRewardProgram,
   poolPlannerForVenue,
+  rewardProgramFor,
   USDC_ADDRESS,
   WETH_ADDRESS,
 } from "@/config/dex-venues";
@@ -52,6 +53,7 @@ const FEATURED_BASE_SYMBOLS = [
   "USDC",
   "SD",
   "MRWD",
+  "LUCK",
   "AERO",
   "cbBTC",
   "BRETT",
@@ -365,7 +367,7 @@ export default function DexStaking() {
     ? "loading"
     : (selectedResult?.state ?? "unsupported");
   const poolPlanner = poolPlannerForVenue(selectedVenue);
-  const rewardProgram = hasRewardProgram(
+  const rewardProgram = rewardProgramFor(
     selectedVenue,
     selectedResult?.pools.map((pool) => pool.address) ?? [],
   );
@@ -922,7 +924,7 @@ export default function DexStaking() {
                     )}
                     <div
                       aria-hidden="true"
-                      className="mt-4 flex items-center gap-1.5 text-[11px] font-bold uppercase"
+                      className="mt-4 flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase"
                     >
                       <Check className="size-4 text-indigo-600" />
                       Route
@@ -1078,7 +1080,7 @@ export default function DexStaking() {
           )}
           {rewardProgram && !blocked && (
             <section id="live-staking-controls">
-              <MrwdLpStakerPanel />
+              <MrwdLpStakerPanel program={rewardProgram} />
             </section>
           )}
           <section className="flex gap-3 border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">

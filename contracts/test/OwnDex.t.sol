@@ -8,6 +8,7 @@ interface DexVm {
     function expectRevert() external;
     function warp(uint256) external;
     function createSelectFork(string calldata) external returns (uint256);
+    function rollFork(uint256) external;
     function envOr(string calldata, string calldata) external returns (string memory);
 }
 interface V2Factory {
@@ -50,6 +51,10 @@ contract OwnDexTest {
     }
     function setUp() public {
         vm.createSelectFork(vm.envOr("BASE_FORK_RPC_URL", string("https://mainnet.base.org")));
+        // The public endpoint is load-balanced: a backend can serve the head block before another
+        // has it, and state reads then fail with "block not found". 32 blocks (~64s) back, every
+        // backend has the block.
+        vm.rollFork(block.number - 32);
         require(block.chainid == 8453, "Base mainnet fork required");
         require(tokenA.decimals() == 18 && tokenB.decimals() == 6, "unexpected real token metadata");
         string memory json = vm.readFile("../src/config/dex/artifacts.json");

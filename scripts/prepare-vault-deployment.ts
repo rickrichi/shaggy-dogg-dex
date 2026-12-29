@@ -4,7 +4,8 @@ import { createPublicClient, encodeDeployData, formatEther, http, keccak256, par
 import { base } from "viem/chains";
 
 import { LAUNCHPAD_ARTIFACTS } from "../src/lib/launchpad/artifacts";
-import { BASE_STAKING } from "../src/lib/staking";
+
+import { VAULT_V3_DISCOUNT_STAKING } from "./lib/yield-vault-v3";
 
 const client = createPublicClient({ chain: base, transport: http("https://mainnet.base.org", { timeout: 15_000 }) });
 const legacy = "0x16a1E9c10B913912b7B7df4649D9596D95ce33E6";
@@ -20,11 +21,11 @@ const [admin, treasury, oldAssets, oldShares, asset, tokenPool] = await client.m
   { address: aToken, abi, functionName: "UNDERLYING_ASSET_ADDRESS" }, { address: aToken, abi, functionName: "POOL" },
 ] });
 if (asset.toLowerCase() !== usdc.toLowerCase() || tokenPool.toLowerCase() !== pool.toLowerCase()) throw new Error("Aave reserve mismatch");
-const args = [usdc, pool, aToken, BASE_STAKING.stakingAddress, admin, treasury];
+const args = [usdc, pool, aToken, VAULT_V3_DISCOUNT_STAKING, admin, treasury];
 const data = encodeDeployData({ ...LAUNCHPAD_ARTIFACTS.YieldStakingVault, args });
 const gas = await client.estimateGas({ account: admin, data });
 const review = { preparedAt: new Date().toISOString(), chainId: 8453, status: "unsigned-not-submitted",
-  legacyVault: legacy, oldAssets, oldShares, constructor: { usdc, pool, aToken, staking: BASE_STAKING.stakingAddress, admin, treasury },
+  legacyVault: legacy, oldAssets, oldShares, constructor: { usdc, pool, aToken, staking: VAULT_V3_DISCOUNT_STAKING, admin, treasury },
   performanceFeeBps: 1000, discountDenominator: 10000, creationCodeHash: keccak256(data), gas,
   estimatedExecutionFeeEth: formatEther(gas * await client.getGasPrice()),
   transaction: { from: admin, chainId: 8453, value: "0x0", data },

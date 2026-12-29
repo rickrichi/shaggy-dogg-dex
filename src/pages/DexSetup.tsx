@@ -301,7 +301,7 @@ export default function DexSetup() {
             This integration has local tests; it has not received an independent security audit.
           </p>
           <p>
-            Wrapped ETH: <code>{DEX_WETH}</code>
+            Wrapped ETH: <code className="break-all">{DEX_WETH}</code>
           </p>
           {chainId !== base.id && (
             <Button onClick={() => switchChain({ chainId: base.id })}>Switch wallet to Base</Button>
@@ -325,7 +325,7 @@ export default function DexSetup() {
               }}
             />
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row">
             <Button
               disabled={busy || !address}
               variant="outline"
@@ -361,7 +361,7 @@ export default function DexSetup() {
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm">Router02 will use the factory above and canonical Base WETH.</p>
-          <div className="flex gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row">
             <Button
               disabled={busy || !address || !factory}
               variant="outline"

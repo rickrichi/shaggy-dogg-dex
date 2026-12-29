@@ -81,6 +81,54 @@ export const UNISWAP_V3_QUOTER_V2_BASE: Address = "0x3d4e44Eb1374240CE5F1B871ab2
 
 export const UNISWAP_V3_ROUTER_BASE: Address = "0x2626664c2603336E57B271c5C0b26F421741e481";
 
+/** Uniswap V3 factory on Base: the QuoterV2 above reports it as factory(). */
+export const UNISWAP_V3_FACTORY_BASE: Address = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
+
+// Aerodrome Slipstream (concentrated liquidity) on Base. Both report factory()
+// 0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A, the factory of the deep WETH/USDC pool
+// 0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59 (tick spacing 100).
+export const AERODROME_CL_QUOTER_BASE: Address = "0x254cF9E1E6e233aa1AC962CB9B05b2cfeAaE15b0";
+export const AERODROME_CL_ROUTER_BASE: Address = "0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5";
+export const AERODROME_CL_FACTORY_BASE: Address = "0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A";
+/** WETH/USDC Slipstream pools exist at these tick spacings; an absent pool simply fails to quote. */
+export const AERODROME_CL_TICK_SPACINGS: readonly number[] = [1, 10, 50, 100, 200];
+
+// Aero, the October 2026 deployment listed at https://app.aero.xyz/docs/security/. One SwapRouter
+// and one Metaquoter serve every chain; each chain has its own CLFactory. Checked 2026-12-19: both
+// are source-verified on Sourcify (chains 8453 and 42161, identical ABIs); on each chain the
+// router's factory() is that chain's CLFactory, the factory's tickSpacings() is the list below,
+// and quoteExactInputSingleV3 quotes its USDC/WETH ts100 pool.
+export const AERO_CL_SWAP_ROUTER: Address = "0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418";
+export const AERO_METAQUOTER: Address = "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868";
+export const AERO_CL_FACTORY_BASE: Address = "0x9CB220581b91b0C83223012FE69688b92aD07a76";
+export const AERO_CL_FACTORY_ARBITRUM: Address = "0x88a60ee77392577c355C0acb2A8d476D5a4EC03a";
+export const AERO_CL_TICK_SPACINGS: readonly number[] = [1, 10, 50, 100, 150, 200, 250];
+
+// Arbitrum One, for the Flash Loans search (not the swap page). Checked 2026-12-19: QuoterV2 and
+// SwapRouter02 report factory() 0x1F98…F984; the Aave V3 pool is PoolAddressesProvider
+// 0xa97684ead0e402dC232d5A977953DF7ECBaB3CDb's getPool(), with a 5 bps flash premium and native
+// USDC and WETH among its reserves.
+export const UNISWAP_V3_FACTORY_ARBITRUM: Address = "0x1F98431c8aD98523631AE4a59f267346ea31F984";
+export const UNISWAP_V3_QUOTER_V2_ARBITRUM: Address = "0x61fFE014bA17989E743c5F6cB21bF9697530B21e";
+export const UNISWAP_V3_ROUTER_ARBITRUM: Address = "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45";
+export const AAVE_V3_POOL_ARBITRUM: Address = "0x794a61358D6845594F94dc1DB02A252b5b4814aD";
+
+// MorphoFlashPool: Morpho's fee-free flash loans behind Aave's interface, for the flash router. Each
+// address is fixed by its code and its chain's Morpho address (deployments/morpho-flash-pool.json).
+export const MORPHO_FLASH_POOL_BASE: Address = "0x8B9111EfBBA5ac0C321421B873b64B0ee61ccD23";
+export const MORPHO_FLASH_POOL_ARBITRUM: Address = "0x23Ace1Ed9750ec271C75c11B69F2444092F34143";
+export const MORPHO_FLASH_POOL_ETHEREUM: Address = "0x8B9111EfBBA5ac0C321421B873b64B0ee61ccD23";
+
+// Ethereum mainnet, for the Flash Loans tab. Read on-chain 2026-12-25 (code, symbols, live quotes).
+export const UNISWAP_V3_FACTORY_ETHEREUM: Address = "0x1F98431c8aD98523631AE4a59f267346ea31F984";
+export const UNISWAP_V3_QUOTER_V2_ETHEREUM: Address = "0x61fFE014bA17989E743c5F6cB21bF9697530B21e";
+export const UNISWAP_V3_ROUTER_ETHEREUM: Address = "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45";
+export const AAVE_V3_POOL_ETHEREUM: Address = "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2";
+export const ETHEREUM_USDC: Address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+export const ETHEREUM_WETH: Address = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+export const ARBITRUM_USDC: Address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+export const ARBITRUM_WETH: Address = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1";
+
 export interface V3Deployment {
   readonly factory: Address;
   readonly quoter: Address;
@@ -94,7 +142,7 @@ export const UNISWAP_V3: Readonly<Record<number, V3Deployment>> = {
     router: "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
   },
   8453: {
-    factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+    factory: UNISWAP_V3_FACTORY_BASE,
     quoter: UNISWAP_V3_QUOTER_V2_BASE,
     router: UNISWAP_V3_ROUTER_BASE,
   },

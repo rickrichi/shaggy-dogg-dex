@@ -162,7 +162,7 @@ export function VaultDeploymentPanel() {
           </a>
         </div>
       )}
-      <Button variant="outline" disabled={busy || !!hash} onClick={() => void prepare()}>
+      <Button className="h-auto min-h-10 w-full whitespace-normal sm:w-auto" variant="outline" disabled={busy || !!hash} onClick={() => void prepare()}>
         Review deployment estimate
       </Button>
       {review && (

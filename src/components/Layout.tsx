@@ -7,6 +7,7 @@ import {
   Bot,
   CandlestickChart,
   ChevronDown,
+  Clover,
   Droplets,
   Fuel,
   Layers,
@@ -53,6 +54,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { name: "Liquidity", href: "/liquidity", icon: Droplets },
       { name: "Uniswap v4", href: "/v4", icon: Layers },
       { name: "Stake", href: "/stake", icon: ShieldCheck },
+      { name: "LuckMutt", href: "/luck", icon: Clover },
     ],
   },
   {
@@ -71,6 +73,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { name: "Token Studio", href: "/launchpad", icon: Rocket },
       { name: "Protocol Hub", href: "/protocol", icon: Sparkles },
+      { name: "AI & Agents", href: "/agents", icon: Bot },
       { name: "Gas Paymaster", href: "/paymaster", icon: Fuel },
       { name: "Portfolio Paymaster", href: "/stake/paymaster", icon: Fuel },
     ],
@@ -248,7 +251,7 @@ export const Layout = ({ children }: LayoutProps) => {
             </div>
             <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-gray-500">
               <a
-                href="https://base.blockscout.com/token/0x051c758521971f5c5a84edaf18eea12854375469"
+                href="https://basescan.org/address/0x051c758521971f5c5a84eDaF18EEA12854375469"
                 target="_blank"
                 rel="noreferrer"
                 className="hover:text-purple-600 hover:underline"

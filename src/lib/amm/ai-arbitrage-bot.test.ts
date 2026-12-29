@@ -164,6 +164,72 @@ describe("AiArbitrageBotEngine - Anti-Loss & Auto-Pilot Rules", () => {
     expect(evaluation.qualified).toBe(true);
     expect(evaluation.projectedNetProfitUsd).toBeGreaterThan(defaultConfig.minNetProfitUsd);
     expect(evaluation.executionPlan).toBeDefined();
+    expect(evaluation.simulationStatus).toBe("NOT_RUN");
     expect(evaluation.confidenceScore).toBeGreaterThanOrEqual(95);
   });
+});
+
+it("uses the selected reverse-cycle principal and route instead of the maximum capital model", () => {
+  const config: BotConfig = {
+    minNetProfitUsd: 0.1,
+    maxSlippageBps: 50,
+    maxGasCeilingGwei: 0.01,
+    strategies: { triangular: true, crossDex: false, flashLoan: false },
+    tradeCapitalEth: 1,
+    flashBorrowUsdc: 0,
+    vipTier: 0,
+  };
+  const market: MarketSnapshot = {
+    wethUsdcPrice: 0,
+    usdcMidRate: 0,
+    midWethRate: 0,
+    uniswapEthPrice: 0,
+    aerodromeEthPrice: 0,
+    valuationEthUsd: 2000,
+    currentGasGwei: 0.006,
+    timestamp: Date.now(),
+    gasCostUsd: { triangular: 0.01, crossDex: 0, flashLoan: 0 },
+    triangularQuote: {
+      principal: parseUnits("0.25", 18),
+      amountOut: parseUnits("0.251", 18),
+      route: "WETH->cbBTC->USDC->WETH",
+    },
+  };
+  const result = AiArbitrageBotEngine.evaluateMarketOpportunity(config, market);
+  expect(result.qualified).toBe(true);
+  expect(result.projectedNetProfitUsd).toBeCloseTo(1.99);
+  expect(result.executionPlan?.inputAmount).toBe("0.25 ETH");
+  expect(result.summary).toContain("WETH ➔ cbBTC ➔ USDC ➔ WETH");
+
+  // Funded by a flash loan: Aave's fee comes off the profit and the flash router runs the trade.
+  const borrowed = AiArbitrageBotEngine.evaluateMarketOpportunity(config, {
+    ...market,
+    triangularQuote: { ...market.triangularQuote!, premium: parseUnits("0.000125", 18) },
+  });
+  expect(borrowed.projectedNetProfitUsd).toBeCloseTo(1.74);
+  expect(borrowed.breakdown?.flashLoanFeeUsd).toBeCloseTo(0.25);
+  expect(borrowed.executionPlan?.action).toBe("executeGenericArbitrage");
+  expect(borrowed.summary).toContain("(0.25 WETH borrowed)");
+});
+
+it.each([NaN, Infinity, -1])("holds an invalid profit target %s", (minNetProfitUsd) => {
+  const config: BotConfig = {
+    minNetProfitUsd,
+    maxSlippageBps: 50,
+    maxGasCeilingGwei: 0.01,
+    strategies: { triangular: true, crossDex: false, flashLoan: false },
+    tradeCapitalEth: 1,
+    flashBorrowUsdc: 0,
+    vipTier: 0,
+  };
+  const market: MarketSnapshot = {
+    wethUsdcPrice: 2000,
+    usdcMidRate: 1,
+    midWethRate: 0.001,
+    uniswapEthPrice: 0,
+    aerodromeEthPrice: 0,
+    currentGasGwei: 0.006,
+    timestamp: Date.now(),
+  };
+  expect(AiArbitrageBotEngine.evaluateMarketOpportunity(config, market).qualified).toBe(false);
 });

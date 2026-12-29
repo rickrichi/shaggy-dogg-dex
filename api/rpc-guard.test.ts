@@ -42,11 +42,12 @@ describe("RPC relay guard", () => {
     expect(MAX_BODY_BYTES).toBeLessThan(1024 * 1024);
   });
 
-  it("serves only Ethereum, Base and Polygon", () => {
+  it("serves only Ethereum, Base, Polygon and Arbitrum", () => {
     expect(relayNetwork("/api/rpc/base")).toBe("base");
     expect(relayNetwork("/api/rpc/ethereum/")).toBe("ethereum");
     expect(relayNetwork("/api/rpc/polygon")).toBe("polygon");
-    expect(relayNetwork("/api/rpc/arbitrum")).toBeNull();
+    expect(relayNetwork("/api/rpc/arbitrum")).toBe("arbitrum");
+    expect(relayNetwork("/api/rpc/solana")).toBeNull();
     expect(relayNetwork("/api/rpc/../admin")).toBeNull();
   });
 

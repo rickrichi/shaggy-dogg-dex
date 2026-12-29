@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "mode": "shadow",
+  "chainId": 8453,
+  "router": "0x218ae62391c697b38fd6e8770266af1d64f55b3f",
+  "routerCodeHash": "0x044ea80102a9bf4fa3d9f4abee54aea4495ba9538aae6c9af9a1ec95a96dcda1",
+  "admin": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+  "operator": "0xc1c3d6552231DB22A22Bdf513C0833024FF3f42B",
+  "recipient": "0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98",
+  "aavePool": "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5",
+  "quoteSizesUsdc": ["1000"],
+  "maxBorrowUsdc": null,
+  "minNetProfitUsd": null,
+  "dailyGasBudgetEth": null,
+  "maxFeePerTradeEth": null,
+  "maxGasGwei": "0.1",
+  "maxSlippageBps": 20,
+  "pollSeconds": 30,
+  "maxQuoteAgeSeconds": 20,
+  "maxTradesPerHour": 3,
+  "maxConsecutiveReverts": 2
+}

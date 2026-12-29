@@ -2,23 +2,28 @@
 
 ## Technical whitepaper
 
-**Version 2.0 · 4 November 2026**\
-**Multi-chain trading, liquidity infrastructure, launchpad suites, and Mutt Rewards ($MRWD)**
+**Version 2.1 · 22 December 2026**\
+**Multi-chain trading, liquidity infrastructure, launchpad suites, Mutt Rewards ($MRWD), and LuckMutt ($LUCK)**
 
 Project website: [dex.lumsian.com](https://dex.lumsian.com/)\
 Canonical MRWD page: [dex.lumsian.com/mrwd](https://dex.lumsian.com/mrwd)\
+Canonical LUCK page: [dex.lumsian.com/luck](https://dex.lumsian.com/luck)\
 Source repository: [rickrichi/shaggy-dogg-dex](https://github.com/rickrichi/shaggy-dogg-dex)\
-Implementation baseline: `main` (`shaggy-dogg-dex`, 4 November 2026), `48c1b54` (`shaggy-dogg-market-data`)
+Implementation baseline: `main` (`shaggy-dogg-dex`, 22 December 2026), `48c1b54` (`shaggy-dogg-market-data`)
 
 > **Current live overview.** Shaggy Dogg DEX is live on Base mainnet (and five additional EVM networks)
 > with eight-venue Base swap routing, cross-venue outlier quote filtering, user-selectable execution
-> venues, a four-archetype token and DeFi suite launchpad (`LaunchpadFees` at 10 USDC and atomic
+> venues, Uniswap v4 swaps and positions on Base and Ethereum, CoW Protocol limit orders, a 0.25%
+> interface fee on `/swap`, `/v4`, and limit orders (§3.4), a four-archetype token and DeFi suite launchpad (`LaunchpadFees` at 10 USDC and atomic
 > `LaunchpadSuiteDeployer`), in-app token staking and contract administration, hardened Aave v3 and
 > Compound v3 USDC vaults, sovereign Uniswap V3 position timelocks, live CeFi and DEX arbitrage
 > telemetry, and **Mutt Rewards ($MRWD)** (`0xC17227AAa33C54634B6cE7AD0bf33A156563c179`, verified on
 > Sourcify) with its canonical 0.30% Uniswap V3 pool, 24-month locked launch position `#6351512`,
 > ownerless 16-quarter `MuttIncentiveScheduler`, 12-month cliff plus 36-month linear `MuttVesting`
-> contracts for treasury and team, and ownerless `MuttProStaking` for Equilnyxs Pro access.
+> contracts for treasury and team, and ownerless `MuttProStaking` for Equilnyxs Pro access. Since
+> 20 December 2026 it also hosts **LuckMutt ($LUCK)** (`0x63a4…ECc0`, verified on Sourcify), an
+> ownerless liquidity-rewards token whose 600 billion LUCK reserve pays staked LUCK/WETH Uniswap V3
+> liquidity over 16 quarters from 27 December 2026 (Part IV).
 
 ### Abstract
 
@@ -62,7 +67,8 @@ token elsewhere.
 
 | Component | Current live scope |
 | --- | --- |
-| Market swaps (`/swap`) | Defaults to `ETH → USDC`; route quotation across eight Base venues (and Uniswap on Ethereum, Arbitrum One, Optimism, Polygon, Sepolia), 35% cross-venue median outlier filtering, user venue selection, approval, simulation, submission, and receipt handling (§3) |
+| Market swaps (`/swap`) | Defaults to `ETH → USDC`; route quotation across eight Base venues (and Uniswap on Ethereum, Arbitrum One, Optimism, Polygon, Sepolia), 35% cross-venue median outlier filtering, user venue selection, approval, simulation, submission, and receipt handling; Base swaps pass through the ownerless `SwapFeeRouter` (0.25% interface fee) (§3) |
+| Uniswap v4 (`/v4`) | Swaps, pool reads, position minting and management, and pool creation through Uniswap's v4 `PoolManager`, `PositionManager`, and Universal Router on Base and Ethereum; swaps carry the 0.25% interface fee (§3.4) |
 | Liquidity & DEX explorer (`/liquidity`, `/stake/dexes`) | Classic Uniswap V2 flows (including Ethereum V2), Base V3 position minting/collection/staking/locking, and `/stake/dexes` comparing seven active Base liquidity venues with portfolio discovery and guided pool planners (§6.1) |
 | Price service & Market Data (`/market-data`, `/portfolio`) | Self-hosted exchange medians and Base Uniswap V2, Uniswap V3 (`slot0`), and Aerodrome volatile pool prices; $100 firm-liquidity floor; thin pools ($1–$100) are flagged `indicative` and excluded from portfolio totals; `/market-data` defaults to `AERO` (§4) |
 | Token launchpad (`/launchpad`) | Open to any wallet on Base; 10 USDC live launch fee via `LaunchpadFees`; session-persisted wizard; four verified archetypes deployed via `FixedSupplyToken` and atomic `LaunchpadSuiteDeployer`; multi-DEX liquidity seeding; in-app holder staking and contract management (§6.2) |
@@ -73,7 +79,10 @@ token elsewhere.
 | Mutt Rewards ($MRWD) & Protocol Hub (`/mrwd`, `/protocol`, `/stake`) | Live on Base (`0xC172…c179`): 1T fixed supply, Uniswap V3 0.30% pool, 16-quarter `MuttIncentiveScheduler`, treasury and team `MuttVesting`, `MuttProStaking`, in-app V3 reward claiming, and 56-aggregator routing audit (Part III) |
 | Sponsored paymaster (`/paymaster`) | `SponsoredRewardPaymaster` (`0x9cD4…7CB4`) deployed on Base EntryPoint v0.7 (100 MRWD reward per eligible op); browser-wallet sponsorship is currently disabled and explained in the UI (§8.1) |
 | Governance | None; contract roles alone govern administration where roles exist (§8.2) |
-| Limit orders | Disabled preview tab (`Limit · Soon`) on `/swap` |
+| Limit orders (`/swap`, Limit tab) | Live on Base and Ethereum through CoW Protocol: the user signs an off-chain order that CoW solvers fill at or better than the limit price, with a 0.25% partner fee hashed into the signed order (§3.4) |
+| LuckMutt ($LUCK) (`/luck`, `/stake`) | Live on Base (`0x63a4…ECc0`): 1T fixed supply, LUCK/WETH 0.30% Uniswap V3 pool, 16-quarter `LuckMuttIncentiveScheduler`, LP timelock, vesting, Pro staking, and an in-app LP staking panel (Part IV) |
+| MEV and liquidation telemetry (`/mev`) | Read-only dashboards for the project's arbitrage, backrun, and liquidation services: sends, landings, costs, and revenue as reported by those services |
+| DEX agents (`/agents`) | Token-authenticated API and assistant that read prices and positions and prepare unsigned swap plans and limit orders; every plan opens a review page and executes only after the user's wallet signs it |
 
 ## 2. System architecture
 
@@ -124,8 +133,8 @@ Sources: [R1], [R2].
 
 ### 3.1 Configured route universe
 
-`/swap` opens on `ETH → USDC` with market swap execution active and the limit tab disabled as
-`Limit · Soon`.
+`/swap` opens on `ETH → USDC` with market swap execution active; the Limit tab places CoW Protocol
+limit orders on Base and Ethereum (§3.4).
 
 | Network | Chain ID | Routes configured in the trading code |
 | --- | --- | --- |
@@ -162,7 +171,13 @@ and each venue's price impact is measured against that venue's own factory and p
 liquidity at an off-market tick can return a numerically valid quote without reverting. When at least
 **three** independent venues return positive quotes for a trade, the router computes the cross-venue
 median of each venue's best output and excludes any venue whose best quote deviates from that median
-by more than **35% (`MAX_QUOTE_DEVIATION_BPS = 3,500`)** before selecting or displaying routes.
+by more than **35% (`MAX_QUOTE_DEVIATION_BPS = 3,500`)** before selecting or displaying routes. When
+that check excludes a venue, the same routes are re-quoted at the same block with a probe of 1/1000 of
+the amount, so trade size is not mistaken for mispricing: on a large trade, thin venues return little
+and a deep venue at the market price would otherwise look like the outlier. The venue is then
+excluded only if its probe price deviates more than 35% from the median probe price, or its trade-size
+output pays more than 35% above that median price. If the probe call fails, fewer than three venues
+answer it, or its median output is under 10,000 base units, the trade-size decision stands.
 
 By default (**Best price (automatic)**), the highest quoted output among admitted candidates is
 selected. Users can also select a specific venue from the **Route** selector or the **Quotes for your
@@ -194,6 +209,28 @@ amount, `approvalSequence()` simulates the direct `approve(spender, needed)` cal
 the token rejects it, prepends `approve(spender, 0)` before setting the new allowance. Standard
 ERC-20 tokens still require only a single approval. Sources: [R1], [R2].
 
+### 3.4 Interface fee, Uniswap v4, and limit orders
+
+The interface charges **0.25% (25 bps)** on three paths; each fee goes to the project wallet
+`0x9dC0…7C98` and is shown before signing:
+
+- **Base market swaps.** Swaps on `/swap` call `SwapFeeRouter`
+  ([`0x61b5250d80c5338faDFEf386a617597e27c231b0`](https://basescan.org/address/0x61b5250d80c5338faDFEf386a617597e27c231b0),
+  deployed 30 November 2026). It takes `fee = floor(amountIn × 25 / 10,000)` from the input, approves
+  the venue router for the remainder, and forwards the user's swap call. It has no owner, admin, or
+  upgrade path: the fee rate, recipient, and the allow-list of the eight Base venue routers are fixed
+  at construction (read on chain: `FEE_BIPS() = 25`).
+- **Uniswap v4 (`/v4`).** Swaps go through the Universal Router (Base
+  `0xd6145b2D3F379919E8CdEda7B97e37c4b2Ca9c40`, Ethereum `0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85`)
+  with a `TAKE_PORTION` action that sends 25 bps of the output currency to the fee wallet. Positions
+  use Uniswap's v4 `PositionManager` (Base `0x7c5f…9bdc`, Ethereum `0xbd21…ee9e`).
+- **Limit orders.** Orders are signed off-chain and submitted to CoW Protocol's order book for Base or
+  Ethereum. The partner fee (`volumeBps = 25`, within CoW's 100 bps cap) is part of the signed order,
+  so a solver cannot change it. An order fills only at or better than its limit price, or expires
+  unfilled.
+
+The router does not hold user funds between transactions. Sources: [R2], [R19].
+
 ## 4. Price data and Market Data
 
 Prices come from the self-hosted market-data service: exchange order-book medians for listed assets,
@@ -212,10 +249,10 @@ and Base on-chain pool reserves for tokens no exchange lists. No third-party pri
 - **Portfolio accounting.** Held tokens whose pools sit below the $100 floor (such as SD and FBA at
   current pool sizes) display their `indicative` price and pool depth on `/portfolio` and
   `/market-data` with sub-cent significant digits preserved, but indicative prices are excluded from
-  the portfolio total, 24-hour change, and largest-holding summary. Following the November 2026
-  liquidity additions (§13.2–§13.3), the canonical MRWD/WETH 0.30% V3 pool holds `0.0463 WETH`
-  (`~$107.27` single-sided WETH, `~$214.54` total pool depth at `2 × WETH`), clearing the $100
-  firm-liquidity floor.
+  the portfolio total, 24-hour change, and largest-holding summary. On 22 December 2026 (Base block
+  73,724,030) the canonical MRWD/WETH 0.30% V3 pool held `0.0571 WETH` (`~$83.62` single-sided WETH,
+  `~$167.25` total pool depth at `2 × WETH`, ETH at $1,464.96 by Chainlink's Base ETH/USD feed),
+  clearing the $100 firm-liquidity floor.
 - **Honest failure.** When the service cannot price an asset, the API returns `503` rather than a
   fabricated or stale value, and the interface reports that price data is unavailable. Sources:
   [R10], [R11].
@@ -238,6 +275,10 @@ ordering can eliminate it.
   scans multiple candidate intermediate assets (including `USDC` and `cbBTC`) for triangular routes,
   and reads Aerodrome's on-chain pool fee and Aave's on-chain flash-loan premium. If any leg fails to
   quote, the tick is skipped.
+- **Route search.** The Triangular tab searches both directions of each cycle across the sizes the
+  wallet can fund. The Flash Loans tab searches every cycle, direction, and loan size, quoting each
+  hop on both Uniswap V3 and Aerodrome (including Aerodrome Slipstream pools) on Base and on Arbitrum
+  One. The Cross-DEX tab also routes through Slipstream pools.
 - **Execution and profit guard.** Wallet-funded triangular trades execute via SwapRouter02
   `exactInput` on the quoted path. Flash-loan routes execute through the pinned
   `AtomicFlashArbitrageRouter` (`0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd`, `executeGenericArbitrage`)
@@ -419,6 +460,8 @@ exist:
 | `FeeDiscountStaking` | Admin changes future lock (≤ 365 days), unstake fee (≤ 50%), roles, and withdraws `accruedFees` only; tier admin updates tiers |
 | `YieldStakingVault` / `CompoundYieldVault` | Admin changes treasury, pauses deposits, recovers market funds into the paused vault only, and lowers fee (or raises only when `totalShares == 0`); market and staking links are immutable |
 | `AtomicFlashArbitrageRouter` | Admin and approved operators execute flash routes; callback reverts below required repayment and `minNetProfit` |
+| `SwapFeeRouter` | **None:** fee rate, recipient, and venue-router allow-list fixed at construction; no owner, admin, or upgrade path (§3.4) |
+| LuckMutt contracts (`LuckMutt`, `LuckMuttIncentiveScheduler`, `LuckMuttProStaking`, `LuckMuttV3PositionTimelock`, `LuckMuttVesting`) | **None:** ownerless and non-upgradeable; vesting beneficiary fixed at construction; timelock lock owner collects fees and withdraws after expiry (Part IV) |
 | `SponsoredRewardPaymaster` | Owner configures signer, reward amount, cooldown, gas cap, allowlists, and withdraws ETH/MRWD reserves |
 | `LaunchpadFees` | Owner updates `feeAmount` and `treasury` |
 
@@ -453,8 +496,14 @@ is offered.
 
 ## 10. Active ecosystem tokens
 
-In addition to **Mutt Rewards ($MRWD)** (Part III), the Base token registry and portfolio views
-include three project-associated tokens:
+In addition to **Mutt Rewards ($MRWD)** (Part III) and **LuckMutt ($LUCK)** (Part IV), the Base
+token registry and portfolio views include four project-associated tokens:
+
+- **DSNAK, Doggy Snacks (`0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB`):** 10,000,000,000,000 fixed
+  supply (18 decimals). Its runtime bytecode is the launchpad's `FixedSupplyToken` (no owner, mint,
+  tax, or pause; §6.2), differing only in its immutables and metadata hash. Canonical pool: DSNAK/WETH
+  1.00% Uniswap V3 `0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4`; canonical page
+  [dex.lumsian.com/dsnak](https://dex.lumsian.com/dsnak).
 
 - **SD (`0x051c758521971f5c5a84edaf18eea12854375469`):** Base ecosystem token with 1,000,000 fixed
   supply and active `FeeDiscountStaking` at `0x8a765d450d38d13f5e2533d29399f743cdf23faa`.
@@ -548,8 +597,9 @@ and `ERC20Permit`) and verified on Sourcify as an exact bytecode match.
 | Transfer behavior | Standard ERC-20: no tax, reflection, rebase, blacklist, or pause | Enforced by bytecode |
 | Burn / voting extensions | Excluded (`ERC20Burnable` and `ERC20Votes` omitted) | Enforced by bytecode |
 
-The deployer wallet (`0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98`) holds **0 MRWD** from the initial
-allocation, and unused rounding dust sits at `0x000000000000000000000000000000000000dEaD`. Source:
+The deployer wallet (`0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98`) kept **no MRWD** from the initial
+allocation; on 22 December 2026 it held 4.13 billion MRWD acquired after launch. Unused rounding dust
+sits at `0x000000000000000000000000000000000000dEaD`. Source:
 [R15].
 
 ## 13. Liquidity architecture and aggregator routing
@@ -574,7 +624,7 @@ Uniswap V3 automatically from those requiring additional pools or off-chain inde
 | Kind | What it is | On-chain state |
 | --- | --- | --- |
 | **Protocol-owned launch liquidity** | Position **#6351512**, covering ¼× to 4× around the launch tick `318126` (ticks `304260` to `331980`, spacing 60), seeded with 200 billion MRWD (20% of supply) and 0.003059671793548375 WETH | Locked in `V3PositionTimelock` (`0xB5C9BeDb57f4E348e40A5E6326c90dE474072E25`) until **24 October 2028 23:11:39 UTC** (`1856041899`), owner `0x9dC0…7C98` |
-| **Staked V3 positions** | Six full-range V3 position NFTs (`#6367926`, `#6383531`, `#6383541`, `#6383553`, `#6448087`, and `#6448166`, ticks `-887220` to `887220`) deposited and staked in `UniswapV3Staker` (`0x42bE…C3C1`), bringing canonical pool reserves to `0.04633571 WETH` (`~$107.27` single-sided WETH) and `171.44 billion MRWD` (`~$214.54` total pool depth at `2 × WETH`) | Earn MRWD in proportion to in-range liquidity-seconds; can be claimed+restaked or unstaked at any time on `/stake` and `/protocol` |
+| **Staked V3 positions** | Positions staked in `UniswapV3Staker` (`0x42bE…C3C1`) for the Quarter 1 incentive: **8** on 22 December 2026 (`numberOfStakes`), including the six full-range November positions (`#6367926`, `#6383531`, `#6383541`, `#6383553`, `#6448087`, `#6448166`); canonical pool reserves `0.0571 WETH` and `166.42 billion MRWD` (`~$167.25` total depth at `2 × WETH`) | Earn MRWD in proportion to in-range liquidity-seconds; can be claimed+restaked or unstaked at any time on `/stake` and `/protocol` |
 | **Liquidity depth** | What a trader can actually execute | Measured by price impact at stated trade sizes and active in-range liquidity |
 
 Locking the protocol's launch position does not lock any other position; holders of staked V3
@@ -584,14 +634,13 @@ the position through the 48-month reward program.
 
 ### 13.3 Pool price and valuation versus depth
 
-Following the November 2026 full-range LP additions (staked positions `#6367926`, `#6383531`,
-`#6383541`, `#6383553`, `#6448087`, and `#6448166`), the canonical MRWD/WETH 0.30% V3 pool holds
-`0.04633571 WETH` (`~$107.27` single-sided WETH) and `171.44 billion MRWD` (`~$214.54` total pool
-depth at `2 × WETH`), clearing the market-data service's $100 firm-liquidity floor (§4). Implied
+On 22 December 2026 the canonical MRWD/WETH 0.30% V3 pool held `0.0571 WETH` (`~$83.62`
+single-sided WETH) and `166.42 billion MRWD` (`~$167.25` total pool depth at `2 × WETH`), clearing the
+market-data service's $100 firm-liquidity floor (§4). Implied
 whole-supply valuation (`5 × E` for a 20% supply pairing) is never equal to executable pool depth:
 selling into a modest pool still moves the price rapidly, and when the spot tick moves outside a
 concentrated position's tick range (such as `#6351512`'s ticks `304260–331980`), only positions
-covering the active tick (including the six full-range staked positions) supply executable liquidity
+covering the active tick (including the full-range staked positions) supply executable liquidity
 and earn rewards.
 
 ## 14. Rewards program
@@ -634,7 +683,8 @@ actions:
   billion MRWD in Quarter 1 down to 19.55 billion MRWD in Quarter 16, summing to exactly 600 billion
   MRWD).
 - **Quarter 1 (live):** funded on `UniswapV3Staker` with 55.45 billion MRWD, running from
-  **26 October 2026 00:07:15 UTC** to **25 January 2027 06:07:15 UTC** (`1800857235`).
+  **26 October 2026 00:07:15 UTC** to **25 January 2027 06:07:15 UTC** (`1800857235`). On 22 December
+  2026, 35.44 billion MRWD of it remained unclaimed across 8 staked positions.
 - **Unused rewards go to `0x…dEaD`.** Every period's refundee is
   `0x000000000000000000000000000000000000dEaD`. Unclaimed rewards and any missed period are
   permanently removed from circulation (while remaining part of `totalSupply()`, as MRWD has no burn
@@ -713,12 +763,10 @@ MRWD and its companion contracts are live on Base mainnet (`deployments/mrwd-bas
 - **Live and verified on-chain:**
   - Sourcify `exact_match` verification of all five MRWD contracts (`MuttRewards`,
     `MuttIncentiveScheduler`, treasury `MuttVesting`, team `MuttVesting`, and `MuttProStaking`).
-  - Canonical 0.30% V3 pool (`0xa7D4…bDB5`) initialized with `0.04633571 WETH` (`~$107.27`
-    single-sided WETH, `~$214.54` total pool depth) and `171.44B MRWD`, Quarter 1 active on
-    `UniswapV3Staker` (55.45B MRWD funded) with 6 staked full-range positions (`#6367926`,
-    `#6383531`, `#6383541`, `#6383553`, `#6448087`, and `#6448166`), launch position `#6351512`
-    locked in `V3PositionTimelock` until 24 October 2028, and 0 unpaired MRWD held in the deployer
-    wallet.
+  - Canonical 0.30% V3 pool (`0xa7D4…bDB5`) holding `0.0571 WETH` (`~$167.25` total pool depth) and
+    `166.42B MRWD` on 22 December 2026, Quarter 1 active on `UniswapV3Staker` (55.45B MRWD funded,
+    35.44B unclaimed) with 8 staked positions, and launch position `#6351512` locked in
+    `V3PositionTimelock` until 24 October 2028.
   - Uniswap V3 pool pricing active in `shaggy-dogg-market-data`, daily automated keeper running in
     GitHub Actions, in-app V3 reward claiming and `MuttProStaking` live on `/stake` and `/protocol`,
     and canonical token identity published at `https://dex.lumsian.com/mrwd`.
@@ -726,7 +774,7 @@ MRWD and its companion contracts are live on Base mainnet (`deployments/mrwd-bas
   - Third-party token-profile submissions (BaseScan, CoinGecko, CoinMarketCap, DexScreener, Birdeye)
     and search-index verification.
   - Continued expansion of WETH liquidity in the canonical MRWD/WETH pool beyond its current
-    `~$214.54` (`0.0463 WETH`) depth for larger trade sizes.
+    `~$167.25` (`0.0571 WETH`) depth for larger trade sizes.
   - Independent external security review of the ecosystem contracts.
   - Completion of the three-month launchpad demand test below before enabling MRWD-quoted token
     launches.
@@ -774,11 +822,51 @@ Source: [R18].
 | --- | --- | --- |
 | MRWD mainnet launch & keeper | Token, 0.30% V3 pool, 24-month timelock, 16-quarter scheduler, vestings, Pro staking, Sourcify verification, daily keeper | **Live on Base mainnet** (`deployments/mrwd-base-mainnet.json`) |
 | Multi-venue Base routing & launchpad suite hardening | Eight Base swap venues with 35% outlier filter and user selection; 4 launchpad archetypes, 10 USDC `LaunchpadFees`, atomic `LaunchpadSuiteDeployer`, hardened vaults/staking, in-app holder staking | **Live on Base mainnet** |
+| Uniswap v4, limit orders & interface fee | `/v4` swaps and positions on Base and Ethereum, CoW Protocol limit orders, 0.25% interface fee via `SwapFeeRouter`, v4 `TAKE_PORTION`, and CoW partner fee | **Live** (§3.4) |
+| LuckMutt ($LUCK) launch | Token, LUCK/WETH 0.30% V3 pool, launch position locked to 2029-07-01, 16-period scheduler, vestings, Pro staking, `/luck` and LP staking panel | **Live on Base mainnet**; first reward period starts 27 December 2026 (Part IV) |
 | Launchpad demand measurement | Three full calendar months of verified launches and 30-day trading volume | **In progress** (window opens November 2026; §17.2) |
 | Browser-wallet paymaster sponsorship | ERC-7677 `wallet_sendCalls` or compatible smart-account signing in browser wallets | Open (§8.1) |
 | Contract assurance & decentralization | Independent security review of ecosystem contracts; evaluate multisignature administration for admin-governed contracts | Open (§8.2, §9) |
 
-## 20. Base contract inventory
+## Part IV — LuckMutt ($LUCK), the second liquidity-rewards token
+
+## 20. LuckMutt design and on-chain state
+
+**LuckMutt ($LUCK)** ([`0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0`](https://basescan.org/token/0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0), canonical page
+[dex.lumsian.com/luck](https://dex.lumsian.com/luck)) launched on Base mainnet on 20 December 2026. It
+follows the MRWD design with its own contracts, source repository ([rickrichi/LuckMutt](https://github.com/rickrichi/LuckMutt)),
+and pool. Like MRWD, it is not a claim on revenue, profit, treasury assets, or governance.
+
+| Parameter | Value on Base mainnet |
+| --- | --- |
+| Token (`LuckMutt.sol`) | ERC-20 + EIP-2612 Permit; **1,000,000,000,000** LUCK (18 decimals) minted once at deployment; no owner, administrator, proxy, transfer tax, blacklist, pause, or mint function |
+| Canonical pool | LUCK/WETH 0.30% Uniswap V3 [`0x04B8d07FccaA411b930e2Bf477C81979eb8004AE`](https://basescan.org/address/0x04B8d07FccaA411b930e2Bf477C81979eb8004AE) (WETH is `token0`), launched at **1 billion LUCK = 0.05 ETH** |
+| Locked launch position | NFT **#6995620** (0.01 WETH + 200 million LUCK, ticks `223320`–`251040`) held by `LuckMuttV3PositionTimelock` `0x26C7fE401ba48a818dbbFe62af4381bB7d9Adcd4` until **1 July 2029 00:00 UTC** (`1877558400`; read on chain) |
+| Verification | All six LuckMutt contracts are exact matches on Sourcify |
+
+**Allocation.**
+
+| Allocation | Share | LUCK | Custody and schedule |
+| --- | --- | --- | --- |
+| LP rewards | 60% | 600,000,000,000 | `LuckMuttIncentiveScheduler` `0x9fd40A43621a160241f417B23dD09e047db19070`: 16 periods paid through `UniswapV3Staker` (`0x42bE…C3C1`) to staked LUCK/WETH positions |
+| Launch allocation | 20% | 200,000,000,000 | 0.2 billion in the locked launch position; the remaining 199.8 billion was added by the project wallet on 22 December 2026 as unlocked, single-sided LUCK liquidity (position #7015805, ticks `214200`–`237180`), giving buyers depth from the launch price up to 1 billion LUCK ≈ 0.5 ETH |
+| Treasury | 15% | 150,000,000,000 | `LuckMuttVesting` `0x4E877850CE19d52F45F04FEDdBFCCB82D9D852d7`: nothing until 20 December 2027, then linear to 19 December 2030 |
+| Team | 5% | 50,000,000,000 | `LuckMuttVesting` `0x951F04C52B0369b5954bC9b227B90e04464fE533`: same schedule |
+
+**Reward periods.** Period 0 (55.45 billion LUCK) is created on `UniswapV3Staker` and runs from
+**27 December 2026 07:55:39 UTC** (`1798358139`) to `1806242139`. Each later period must be created by
+calling the permissionless `createIncentive(n)` in the 30 days before it starts; anyone may call it.
+A period that is not created in time can be skipped by anyone with `skipMissedPeriod(n)`, which sends
+that period's LUCK to `0x…dEaD`. As with MRWD (§14.1), rewards follow in-range liquidity-seconds, so
+unstaked in-range liquidity dilutes stakers and the unclaimed remainder goes to `0x…dEaD`.
+
+**Pro staking.** `LuckMuttProStaking` (`0x3c6473162a92fba0f63B6715d6325B7161d129f9`) records LUCK
+stakes and pays no yield.
+
+**Liquidity depth.** On 22 December 2026 the pool's sell side (WETH) still held under 0.01 WETH;
+selling LUCK moves the price sharply until more WETH-side liquidity is added. Source: [R20].
+
+## 21. Base contract inventory
 
 All addresses below are live on **Base mainnet (chain ID 8453)**. Base swap venue routers, factories,
 and quoters are listed in §3.1.
@@ -791,6 +879,12 @@ and quoters are listed in §3.1.
 | **MuttIncentiveScheduler** | [`0xCAbf284806b800d9A771B55857B9fCF735ea7109`](https://basescan.org/address/0xCAbf284806b800d9A771B55857B9fCF735ea7109) | 600B MRWD reserve across 16 quarters; ownerless; Sourcify `exact_match`; §14.3 |
 | **MuttVesting (Treasury / Team)** | [`0x7bC37041E1205841a83413625650EC12DA119697`](https://basescan.org/address/0x7bC37041E1205841a83413625650EC12DA119697) / [`0x6be3920f45Fe0836A3a29F40d8AA3f324E0610a1`](https://basescan.org/address/0x6be3920f45Fe0836A3a29F40d8AA3f324E0610a1) | 150B / 50B MRWD; cliff to 25 Oct 2027, linear to 24 Oct 2030; Sourcify `exact_match`; §15 |
 | **MuttProStaking** | [`0x67dBC193bF510225EBf189ab25dC3b34a32c1766`](https://basescan.org/address/0x67dBC193bF510225EBf189ab25dC3b34a32c1766) | 30-day deposit lock; 1B MRWD for Equilnyxs Pro; ownerless; Sourcify `exact_match`; §11.1 |
+| **LuckMutt (LUCK) token** | [`0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0`](https://basescan.org/token/0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0) | 1T fixed supply; ownerless; Sourcify `exact_match`; §20 |
+| **LUCK/WETH 0.30% Uniswap V3 pool** | [`0x04B8d07FccaA411b930e2Bf477C81979eb8004AE`](https://basescan.org/address/0x04B8d07FccaA411b930e2Bf477C81979eb8004AE) | Canonical LUCK pool; §20 |
+| **LuckMutt scheduler / LP timelock** | [`0x9fd40A43621a160241f417B23dD09e047db19070`](https://basescan.org/address/0x9fd40A43621a160241f417B23dD09e047db19070) / [`0x26C7fE401ba48a818dbbFe62af4381bB7d9Adcd4`](https://basescan.org/address/0x26C7fE401ba48a818dbbFe62af4381bB7d9Adcd4) | 600B LUCK over 16 periods / launch NFT #6995620 locked to 1 July 2029; §20 |
+| **LuckMutt vesting (Treasury / Team) / Pro staking** | [`0x4E877850CE19d52F45F04FEDdBFCCB82D9D852d7`](https://basescan.org/address/0x4E877850CE19d52F45F04FEDdBFCCB82D9D852d7) / [`0x951F04C52B0369b5954bC9b227B90e04464fE533`](https://basescan.org/address/0x951F04C52B0369b5954bC9b227B90e04464fE533) / [`0x3c6473162a92fba0f63B6715d6325B7161d129f9`](https://basescan.org/address/0x3c6473162a92fba0f63B6715d6325B7161d129f9) | 150B / 50B LUCK, cliff to 20 Dec 2027, linear to 19 Dec 2030; §20 |
+| **Doggy Snacks (DSNAK) token / pool** | [`0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB`](https://basescan.org/token/0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB) / [`0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4`](https://basescan.org/address/0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4) | 10T fixed supply `FixedSupplyToken`; DSNAK/WETH 1.00% Uniswap V3 pool; §10 |
+| **SwapFeeRouter** | [`0x61b5250d80c5338faDFEf386a617597e27c231b0`](https://basescan.org/address/0x61b5250d80c5338faDFEf386a617597e27c231b0) | 0.25% `/swap` interface fee; ownerless; §3.4 |
 | **SponsoredRewardPaymaster (v0.7)** | [`0x9cD40EBa4B0793C43FdF8C5A3272073820f77CB4`](https://basescan.org/address/0x9cD40EBa4B0793C43FdF8C5A3272073820f77CB4) | EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`); 100 MRWD reward; §8.1 |
 | **LaunchpadFees** | [`0x2443C90eB4eA63b74383a5f0dB36c95A1091b68b`](https://basescan.org/address/0x2443C90eB4eA63b74383a5f0dB36c95A1091b68b) | On-chain USDC launch fee collector (live `feeAmount()`: 10 USDC); §6.2 |
 | **V3PositionTimelock** | [`0xb5c9bedb57f4e348e40a5e6326c90de474072e25`](https://basescan.org/address/0xb5c9bedb57f4e348e40a5e6326c90de474072e25) | Sovereign V3 NFT locker; §6.1 |
@@ -801,7 +895,7 @@ and quoters are listed in §3.1.
 | **UniswapV3Staker (external)** | [`0x42bE4D6527829FeFA1493e1fb9F3676d2425C3C1`](https://basescan.org/address/0x42bE4D6527829FeFA1493e1fb9F3676d2425C3C1) | Official Uniswap V3 Staker on Base; §14.1 |
 | **Owner / administrator / keeper** | [`0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98`](https://basescan.org/address/0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98) / [`0x5Fb98222c6010D6A3fCD3119372e82777282796f`](https://basescan.org/address/0x5Fb98222c6010D6A3fCD3119372e82777282796f) | Project admin EOA / gas-only MRWD scheduler keeper EOA |
 
-## 21. Evidence and references
+## 22. Evidence and references
 
 Repository references are pinned to the current implementation baseline (`main` in
 `shaggy-dogg-dex` and `48c1b54` in `shaggy-dogg-market-data`).
@@ -824,6 +918,8 @@ Repository references are pinned to the current implementation baseline (`main` 
 - **[R16] Economic model:** [MCHOW-ECONOMIC-MODEL-v0.4.md](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/docs/MCHOW-ECONOMIC-MODEL-v0.4.md), [model-v0.4.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/scripts/mchow-model/model-v0.4.ts).
 - **[R17] Automated MRWD scheduler keeper:** [keeper.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/server/src/mrwd/keeper.ts), [run-keeper.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/server/src/mrwd/run-keeper.ts), [mrwd-keeper.yml](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/.github/workflows/mrwd-keeper.yml).
 - **[R18] Launchpad verification and trading measurement:** [verify.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/server/src/launches/verify.ts), [trading.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/server/src/launches/trading.ts).
+- **[R19] Interface fee, Uniswap v4, and limit orders:** [SwapFeeRouter.sol](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/contracts/src/SwapFeeRouter.sol), [swap-fee.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/src/lib/amm/swap-fee.ts), [uniswap-v4.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/src/lib/amm/uniswap-v4.ts), [cow.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/src/lib/limit/cow.ts).
+- **[R20] LuckMutt contracts and deployment record:** [LuckMutt.sol](https://github.com/rickrichi/LuckMutt/blob/main/src/LuckMutt.sol), [LuckMuttIncentiveScheduler.sol](https://github.com/rickrichi/LuckMutt/blob/main/src/LuckMuttIncentiveScheduler.sol), [LuckMuttV3PositionTimelock.sol](https://github.com/rickrichi/LuckMutt/blob/main/src/LuckMuttV3PositionTimelock.sol), [LuckMuttVesting.sol](https://github.com/rickrichi/LuckMutt/blob/main/src/LuckMuttVesting.sol), [base-mainnet.json](https://github.com/rickrichi/LuckMutt/blob/main/config/base-mainnet.json), [lp-reward-programs.ts](https://github.com/rickrichi/shaggy-dogg-dex/blob/main/src/lib/lp-reward-programs.ts).
 
 ---
 

@@ -15,7 +15,11 @@ import { UNISWAP_V3_QUOTER_V2_ABI } from "@/config/abis";
  */
 export const MEASURED_GAS_UNITS = {
   triangular: 453_000n, // SwapRouter02 multicall: 3-hop V3 exactInput + refundETH
-  crossDex: 560_000n, // flash-borrowed WETH, two swaps (V3 + Aerodrome), repay
+  // flash-borrowed WETH, two swaps (V3 + Aerodrome), repay. eth_estimateGas through the deployed
+  // router on Base, 2026-12-18: 582-640k when one leg is an Aerodrome CL pool; 593k-768k with the
+  // volatile pool (768k when the Uniswap leg used the 0.01% tier). Screening only: the fee check
+  // before signing estimates the actual route.
+  crossDex: 640_000n,
   flashLoan: 1_262_000n, // flash-borrowed asset, 3-hop V3 cycle, repay
 } as const;
 
@@ -37,7 +41,7 @@ export function baseProfitBudget(asset: "USDC" | "WETH", targetUsd: number, ethU
   const ceil = (a: bigint, b: bigint) => (a + b - 1n) / b;
   return {
     target: asset === "USDC" ? usdMicros : ceil(usdMicros * oneWeth, usdcPerWeth),
-    feeInAsset: (wei: bigint) => asset === "USDC" ? ceil(wei * usdcPerWeth, oneWeth) : wei,
+    feeInAsset: (wei: bigint) => (asset === "USDC" ? ceil(wei * usdcPerWeth, oneWeth) : wei),
   };
 }
 
@@ -94,6 +98,33 @@ export async function exactCallFeeWei(
     ...(call.value !== undefined ? { value: call.value } : {}),
     chain: base,
   });
+}
+
+/**
+ * Exact fee in wei for a call on Arbitrum One. Arbitrum's eth_estimateGas already counts the L1
+ * posting cost as extra L2 gas, and it charges gas used x the base fee, so the fee is the estimate
+ * times the gas price. Throws when the call would revert.
+ */
+export async function arbitrumCallFeeWei(
+  client: Pick<PublicClient, "estimateGas" | "getGasPrice">,
+  account: Address,
+  call: BuiltCall
+): Promise<bigint> {
+  const data: Hex = encodeFunctionData({
+    abi: call.abi as Abi,
+    functionName: call.functionName,
+    args: call.args ?? [],
+  });
+  const [gas, price] = await Promise.all([
+    client.estimateGas({
+      account,
+      to: call.address,
+      data,
+      ...(call.value !== undefined ? { value: call.value } : {}),
+    }),
+    client.getGasPrice(),
+  ]);
+  return gas * price;
 }
 
 /** Live USDC per WETH from Uniswap V3 (best of the main tiers), to convert fees into USDC. */

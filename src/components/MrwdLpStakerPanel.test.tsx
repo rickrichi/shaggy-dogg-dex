@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { decodeFunctionData, type Hex } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LUCK_PROGRAM } from "@/lib/lp-reward-programs";
 import { stakerActionsAbi } from "@/lib/mrwd-staker";
 
 import { MrwdLpStakerPanel } from "./MrwdLpStakerPanel";
@@ -29,6 +30,8 @@ const mocks = vi.hoisted(() => ({
   periods: [] as Array<{ startTime: bigint; endTime: bigint; status: number }>,
   /** Index of the quarter the positions are staked in; -1 for none. */
   stakedIn: 0,
+  nftHolder: "0x42bE4D6527829FeFA1493e1fb9F3676d2425C3C1",
+  reads: [] as Array<{ address: string; functionName: string; args?: readonly unknown[] }>,
   simulate: vi.fn(),
   write: vi.fn(),
   receipt: vi.fn(),
@@ -36,7 +39,16 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
 }));
 
-const read = ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
+const read = ({
+  address,
+  functionName,
+  args,
+}: {
+  address: string;
+  functionName: string;
+  args?: readonly unknown[];
+}) => {
+  mocks.reads.push({ address, functionName, ...(args ? { args } : {}) });
   if (mocks.badId && String(args?.[0]) === mocks.badId)
     return Promise.reject(new Error("invalid id"));
   const i = Number(args?.[0] ?? 0);
@@ -55,7 +67,7 @@ const read = ({ functionName, args }: { functionName: string; args?: readonly un
     slot0: [1n, 0, 0, 0, 0, 0, true],
     incentives: [100n, 0n, 1n],
     rewards: mocks.banked,
-    ownerOf: STAKER,
+    ownerOf: mocks.nftHolder,
     positions: [0n, zero, zero, zero, 3000, -10, 10, 1n, 0n, 0n, 0n, 0n],
     deposits: [mocks.depositOwner, 1, -10, 10],
     stakes: [0n, args?.[1] === idOf(mocks.stakedIn) ? 1n : 0n],
@@ -118,6 +130,8 @@ describe("MrwdLpStakerPanel actions", () => {
     mocks.now = 100n;
     mocks.periods = [quarterAt(1n, FAR)];
     mocks.stakedIn = 0;
+    mocks.nftHolder = STAKER;
+    mocks.reads = [];
     mocks.simulate.mockResolvedValue({ result: [0n, 0n] });
     mocks.write.mockResolvedValue("0x01");
     mocks.receipt.mockResolvedValue({ status: "success" });
@@ -287,5 +301,85 @@ describe("MrwdLpStakerPanel actions", () => {
     mocks.account = { address: STRANGER, chainId: 8453 };
     await renderPanel();
     expect(screen.queryByRole("button", { name: /Move all|Stake in/ })).toBeNull();
+  });
+});
+
+describe("MrwdLpStakerPanel for the LUCK program", () => {
+  const LUCK = LUCK_PROGRAM.token;
+  const renderLuck = () =>
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MrwdLpStakerPanel program={LUCK_PROGRAM} />
+      </QueryClientProvider>
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.account = { address: OWNER, chainId: 8453 };
+    mocks.depositOwner = OWNER;
+    mocks.badId = "";
+    mocks.portfolio = {
+      data: {
+        positions: [position("6995700", { token1: LUCK }), position("6383553")],
+        incomplete: false,
+      },
+      isPending: false,
+      isFetching: false,
+      isError: false,
+    };
+    mocks.banked = 0n;
+    mocks.now = 100n;
+    mocks.periods = [quarterAt(1n, FAR)];
+    mocks.stakedIn = 0;
+    mocks.nftHolder = STAKER;
+    mocks.reads = [];
+    mocks.simulate.mockResolvedValue({ result: [0n, 0n] });
+    mocks.write.mockResolvedValue("0x01");
+    mocks.receipt.mockResolvedValue({ status: "success" });
+  });
+
+  it("lists only LUCK/WETH positions and reads the LUCK scheduler and pool", async () => {
+    renderLuck();
+    expect(await screen.findByText("#6995700", { exact: false })).toBeTruthy();
+    expect(screen.queryByText("#6383553", { exact: false })).toBeNull();
+    expect(screen.getByText(/LUCK program/)).toBeTruthy();
+    const addressOf = (name: string) =>
+      mocks.reads.filter((r) => r.functionName === name).map((r) => r.address);
+    expect(new Set(addressOf("periodCount"))).toEqual(new Set([LUCK_PROGRAM.scheduler]));
+    expect(new Set(addressOf("slot0"))).toEqual(new Set([LUCK_PROGRAM.pool]));
+    expect(mocks.reads.find((r) => r.functionName === "rewards")?.args?.[0]).toBe(LUCK);
+  });
+
+  it("claims LUCK, not MRWD", async () => {
+    renderLuck();
+    await screen.findByText("#6995700", { exact: false });
+    fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+    await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));
+    const calls = mocks.write.mock.calls[0]![0].args[0] as Hex[];
+    const claim = calls
+      .map((data) => decodeFunctionData({ abi: stakerActionsAbi, data }))
+      .find((c) => c.functionName === "claimReward");
+    expect(claim!.args).toEqual([LUCK, OWNER, 0n]);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("LUCK claimed from #6995700.");
+  });
+
+  it("before the first quarter starts, says when staking opens instead of claiming one ended", async () => {
+    mocks.periods = [quarterAt(1_798_358_139n, FAR)];
+    mocks.now = 1_766_000_000n;
+    mocks.stakedIn = -1;
+    renderLuck();
+    expect(
+      await screen.findByText("Quarter 1 starts 2026-12-27 07:55:39 UTC; staking opens then.")
+    ).toBeTruthy();
+    expect(screen.queryByText(/ended/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Stake in|Move all/ })).toBeNull();
+  });
+
+  it("names the LuckMutt LP timelock as a position's custodian", async () => {
+    mocks.nftHolder = LUCK_PROGRAM.lockers[0]!.address;
+    renderLuck();
+    expect(await screen.findByText("LuckMutt LP timelock")).toBeTruthy();
   });
 });

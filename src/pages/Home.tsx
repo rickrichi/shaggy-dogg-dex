@@ -7,6 +7,7 @@ import { useAccount } from "wagmi";
 import { Card, CardContent } from "@/components/ui/card";
 import { BASE_SWAP_VENUE_NAMES } from "@/config/dex-venues";
 import { useUserActivity } from "@/hooks/useUserActivity";
+import { formatActivityAmount } from "@/lib/activity";
 
 // The networks the swap screen supports, each with its own verified Uniswap V2 router.
 const NETWORKS = ["Base", "Ethereum", "Arbitrum", "Optimism", "Polygon", "Sepolia (test)"];
@@ -158,21 +159,19 @@ export default function Home() {
           <CardContent className="grid grid-cols-1 gap-6 p-8 text-center sm:grid-cols-3">
             <div>
               <div className="text-3xl font-bold">
-                {stats.totalVolumeUsd > 0
-                  ? `$${stats.totalVolumeUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                  : `${stats.totalVolumeEth.toFixed(4)} ETH`}
+                {formatActivityAmount(stats.totalVolumeEth.toString(), "ETH/WETH")}
               </div>
-              <div className="text-purple-100">Your trading volume</div>
+              <div className="text-purple-100">Recent ETH/WETH swap volume</div>
             </div>
             <Link to="/activity" className="group block">
               <div className="text-3xl font-bold">{stats.totalSwaps}</div>
               <div className="text-purple-100 underline-offset-4 group-hover:underline">
-                Your swaps
+                Verified swaps shown
               </div>
             </Link>
             <div>
               <div className="text-3xl font-bold">{stats.activeChains}</div>
-              <div className="text-purple-100">Networks you've used</div>
+              <div className="text-purple-100">Networks in recent activity</div>
             </div>
           </CardContent>
         </Card>

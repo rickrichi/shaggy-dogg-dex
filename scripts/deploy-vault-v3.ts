@@ -22,7 +22,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 
 import { LAUNCHPAD_ARTIFACTS } from "../src/lib/launchpad/artifacts";
-import { BASE_STAKING } from "../src/lib/staking";
+
+import { VAULT_V3_DISCOUNT_STAKING } from "./lib/yield-vault-v3";
 
 const USDC: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const AAVE_POOL: Address = "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5";
@@ -53,14 +54,14 @@ async function main() {
   console.log(`Underlying Asset   : USDC (${USDC})`);
   console.log(`Aave v3 Pool       : ${AAVE_POOL}`);
   console.log(`aToken (aBasUSDC)  : ${A_TOKEN}`);
-  console.log(`Discount Staking   : ${BASE_STAKING.stakingAddress}`);
+  console.log(`Discount Staking   : ${VAULT_V3_DISCOUNT_STAKING}`);
   console.log(`Admin (100% Owner) : ${ADMIN}`);
   console.log(`Treasury           : ${TREASURY}`);
   console.log(`Security Fixes     : Virtual Shares (1e6) + 10,000 bps Denominator`);
   console.log(`Mode               : ${isDryRun ? "SIMULATION (DRY RUN)" : "LIVE BROADCAST"}`);
   console.log("-------------------------------------------------");
 
-  const constructorArgs = [USDC, AAVE_POOL, A_TOKEN, BASE_STAKING.stakingAddress, ADMIN, TREASURY];
+  const constructorArgs = [USDC, AAVE_POOL, A_TOKEN, VAULT_V3_DISCOUNT_STAKING, ADMIN, TREASURY];
   const artifact = LAUNCHPAD_ARTIFACTS.YieldStakingVault;
   const deployData = encodeDeployData({
     abi: artifact.abi,

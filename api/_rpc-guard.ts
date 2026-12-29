@@ -6,7 +6,9 @@
  * Transactions are never relayed: the user's wallet signs and broadcasts them itself.
  */
 
-export const RELAY_NETWORKS = ["ethereum", "base", "polygon"] as const;
+// Arbitrum serves the Flash Loans search. Until the gateway has an Arbitrum provider it answers 503
+// "Network provider is not configured" at once, and the page falls back to Arbitrum's public RPC.
+export const RELAY_NETWORKS = ["ethereum", "base", "polygon", "arbitrum"] as const;
 export type RelayNetwork = (typeof RELAY_NETWORKS)[number];
 
 /**

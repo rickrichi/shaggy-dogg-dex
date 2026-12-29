@@ -129,12 +129,16 @@ export async function planLiquidity(
   };
 }
 
-/** ETH → MRWD on the 0.30% pool. SwapRouter02 wraps the ETH sent as value. */
+/**
+ * ETH → reward token on its 0.30% pool. SwapRouter02 wraps the ETH sent as value. `token` is MRWD
+ * or LUCK; both pools are WETH/token at 0.30%.
+ */
 export function swapCall(
   amountIn: bigint,
   quotedOut: bigint,
   recipient: Address,
-  deadline: bigint
+  deadline: bigint,
+  token: Address = MRWD
 ) {
   const swap = encodeFunctionData({
     abi: routerAbi,
@@ -142,7 +146,7 @@ export function swapCall(
     args: [
       {
         tokenIn: WETH,
-        tokenOut: MRWD,
+        tokenOut: token,
         fee: POOL_FEE,
         recipient,
         amountIn,
@@ -169,7 +173,8 @@ export function mintCall(
   ethAvailable: bigint,
   mrwdAvailable: bigint,
   recipient: Address,
-  deadline: bigint
+  deadline: bigint,
+  token: Address = MRWD
 ) {
   const use = fullRangeUse(sqrtPriceX96, ethAvailable, mrwdAvailable);
   const mint = encodeFunctionData({
@@ -178,7 +183,7 @@ export function mintCall(
     args: [
       {
         token0: WETH,
-        token1: MRWD,
+        token1: token,
         fee: POOL_FEE,
         tickLower: TICK_LOWER,
         tickUpper: TICK_UPPER,

@@ -655,6 +655,14 @@ export const BASE_MAINNET_TOKENS = [
   },
   {
     kind: "erc20",
+    address: "0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0" as Address, // LuckMutt config/base-mainnet.json
+    symbol: "LUCK",
+    name: "LuckMutt",
+    decimals: 18,
+    chainId: 8453,
+  },
+  {
+    kind: "erc20",
     // Equilnyxs shares; only wallets verified in its IdentityRegistry can hold or receive it.
     address: "0x1aEB45Fd7B6C59B52da3e41558410F306CBaa56C" as Address, // equilnyxs-site contracts/deployments/eqx-base-mainnet.json
     symbol: "EQX",
@@ -1106,6 +1114,7 @@ const DROPDOWN_SYMBOL_ORDER: readonly string[] = [
   "SD",
   "DSNAK",
   "MRWD",
+  "LUCK",
   "FBA",
   "uSOL",
   "SOL",

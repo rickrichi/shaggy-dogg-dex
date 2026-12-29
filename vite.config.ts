@@ -4,7 +4,61 @@ import react from '@vitejs/plugin-react-swc'  // ⚡ Using SWC for 5x faster bui
 import checker from 'vite-plugin-checker'
 import fs from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { BASE_PUBLIC_RPC_URLS } from './src/lib/base-rpc'
+
+// CLI uploads may not have Git metadata. A source fingerprint still identifies the
+// paymaster implementation actually built, including uncommitted deployment changes.
+function buildInfoPlugin(): Plugin {
+  return {
+    name: "shaggy-build-info",
+    apply: "build",
+    generateBundle() {
+      const git = (...args: string[]) => {
+        try {
+          return execFileSync("git", args, {
+            cwd: __dirname,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+          }).trim();
+        } catch {
+          return null;
+        }
+      };
+      const files = [
+        "src/lib/paymaster/accounts.ts",
+        "src/lib/paymaster/wallet-sponsorship.ts",
+        "src/components/paymaster/PaymasterPortfolioTransfer.tsx",
+        "api/paymaster/[...path].ts",
+        "api/_paymaster-service.ts",
+        "server/src/routes/paymaster-service.ts",
+      ];
+      const hash = createHash("sha256");
+      for (const file of files)
+        hash
+          .update(file)
+          .update("\0")
+          .update(fs.readFileSync(path.join(__dirname, file), "utf8").replace(/\r\n/g, "\n"))
+          .update("\0");
+      const changes = git("status", "--porcelain", "--untracked-files=all", "--", ...files);
+      this.emitFile({
+        type: "asset",
+        fileName: "build-info.json",
+        source: JSON.stringify(
+          {
+            builtAt: new Date().toISOString(),
+            commit: process.env.VERCEL_GIT_COMMIT_SHA || git("rev-parse", "HEAD"),
+            paymasterSourcesDirty: changes === null ? null : changes.length > 0,
+            paymasterSourceSha256: hash.digest("hex"),
+          },
+          null,
+          2
+        ),
+      });
+    },
+  };
+}
 
 const SITE_ORIGIN = 'https://dex.lumsian.com'
 const SEO_ROUTES = [
@@ -180,6 +234,17 @@ function seoRoutesPlugin(): Plugin {
         fs.mkdirSync(path.dirname(outPath), { recursive: true })
         fs.writeFileSync(outPath, html, 'utf8')
       }
+      // Private routes get only a login shell, never public strategy marketing or engine data.
+      for (const route of ['/admin/arb-engine', ...['/arbitrage', '/launchpad/arbitrage']
+        .map(prefix => `${prefix}/bot`)]) {
+        let html = templateHtml.replace(/<title>[\s\S]*?<\/title>/, '<title>Private arbitrage console</title>')
+        html = html.replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,nofollow,noarchive" />')
+        html = html.replace(/<meta name="description"[^>]*>/, '<meta name="description" content="Owner sign-in required." />')
+        html = html.replace(/<main[\s\S]*?<\/main>/, '<main><h1>Private arbitrage console</h1><p>Owner sign-in required.</p></main>')
+        const outPath = path.join(distDir, `${route.slice(1)}.html`)
+        fs.mkdirSync(path.dirname(outPath), { recursive: true })
+        fs.writeFileSync(outPath, html, 'utf8')
+      }
     },
   }
 }
@@ -201,6 +266,7 @@ export default defineConfig(({ mode }) => {
         tsDecorators: true,
       }),
       seoRoutesPlugin(),
+      buildInfoPlugin(),
       // Type checking in dev mode
       checker({
         typescript: {
@@ -254,7 +320,7 @@ export default defineConfig(({ mode }) => {
           "img-src 'self' data: https: blob:",
           "font-src 'self' data: https://fonts.gstatic.com https://fonts.reown.com",
           "frame-src https://verify.walletconnect.org https://verify.walletconnect.com",
-          `connect-src ${arbOrigins} ${rpcOrigins} 'self' http://localhost:5173 http://localhost:8788 http://localhost:8000 http://127.0.0.1:8000 http://localhost:8010 ws://localhost:5173 ws://localhost:8000 ws://127.0.0.1:8000 https://ethereum.publicnode.com https://*.alchemy.com https://*.infura.io https://*.walletconnect.com https://*.walletconnect.org https://*.supabase.co https://*.supabase.in wss://*.walletconnect.com wss://*.walletconnect.org wss://*.supabase.co wss://*.supabase.in https://api.exchange.coinbase.com https://api.coinbase.com wss://ws-feed.exchange.coinbase.com https://*.coinbase.com wss://*.coinbase.com https://api.kraken.com wss://ws.kraken.com https://*.kraken.com wss://*.kraken.com wss://data-stream.binance.vision wss://stream.bybit.com wss://ws.okx.com:8443`,
+          `connect-src ${arbOrigins} ${rpcOrigins} 'self' http://localhost:5173 http://localhost:8788 http://localhost:8000 http://127.0.0.1:8000 http://localhost:8010 ws://localhost:5173 ws://localhost:8000 ws://127.0.0.1:8000 https://ethereum.publicnode.com https://*.alchemy.com https://*.infura.io https://*.walletconnect.com https://*.walletconnect.org https://*.supabase.co https://*.supabase.in wss://*.walletconnect.com wss://*.walletconnect.org wss://*.supabase.co wss://*.supabase.in https://api.exchange.coinbase.com https://api.coinbase.com wss://ws-feed.exchange.coinbase.com https://*.coinbase.com wss://*.coinbase.com https://api.kraken.com wss://ws.kraken.com https://*.kraken.com wss://*.kraken.com wss://data-stream.binance.vision wss://stream.bybit.com wss://api-pub.bitfinex.com wss://ws.okx.com:8443`,
           "object-src 'none'",
           "base-uri 'self'",
         ].join('; '),
@@ -277,6 +343,15 @@ export default defineConfig(({ mode }) => {
 
       // ── Proxy Configuration ─────────────────────────────────────────────
       proxy: {
+        '/api/agents': {
+          target: 'http://localhost:8790',
+          changeOrigin: true,
+          timeout: 180000,
+        },
+        '/.well-known/oauth-protected-resource': {
+          target: 'http://localhost:8790',
+          changeOrigin: true,
+        },
         // cryptostream live exchange gateway (../cryptostream, port 8080): REST + WebSocket
         '/cryptostream': {
           target: 'http://localhost:8080',
@@ -462,7 +537,7 @@ export default defineConfig(({ mode }) => {
           "img-src 'self' data: https: blob:",
           "font-src 'self' data: https://fonts.gstatic.com https://fonts.reown.com",
           "frame-src https://verify.walletconnect.org https://verify.walletconnect.com",
-          `connect-src ${arbOrigins} ${rpcOrigins} 'self' https://*.alchemy.com https://*.infura.io https://*.walletconnect.com https://*.walletconnect.org https://*.supabase.co https://*.supabase.in wss://*.walletconnect.com wss://*.walletconnect.org wss://*.supabase.co wss://*.supabase.in https://api.exchange.coinbase.com https://api.coinbase.com wss://ws-feed.exchange.coinbase.com https://api.kraken.com wss://ws.kraken.com wss://data-stream.binance.vision wss://stream.bybit.com wss://ws.okx.com:8443`,
+          `connect-src ${arbOrigins} ${rpcOrigins} 'self' https://*.alchemy.com https://*.infura.io https://*.walletconnect.com https://*.walletconnect.org https://*.supabase.co https://*.supabase.in wss://*.walletconnect.com wss://*.walletconnect.org wss://*.supabase.co wss://*.supabase.in https://api.exchange.coinbase.com https://api.coinbase.com wss://ws-feed.exchange.coinbase.com https://api.kraken.com wss://ws.kraken.com wss://data-stream.binance.vision wss://stream.bybit.com wss://api-pub.bitfinex.com wss://ws.okx.com:8443`,
           "worker-src 'self' blob:",
           "object-src 'none'",
           "base-uri 'self'",

@@ -424,7 +424,7 @@ export default function Swap() {
   // ────────────────────────────────────────────────────────────────────────────
 
   return (
-    <div className="relative min-h-[calc(100vh-80px)] overflow-hidden px-3 py-3 duration-500 animate-in fade-in sm:px-4 sm:py-5 md:p-8">
+    <div className="relative min-h-[calc(100vh-80px)] overflow-hidden p-3 duration-500 animate-in fade-in sm:px-4 sm:py-5 md:p-8">
       {/* Subtle 2026 Ambient Mesh & Grid Backdrop */}
       <div
         aria-hidden="true"

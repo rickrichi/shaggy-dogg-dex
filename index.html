@@ -5,8 +5,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shaggy Mutt DEX · Swap, Launchpad &amp; Mutt Rewards (MRWD) on Base</title>
-    <meta name="description" content="Shaggy Mutt DEX on Base: swap tokens across eight Base DEX venues, launch tokens and DeFi suites, and trade or stake Mutt Rewards (MRWD, 0xC17227AAa33C54634B6cE7AD0bf33A156563c179) and Doggy Snacks (DSNAK, 0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB)." />
-    <meta name="keywords" content="Shaggy Mutt DEX, Mutt Rewards, MRWD, 0xC17227AAa33C54634B6cE7AD0bf33A156563c179, Doggy Snacks, Doggy Snack, DSNAK, 0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB, Base DEX, Uniswap V3 Base, Equilnyxs Pro" />
+    <meta name="description" content="Shaggy Mutt DEX on Base: swap tokens across eight Base DEX venues, launch tokens and DeFi suites, and trade or stake Mutt Rewards (MRWD, 0xC17227AAa33C54634B6cE7AD0bf33A156563c179) Doggy Snacks (DSNAK, 0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB) and LuckMutt (LUCK, 0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0)." />
+    <meta name="keywords" content="Shaggy Mutt DEX, Mutt Rewards, MRWD, 0xC17227AAa33C54634B6cE7AD0bf33A156563c179, Doggy Snacks, Doggy Snack, DSNAK, 0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB, LuckMutt, LUCK, $LUCK, 0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0, Base DEX, Uniswap V3 Base, Equilnyxs Pro" />
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
     <link rel="canonical" href="https://dex.lumsian.com/" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico?v=sd2026" />
@@ -66,6 +66,21 @@
               "https://www.geckoterminal.com/base/pools/0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4",
               "https://dexscreener.com/base/0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4"
             ]
+          },
+          {
+            "@type": "Thing",
+            "@id": "https://dex.lumsian.com/luck#token",
+            "name": "LuckMutt",
+            "alternateName": ["LUCK", "$LUCK", "LuckMutt token", "LuckMutt (LUCK)"],
+            "description": "LuckMutt (LUCK) is a fixed-supply (1T, 18 decimals), ownerless ERC-20 liquidity-rewards token on Base mainnet (Chain ID 8453) at contract address 0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0, with no transfer tax, blacklist, pause, or mint function. Its canonical LUCK/WETH 0.30% Uniswap V3 pool is 0x04B8d07FccaA411b930e2Bf477C81979eb8004AE; the launch position (NFT #6995620) is locked in the LuckMutt LP timelock 0x26C7fE401ba48a818dbbFe62af4381bB7d9Adcd4 until 2029-07-01.",
+            "identifier": "eip155:8453/erc20:0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0",
+            "url": "https://dex.lumsian.com/luck",
+            "sameAs": [
+              "https://basescan.org/token/0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0",
+              "https://repo.sourcify.dev/8453/0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0",
+              "https://www.geckoterminal.com/base/pools/0x04b8d07fccaa411b930e2bf477c81979eb8004ae",
+              "https://dexscreener.com/base/0x04b8d07fccaa411b930e2bf477c81979eb8004ae"
+            ]
           }
         ]
       }
@@ -77,30 +92,65 @@
     <!-- Keep the React event-delegation container out of the accessibility tree. -->
     <div id="root" role="presentation">
       <main style="max-width:44rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,sans-serif;line-height:1.5">
-        <h1>Shaggy Mutt DEX</h1>
-        <p>A decentralized exchange interface on Base (Chain ID 8453) for swapping tokens across eight DEX venues, launching tokens and DeFi suites, and managing Uniswap V2/V3 liquidity.</p>
-        <p>
-          <strong>Official Mutt Rewards (MRWD) Token on Base:</strong>
-          <code>0xC17227AAa33C54634B6cE7AD0bf33A156563c179</code> ·
-          Canonical MRWD/WETH 0.30% Uniswap V3 Pool:
-          <code>0xa7D4D975988DAa77B46c5d637717e2dFE07FbDB5</code>
-        </p>
-        <p>
-          <strong>Official Doggy Snacks (DSNAK / Doggy Snack) Token on Base:</strong>
-          <code>0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB</code> ·
-          Canonical DSNAK/WETH 1.00% Uniswap V3 Pool:
-          <code>0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4</code>
-        </p>
+        <h1>Shaggy Mutt DEX: best-price swaps and liquidity rewards on Base</h1>
+        <p>A non-custodial exchange on Base (Chain ID 8453). Connect MetaMask, Coinbase Smart Wallet, Rabby or another browser wallet, or any WalletConnect wallet; every transaction is signed in your own wallet.</p>
+        <section aria-labelledby="fallback-trade">
+          <h2 id="fallback-trade">Trade</h2>
+          <ul>
+            <li>Compare live quotes from eight Base DEXs and take the best output, or pick the venue yourself.</li>
+            <li>Quotes that sit far from the other venues are filtered out before you choose.</li>
+            <li>A 0.25% interface fee is shown before you sign. Limit orders fill through CoW Protocol at your price or better.</li>
+          </ul>
+          <p><a href="https://dex.lumsian.com/swap">Swap tokens</a> · <a href="https://dex.lumsian.com/v4">Uniswap v4</a></p>
+        </section>
+        <section aria-labelledby="fallback-earn">
+          <h2 id="fallback-earn">Earn</h2>
+          <ul>
+            <li>Stake a MRWD/WETH or LUCK/WETH Uniswap V3 position to earn Mutt Rewards (MRWD) or LuckMutt (LUCK) on top of the pool's 0.30% trading fees.</li>
+            <li>Rewards follow in-range liquidity over time; nothing is promised as a fixed rate.</li>
+            <li>Each token's launch liquidity is locked in a timelock: MRWD until 24 October 2028, LUCK until 1 July 2029.</li>
+          </ul>
+          <p><a href="https://dex.lumsian.com/stake">Stake &amp; claim LP rewards</a> · <a href="https://dex.lumsian.com/luck">LuckMutt (LUCK) rewards</a> · <a href="https://dex.lumsian.com/liquidity">Manage liquidity</a></p>
+        </section>
+        <section aria-labelledby="fallback-build">
+          <h2 id="fallback-build">Build</h2>
+          <ul>
+            <li>Launch a fixed-supply ERC-20 with no owner, mint, tax or pause, for a 10 USDC fee.</li>
+            <li>Add fee-discount staking, Aave and Compound USDC vaults, and a flash-loan router in one transaction, with every admin role sent to your wallet.</li>
+            <li>Seed a Uniswap V3, Uniswap V2, PancakeSwap or Aerodrome pool from 0.05 ETH.</li>
+          </ul>
+          <p><a href="https://dex.lumsian.com/launchpad">Open the token launchpad</a> · <a href="https://dex.lumsian.com/launchpad/explore">Explore launches</a></p>
+        </section>
+        <details>
+          <summary>Verify official contracts on Base</summary>
+          <p>
+            <strong>Official Mutt Rewards (MRWD) Token on Base:</strong>
+            <code>0xC17227AAa33C54634B6cE7AD0bf33A156563c179</code> ·
+            Canonical MRWD/WETH 0.30% Uniswap V3 Pool:
+            <code>0xa7D4D975988DAa77B46c5d637717e2dFE07FbDB5</code> ·
+            <a href="https://dex.lumsian.com/mrwd">MRWD page</a>
+          </p>
+          <p>
+            <strong>Official Doggy Snacks (DSNAK / Doggy Snack) Token on Base:</strong>
+            <code>0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB</code> ·
+            Canonical DSNAK/WETH 1.00% Uniswap V3 Pool:
+            <code>0x8e9d795e7dd4eab277f6d2bbe24f4db2ffaaeae4</code> ·
+            <a href="https://dex.lumsian.com/dsnak">DSNAK page</a>
+          </p>
+          <p>
+            <strong>Official LuckMutt (LUCK) Token on Base:</strong>
+            <code>0x63a41bF9d25F552307856448A1f5Bb82BED5ECc0</code> ·
+            Canonical LUCK/WETH 0.30% Uniswap V3 Pool:
+            <code>0x04B8d07FccaA411b930e2Bf477C81979eb8004AE</code> ·
+            <a href="https://dex.lumsian.com/luck">LUCK page</a>
+          </p>
+        </details>
         <nav aria-label="Primary links">
-          <a href="https://dex.lumsian.com/mrwd">Official Mutt Rewards (MRWD) Token Page</a> ·
-          <a href="https://dex.lumsian.com/dsnak">Official Doggy Snacks (DSNAK) Token Page</a> ·
-          <a href="https://dex.lumsian.com/swap?input=ETH&amp;output=MRWD">Buy MRWD (ETH → MRWD)</a> ·
-          <a href="https://dex.lumsian.com/swap?input=ETH&amp;output=0x3F6eB1ddBFc665A8760BC77d00125bA486871CfB">Buy DSNAK (ETH → DSNAK)</a> ·
-          <a href="https://dex.lumsian.com/stake">Stake MRWD &amp; Claim V3 Rewards</a> ·
           <a href="https://dex.lumsian.com/protocol">Protocol Hub</a> ·
-          <a href="https://dex.lumsian.com/whitepaper">Technical Whitepaper</a>
+          <a href="https://dex.lumsian.com/whitepaper">Technical Whitepaper</a> ·
+          <a href="https://dex.lumsian.com/portfolio">Portfolio</a>
         </nav>
-        <noscript><p>The interactive exchange requires JavaScript and a Web3 wallet such as MetaMask.</p></noscript>
+        <noscript><p>The exchange runs in your browser and needs JavaScript plus a wallet to sign transactions. The contract addresses above can be checked on BaseScan without it.</p></noscript>
       </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>

@@ -16,7 +16,7 @@ services:
       - key: ORIGIN
         value: https://dex.lumsian.com
       - key: PAYMASTER_ADDRESS
-        value: 0x221A9765844511Ef01E383273b396c45372E462a
+        value: 0x9cD40EBa4B0793C43FdF8C5A3272073820f77CB4
       - key: PAYMASTER_ELIGIBILITY_MODE
         value: open_portfolio
       - key: PAYMASTER_ALLOWED_WALLETS

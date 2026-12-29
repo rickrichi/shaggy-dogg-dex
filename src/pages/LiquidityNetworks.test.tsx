@@ -1,6 +1,6 @@
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import Liquidity from "./Liquidity";
@@ -23,10 +23,24 @@ vi.mock("wagmi", () => ({
   useWriteContract: () => ({ writeContractAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("@/components/liquidity/V2ToV3MigrationWizard", () => ({
-  V2ToV3MigrationWizard: () => <div>migration wizard</div>,
+  V2ToV3MigrationWizard: ({
+    intent,
+    externalPairId,
+  }: {
+    intent: string;
+    externalPairId?: string;
+  }) => (
+    <div data-testid="supply-assistant" data-intent={intent} data-pair={externalPairId}>
+      migration wizard
+    </div>
+  ),
 }));
 vi.mock("@/components/liquidity/V3LiquidityManager", () => ({
-  V3LiquidityManager: () => <div>v3 manager</div>,
+  V3LiquidityManager: ({ selectedPositionId }: { selectedPositionId?: string }) => (
+    <div data-testid="position-manager" data-selected={selectedPositionId}>
+      v3 manager
+    </div>
+  ),
 }));
 vi.mock("@/components/liquidity/LpLockCard", () => ({ LpLockCard: () => <div>lp lock</div> }));
 
@@ -58,15 +72,16 @@ describe("Liquidity page by network", () => {
 
   it("labels the migration and V3 views Base-only on Ethereum when a link opens them", () => {
     open("?version=migrate");
-    expect(tab(/Migration/)).toBe("true");
+    expect(tab(/^Migrate$/)).toBe("true");
     expect(screen.getByText("Base only")).toBeTruthy();
     expect(screen.getByText("migration wizard")).toBeTruthy();
   });
 
-  it("shows no Base-only notice on Base and opens the default migration view", () => {
+  it("opens Add liquidity by default on Base without legacy migration steps", () => {
     onNetwork(8453, "Base");
     open();
-    expect(tab(/Migration/)).toBe("true");
+    expect(tab(/^Add liquidity$/)).toBe("true");
+    expect(screen.getByTestId("supply-assistant").getAttribute("data-intent")).toBe("add");
     expect(screen.queryByText("Base only")).toBeNull();
   });
 
@@ -87,5 +102,55 @@ describe("Liquidity page by network", () => {
       expect(targetId).toBeTruthy();
       expect(document.getElementById(targetId!)).not.toBeNull();
     }
+  });
+  it.each(["v3", "3", "positions"])(
+    "preserves the %s position link and selected NFT",
+    (version) => {
+      onNetwork(8453, "Base");
+      open(`?v=${version}&position=7013659`);
+      expect(tab(/^My positions$/)).toBe("true");
+      expect(screen.getByTestId("position-manager").getAttribute("data-selected")).toBe("7013659");
+      expect(screen.queryByTestId("supply-assistant")).toBeNull();
+    }
+  );
+
+  it("keeps pair selection and migration intent from an existing link", () => {
+    onNetwork(8453, "Base");
+    open("?version=migrate&pair=fba-weth");
+    expect(screen.getByTestId("supply-assistant").getAttribute("data-intent")).toBe("migrate");
+    expect(screen.getByTestId("supply-assistant").getAttribute("data-pair")).toBe("fba-weth");
+  });
+
+  it("updates the selected view on browser-style back and forward navigation", () => {
+    onNetwork(8453, "Base");
+    const Controls = () => {
+      const navigate = useNavigate();
+      return (
+        <>
+          <button onClick={() => navigate(-1)}>Back</button>
+          <button onClick={() => navigate(1)}>Forward</button>
+        </>
+      );
+    };
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/liquidity?version=add&pair=dsnak-weth",
+          "/liquidity?version=positions&position=7013659",
+        ]}
+        initialIndex={1}
+      >
+        <Controls />
+        <Liquidity />
+      </MemoryRouter>
+    );
+    expect(tab(/^My positions$/)).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(tab(/^Add liquidity$/)).toBe("true");
+    expect(screen.getByTestId("supply-assistant").getAttribute("data-pair")).toBe("dsnak-weth");
+    expect(screen.getAllByTestId("supply-assistant")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(tab(/^My positions$/)).toBe("true");
+    expect(screen.queryByTestId("supply-assistant")).toBeNull();
   });
 });

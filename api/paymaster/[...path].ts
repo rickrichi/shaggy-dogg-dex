@@ -19,6 +19,8 @@ import { base } from 'viem/chains'
 import { recoverAuthorizationAddress } from 'viem/utils'
 import { z } from 'zod'
 
+import { LUMSIAN_SPONSOR, mountPaymasterWebService, publicSponsorshipError } from "../_paymaster-service.js"
+
 export const config = { runtime: 'edge' }
 
 const entryPointV07 = '0x0000000071727De22E5E9d8BAf0edAc6f37da032' as const
@@ -486,10 +488,21 @@ function isWalletEligible(walletAddress: string): boolean {
   return allowedWallets.has(normalized)
 }
 
+mountPaymasterWebService(app, {
+  ready,
+  paymaster,
+  entryPoint: async address => await client.readContract({ address, abi: paymasterAbi, functionName: 'entryPoint' }),
+})
+
 app.get('/api/paymaster/config', (c) => {
+  c.header('Cache-Control', 'no-store')
   const walletQuery = c.req.query('wallet') ?? ''
   return c.json({
     ready,
+    readiness: 'configuration',
+    sponsor: LUMSIAN_SPONSOR,
+    paymasterServiceUrl: '/api/paymaster/service',
+    walletManagedSponsorship: true,
     chainId: base.id,
     entryPoint: entryPointV07,
     entryPointV07,
@@ -768,7 +781,7 @@ app.post('/api/paymaster/sign', async (c) => {
       validUntil: validUntil.toString(),
     })
   } catch (error) {
-    return c.json({ error: error instanceof Error ? error.message : 'Sponsorship declined' }, 400)
+    return c.json({ error: publicSponsorshipError(error) }, 400)
   }
 })
 
