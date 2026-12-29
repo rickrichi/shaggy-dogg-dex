@@ -41,6 +41,10 @@ const EnvSchema = z.object({
   // SQLite file holding admin settings and sessions (relative to the server working directory).
   ADMIN_DB_PATH: z.string().default('data/admin.sqlite'),
   ADMIN_SESSION_HOURS: z.coerce.number().positive().max(72).default(8),
+  // Owner-only scanner console. The bridge token is never a VITE_ setting.
+  ARB_SCANNER_OWNER_WALLET: z.string().regex(/^0x[0-9a-fA-F]{40}$/)
+    .default('0x9dC0a2E92cC1f08050D2c5F560A45229CcF47C98').transform(s => s.toLowerCase()),
+  ARB_SCANNER_INGEST_TOKEN: z.string().regex(/^[A-Za-z0-9_-]{32,256}$/).optional(),
 
   // Launchpad launch tracking: Base RPC used to verify reported launches, and its SQLite file.
   BASE_RPC_URL: z.url().default('https://mainnet.base.org'),

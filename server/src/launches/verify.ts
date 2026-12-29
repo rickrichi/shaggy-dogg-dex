@@ -22,7 +22,7 @@ import {
  */
 export const FIXED_SUPPLY_TOKEN_CREATION = {
   size: 2688,
-  keccak256: '0x79c0fdb5ead4387a0654d300cdc9f5bdd4d44308fb256d5e860fbeefd31e1662' as Hex,
+  keccak256: '0xea7de2dcfecd374f79575c760033fc413b112335fec75dc0aad2cf970c4b28e4' as Hex,
 } as const
 
 /**
@@ -33,6 +33,8 @@ export const FIXED_SUPPLY_TOKEN_TEMPLATES: readonly { size: number; keccak256: H
   FIXED_SUPPLY_TOKEN_CREATION,
   // Before 2026-11-02: no block on transfers to the token contract itself.
   { size: 2600, keccak256: '0x692f7e5f4b857445a6e22d663952e5cf67e68fad45b0403a89c2ee436d8f9343' },
+  // Preserve launches from the earlier 2,688-byte template build.
+  { size: 2688, keccak256: '0x79c0fdb5ead4387a0654d300cdc9f5bdd4d44308fb256d5e860fbeefd31e1662' },
 ]
 
 export const BASE_WETH: Address = '0x4200000000000000000000000000000000000006'

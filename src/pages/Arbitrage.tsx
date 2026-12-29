@@ -1,6 +1,6 @@
 // src/pages/Arbitrage.tsx
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -186,6 +186,7 @@ import {
 import { triangularRouteSymbols } from "@/lib/amm/triangular-search";
 import { poolLabel, venueCycleSteps } from "@/lib/amm/venue-cycles";
 import { createArbitrumReadTransport } from "@/lib/arbitrum-rpc";
+import { fetchScannerSession, SCANNER_OWNER, SCANNER_SESSION_KEY } from "@/lib/arbScannerApi";
 import { createBaseReadTransport } from "@/lib/base-rpc";
 import { createEthereumReadTransport } from "@/lib/ethereum-rpc";
 import { LAUNCHPAD_ARTIFACTS } from "@/lib/launchpad/artifacts";
@@ -636,6 +637,16 @@ export const TAB_URL_PATHS: Record<string, string> = {
 };
 
 export default function Arbitrage() {
+  const scannerSession = useQuery({
+    queryKey: SCANNER_SESSION_KEY,
+    queryFn: ({ signal }) => fetchScannerSession(signal),
+    retry: false,
+    staleTime: 15_000,
+  });
+  const showPrivateScanner =
+    !scannerSession.isError &&
+    scannerSession.data?.address.toLowerCase() === SCANNER_OWNER &&
+    scannerSession.data.expiresAt > Date.now();
   // ── Web3 Connection ───────────────────────────────────────────────────────
   const { address, isConnected, chainId } = useAccount();
   const { switchChain, isPending: isSwitchingChain } = useSwitchChain();
@@ -3088,6 +3099,14 @@ export default function Arbitrage() {
 
         {/* Quick Return & Fast-Switch Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+          {showPrivateScanner && (
+            <Button asChild variant="outline" size="sm">
+              <Link to={`${basePath}/bot`}>
+                <Lock className="mr-1.5 size-3.5" />
+                Local engine
+              </Link>
+            </Button>
+          )}
           {activeArbitrageTab !== "matrix" ? (
             <Button
               variant="outline"

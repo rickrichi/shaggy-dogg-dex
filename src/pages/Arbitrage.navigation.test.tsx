@@ -16,7 +16,18 @@ vi.mock("wagmi", () => ({
   useBlockNumber: () => ({}),
   useGasPrice: () => ({}),
 }));
-vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({}) }));
+const scannerAccess = vi.hoisted(() => ({ owner: false }));
+vi.mock("@tanstack/react-query", () => ({
+  useQuery: ({ queryKey }: { queryKey?: readonly string[] }) =>
+    scannerAccess.owner && queryKey?.[0] === "private-arb-scanner"
+      ? {
+          data: {
+            address: "0x9dc0a2e92cc1f08050d2c5f560a45229ccf47c98",
+            expiresAt: Date.now() + 60_000,
+          },
+        }
+      : {},
+}));
 vi.mock("@/hooks/useCeFiArbStream", () => ({ useCeFiArbStream: () => ({ snapshot: null }) }));
 vi.mock("@/lib/amm/bot-market-snapshot", async (original) => ({
   ...(await original<typeof import("@/lib/amm/bot-market-snapshot")>()),
@@ -94,14 +105,16 @@ function clickTab(name: RegExp) {
   fireEvent.click(tab);
 }
 beforeEach(() => {
+  scannerAccess.owner = false;
   window.scrollTo = vi.fn();
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Arbitrage tab navigation", () => {
-  it("loads all eight panels after leaving Pair Matrix and keeps the URL in sync", async () => {
+  it("keeps every website strategy available independently of the private local engine", async () => {
     show();
+    expect(screen.queryByRole("tab", { name: /Private console/ })).not.toBeInTheDocument();
     const tabs: Array<[RegExp, string, RegExp]> = [
       [/CeDeFi L2 Books/, "/arbitrage/cedefi/ETH-USD", /CeDeFi L2 Scanner: ETH\/USD/],
       [/AI Auto-Pilot/, "/arbitrage/autopilot", /AI Autonomous Arbitrage Auto-Pilot/],
@@ -121,6 +134,13 @@ describe("Arbitrage tab navigation", () => {
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(heading);
       expect(screen.getByRole("tabpanel")).toHaveAccessibleName(name);
     }
+  });
+
+  it("adds a separate local-engine console link for a verified owner without replacing Auto-Pilot", () => {
+    scannerAccess.owner = true;
+    show();
+    expect(screen.getByRole("link", { name: /Local engine/ })).toHaveAttribute("href", "/arbitrage/bot");
+    expect(screen.getByRole("tab", { name: /AI Auto-Pilot/ })).toBeInTheDocument();
   });
 
   it("loads deep-linked pairs, updates selected pairs, and follows browser Back and Forward", async () => {

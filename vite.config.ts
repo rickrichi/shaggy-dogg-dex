@@ -234,6 +234,17 @@ function seoRoutesPlugin(): Plugin {
         fs.mkdirSync(path.dirname(outPath), { recursive: true })
         fs.writeFileSync(outPath, html, 'utf8')
       }
+      // Private routes get only a login shell, never public strategy marketing or engine data.
+      for (const route of ['/admin/arb-engine', ...['/arbitrage', '/launchpad/arbitrage']
+        .map(prefix => `${prefix}/bot`)]) {
+        let html = templateHtml.replace(/<title>[\s\S]*?<\/title>/, '<title>Private arbitrage console</title>')
+        html = html.replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,nofollow,noarchive" />')
+        html = html.replace(/<meta name="description"[^>]*>/, '<meta name="description" content="Owner sign-in required." />')
+        html = html.replace(/<main[\s\S]*?<\/main>/, '<main><h1>Private arbitrage console</h1><p>Owner sign-in required.</p></main>')
+        const outPath = path.join(distDir, `${route.slice(1)}.html`)
+        fs.mkdirSync(path.dirname(outPath), { recursive: true })
+        fs.writeFileSync(outPath, html, 'utf8')
+      }
     },
   }
 }

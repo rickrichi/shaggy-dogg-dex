@@ -30,6 +30,7 @@ const DexSetup = lazy(() => import("./pages/DexSetup"));
 const Portfolio = lazy(() => import("./pages/Portfolio"));
 const Activity = lazy(() => import("./pages/Activity"));
 const Admin = lazy(() => import("./pages/Admin"));
+const PrivateArbConsole = lazy(() => import("./pages/PrivateArbConsole"));
 const Launchpad = lazy(() => import("./pages/Launchpad"));
 const LaunchpadExplore = lazy(() => import("./pages/LaunchpadExplore"));
 const ProtocolOps = lazy(() => import("./pages/ProtocolOps"));
@@ -259,6 +260,9 @@ export const AppRoutes = (): JSX.Element => (
         <Route path="/portfolio" element={<Portfolio />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/admin/arb-engine" element={<PrivateArbConsole />} />
+        <Route path="/arbitrage/bot" element={<PrivateArbConsole />} />
+        <Route path="/launchpad/arbitrage/bot" element={<PrivateArbConsole />} />
         <Route path="/agents" element={<Agents />} />
         <Route path="/agents/assistant" element={<AgentAssistant />} />
         <Route path="/agents/review/:planId" element={<AgentReview />} />

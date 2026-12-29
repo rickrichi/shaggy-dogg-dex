@@ -9,6 +9,27 @@
   "trailingSlash": false,
   "headers": [
     {
+      "source": "/arbitrage/bot",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" },
+        { "key": "Cache-Control", "value": "private, no-store" }
+      ]
+    },
+    {
+      "source": "/launchpad/arbitrage/bot",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" },
+        { "key": "Cache-Control", "value": "private, no-store" }
+      ]
+    },
+    {
+      "source": "/admin/arb-engine",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" },
+        { "key": "Cache-Control", "value": "private, no-store" }
+      ]
+    },
+    {
       "source": "/(.*)",
       "headers": [
         {
@@ -120,6 +141,10 @@
     {
       "source": "/api/admin/:path*",
       "destination": "https://shaggy-dogg-api.onrender.com/api/admin/:path*"
+    },
+    {
+      "source": "/api/arb-scanner/:path*",
+      "destination": "https://shaggy-dogg-api.onrender.com/api/arb-scanner/:path*"
     },
     {
       "source": "/api/cedefi/:path*",
