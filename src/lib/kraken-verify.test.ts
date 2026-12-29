@@ -26,12 +26,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("on the public site", () => {
-  it("checks Kraken itself and never asks for an account", async () => {
+  it("checks Kraken and verifies the account through the authenticated private connection", async () => {
     const refresh = account({});
     const result = await verifyKraken(refresh);
     expect(result.tone).toBe("ok");
-    expect(result.message).toMatch(/API is online.*only in the desktop app/);
-    expect(refresh).not.toHaveBeenCalled();
+    expect(result.message).toMatch(/API is online.*account key works/);
+    expect(refresh).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledWith(
       "https://api.kraken.com/0/public/SystemStatus",
       expect.anything()

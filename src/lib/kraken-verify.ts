@@ -1,5 +1,3 @@
-import { ARB_PRIVATE_API } from "@/config/crypto-arb";
-
 import type { LiveAccount } from "@/hooks/useLiveAccounts";
 
 const STATUS_URL = "https://api.kraken.com/0/public/SystemStatus";
@@ -28,28 +26,21 @@ async function systemStatus(): Promise<string> {
 }
 
 /**
- * Checks Kraken's API and, where the local crypto-arb desk is available, the account behind the
- * read-only key. The public site has no access to any account, and says so.
+ * Checks Kraken's public API and the account behind the authenticated private desk connection.
  */
 export async function verifyKraken(refreshAccounts: () => Promise<Accounts>): Promise<KrakenCheck> {
-  const [status, accounts] = await Promise.allSettled([
-    systemStatus(),
-    ARB_PRIVATE_API ? refreshAccounts() : Promise.resolve<Accounts>({}),
-  ]);
+  const [status, accounts] = await Promise.allSettled([systemStatus(), refreshAccounts()]);
   if (status.status === "rejected") {
     return { tone: "error", message: "Kraken's API could not be reached. Try again in a moment." };
   }
   const online = status.value === "online";
   const api = `Kraken's API is ${online ? "online" : (LIMITED[status.value] ?? status.value)}.`;
-  if (!ARB_PRIVATE_API) {
-    return {
-      tone: online ? "ok" : "warn",
-      message: `${api} Your Kraken account is checked only in the desktop app, where your key is kept.`,
-    };
-  }
   const account = accounts.status === "fulfilled" ? accounts.value.kraken : undefined;
   if (!account) {
-    return { tone: "error", message: `${api} The local arbitrage desk did not answer.` };
+    return {
+      tone: "error",
+      message: `${api} Sign in as owner and connect your private live desk to verify the account.`,
+    };
   }
   if (!account.configured || account.mode !== "live") {
     return { tone: "warn", message: `${api} ${account.error ?? "No Kraken key is set up yet."}` };

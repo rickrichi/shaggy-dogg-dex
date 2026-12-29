@@ -15,6 +15,7 @@ import { LaunchStore } from './launches/store.js'
 import { SupabaseLaunchStore } from './launches/supabaseStore.js'
 import { mountAdminRoutes } from './routes/admin.js'
 import { mountScannerRoutes } from './routes/arb-scanner.js'
+import { mountPrivateArbRoutes } from './routes/private-arb.js'
 import { mountCeDeFiRoutes } from './routes/cedefi.js'
 // routes
 import { mountFallback } from './routes/fallback.js'
@@ -102,6 +103,10 @@ mountScannerRoutes(app, {
 if (env.ADMIN_WALLETS.length === 0) {
   console.warn('Admin sign-in disabled: set ADMIN_WALLETS in server/.env')
 }
+mountPrivateArbRoutes(app, {
+  store: adminStore, admins: env.ADMIN_WALLETS, origin: env.ORIGIN, owner: env.ARB_SCANNER_OWNER_WALLET,
+  ...(env.ARB_SCANNER_INGEST_TOKEN ? { token: env.ARB_SCANNER_INGEST_TOKEN } : {}),
+})
 
 // ----- Launchpad launch tracking (verified on Base; Supabase when configured, else local SQLite) -----
 if (Boolean(env.SUPABASE_URL) !== Boolean(env.SUPABASE_SERVICE_ROLE_KEY)) {

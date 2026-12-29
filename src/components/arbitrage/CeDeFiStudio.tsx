@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { ARB_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
+import { ARB_LIVE_API_URL, ARB_PRIVATE_API } from "@/config/crypto-arb";
 import { useCeFiArbStream } from "@/hooks/useCeFiArbStream";
 import { useLiveAccounts } from "@/hooks/useLiveAccounts";
 import { BASE_COMPARABLE_PAIRS } from "@/lib/amm/cedefi-base";
@@ -104,6 +104,7 @@ export function CeDeFiStudio({
     krakenAccount,
     alpacaAccount,
     connected: accountsConnected,
+    connectionError: accountConnectionError,
     refresh: refreshAccounts,
   } = useLiveAccounts();
   const fetchKrakenAccount = refreshAccounts;
@@ -132,7 +133,7 @@ export function CeDeFiStudio({
 
   const fetchTradingPermissions = useCallback(async () => {
     try {
-      const res = await fetch(`${ARB_API_URL}/api/kraken/trading-permissions`);
+      const res = await fetch(`${ARB_LIVE_API_URL}/api/kraken/trading-permissions`);
       if (res.ok) {
         const json = await res.json();
         setKrakenTradingPerm(json);
@@ -174,7 +175,7 @@ export function CeDeFiStudio({
       triangleInFlight.current = true;
       triangleIntent.current ??= { routeId: route.id, requestId: crypto.randomUUID() };
       try {
-        const res = await fetch(`${ARB_API_URL}/api/kraken/triangular/execute`, {
+        const res = await fetch(`${ARB_LIVE_API_URL}/api/kraken/triangular/execute`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Trade-Intent": "live" },
           body: JSON.stringify({
@@ -206,9 +207,9 @@ export function CeDeFiStudio({
 
   useEffect(() => {
     // Kraken permissions and scans come from the local crypto-arb backend only.
-    if (!ARB_PRIVATE_API) return;
+    if (!ARB_PRIVATE_API && !accountsConnected) return;
     fetchTradingPermissions();
-  }, [fetchTradingPermissions]);
+  }, [fetchTradingPermissions, accountsConnected]);
 
   const quoteAsset = selectedSymbol.split("/")[1] || "USD";
   const sub: Subscription = useMemo(
@@ -545,29 +546,24 @@ export function CeDeFiStudio({
             </div>
           </CardHeader>
           <CardContent className="space-y-2">
-            {/* Dedicated row for pairs where the user has live capital */}
-            <div className="rounded-md border border-emerald-200 bg-emerald-50/60 p-1.5">
-              <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-emerald-800">
-                🟢 Your Funded Kraken Pairs (Ready to Execute)
+            {/* Shortcuts select a market; funding is verified by the live account backend. */}
+            <div className="rounded-md border border-slate-200 bg-slate-50 p-1.5">
+              <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                Pair shortcuts
               </span>
               <div className="flex flex-wrap gap-1">
                 {[
-                  { sym: "ETH/USDC", label: "#50 ETH/USDC", note: "ETH quoted in USDC" },
-                  { sym: "SEI/USD", label: "#31 SEI/USD", note: "77.03 SEI" },
-                  { sym: "USDC/USDT", label: "#5 USDC/USDT", note: "USDC pair" },
-                  { sym: "ETH/USD", label: "#2 ETH/USD", note: "0.0117 ETH" },
-                  { sym: "BTC/USDC", label: "#49 BTC/USDC", note: "USDC pair" },
+                  { sym: "ETH/USDC", label: "#50 ETH/USDC" },
+                  { sym: "SEI/USD", label: "#31 SEI/USD" },
+                  { sym: "USDC/USDT", label: "#5 USDC/USDT" },
+                  { sym: "ETH/USD", label: "#2 ETH/USD" },
+                  { sym: "BTC/USDC", label: "#49 BTC/USDC" },
                 ].map((p) => (
                   <Button
                     key={p.sym}
                     size="sm"
                     variant={selectedSymbol === p.sym ? "default" : "outline"}
-                    onClick={() => {
-                      handleSetSymbol(p.sym);
-                      if (p.sym === "SEI/USD") setNotional(10);
-                      else if (p.sym.includes("USDC")) setNotional(29);
-                      else if (p.sym.includes("ETH")) setNotional(31);
-                    }}
+                    onClick={() => handleSetSymbol(p.sym)}
                     className={`h-6 px-1.5 text-[10px] font-bold ${
                       selectedSymbol === p.sym
                         ? "bg-emerald-600 text-white hover:bg-emerald-700"
@@ -628,6 +624,7 @@ export function CeDeFiStudio({
           <CardContent className="flex items-center gap-2">
             <Input
               type="number"
+              aria-label="Trade notional in USD"
               value={notional}
               onChange={(e) =>
                 setNotional(Math.max(0.000001, parseFloat(e.target.value) || 0.000001))
@@ -701,13 +698,19 @@ export function CeDeFiStudio({
             ) : (
               <div>
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-bold text-slate-800">Connect Kraken Account</span>
-                  <span className="text-[11px] text-slate-400">Withdrawals OFF</span>
+                  <span className="text-xs font-bold text-slate-800">
+                    {krakenAccount?.error ?? accountConnectionError ?? "Connect Kraken Account"}
+                  </span>
+                  <span className="text-[11px] text-slate-400">Account verification required</span>
                 </div>
                 <p className="text-[11px] text-slate-500">
                   Add{" "}
                   <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">
-                    KRAKEN_API_KEY
+                    ARB_KRAKEN_API_KEY
+                  </code>{" "}
+                  and{" "}
+                  <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">
+                    ARB_KRAKEN_API_SECRET
                   </code>{" "}
                   to{" "}
                   <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">
@@ -715,6 +718,14 @@ export function CeDeFiStudio({
                   </code>{" "}
                   for live execution
                 </p>
+                {!ARB_PRIVATE_API && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    <a href="/arbitrage/bot" className="font-medium text-purple-700 underline">
+                      Sign in with your owner wallet
+                    </a>{" "}
+                    to connect this website to your private live desk.
+                  </p>
+                )}
               </div>
             )}
           </CardContent>
@@ -800,18 +811,18 @@ export function CeDeFiStudio({
               <div>
                 <div className="flex items-baseline justify-between">
                   <span className="text-xs font-bold text-slate-800">
-                    {alpacaAccount?.error ?? "Connect Alpaca API"}
+                    {alpacaAccount?.error ?? accountConnectionError ?? "Connect Alpaca API"}
                   </span>
                   <span className="text-[11px] text-slate-400">Live endpoint required</span>
                 </div>
                 <p className="text-[11px] text-slate-500">
                   Add{" "}
                   <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">
-                    ALPACA_API_KEY
+                    ARB_ALPACA_API_KEY
                   </code>{" "}
                   and{" "}
                   <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">
-                    ALPACA_SECRET_KEY
+                    ARB_ALPACA_SECRET_KEY
                   </code>{" "}
                   to{" "}
                   <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">
@@ -825,12 +836,16 @@ export function CeDeFiStudio({
         </Card>
       </div>
 
-      <KrakenTriangleJournal />
+      <KrakenTriangleJournal connected={accountsConnected} />
       {quoteAsset === "USD" && (
         <LiveVenueComparison
           symbol={selectedSymbol}
           notional={notional}
           onExecuted={refreshAccounts}
+          accountConnection={{
+            connected: accountsConnected,
+            connectionError: accountConnectionError,
+          }}
         />
       )}
 
