@@ -21,13 +21,14 @@ desktop/
 release/
 .desktop-build/
 scripts/
-# Include only the shared paymaster adapter used by the Vercel function.
-server/*
-!server/src/
-server/src/*
-!server/src/routes/
-server/src/routes/*
-!server/src/routes/paymaster-service.ts
+# The web build fingerprints and imports the shared paymaster module under server/src.
+# Keep API source available; omit its credentials, dependencies and runtime output.
+server/.env
+server/.env.*
+server/node_modules/
+server/dist/
+server/dist-rpc/
+server/data/
 supabase/
 coverage/
 dist/
