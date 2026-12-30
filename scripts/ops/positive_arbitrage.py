@@ -22,7 +22,7 @@ from pathlib import Path
 
 CONFIG = Path('/etc/mev-authority/arb-ethereum.env')
 CONTAINER = 'mev-authority'
-ENTRY = '/app/dist/arb.mjs'
+ENTRY = '/app/services/arb/dist/arb.mjs'
 INTEGER_KEYS = (
     'ARB_MIN_NET_WEI_ETHEREUM', 'ARB_MIN_NET_WEI_BASE', 'ARB_BACKRUN_MIN_NET_WEI',
     'ARB_MAX_BRIBE_WEI', 'ARB_DAILY_LOSS_LIMIT_WEI',
@@ -124,10 +124,11 @@ def verify_child(expected: dict[str, str]) -> bool:
     script = r"""
 const fs=require('node:fs');
 const expected=JSON.parse(process.argv[1]);
+const entry=process.argv[2];
 for(const pid of fs.readdirSync('/proc').filter(p=>/^\d+$/.test(p))){
  try{
   const args=fs.readFileSync('/proc/'+pid+'/cmdline','utf8').split('\0').filter(Boolean);
-  if(!args.slice(1).includes('/app/dist/arb.mjs')) continue;
+  if(!args.slice(1).includes(entry)) continue;
   const env=Object.fromEntries(fs.readFileSync('/proc/'+pid+'/environ','utf8').split('\0').filter(Boolean).map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));
   if(Object.entries(expected).every(([k,v])=>env[k]===v)){console.log('verified');process.exit(0);}
  }catch{}
@@ -135,7 +136,7 @@ for(const pid of fs.readdirSync('/proc').filter(p=>/^\d+$/.test(p))){
 process.exit(1);
 """
     try:
-        return docker('exec', CONTAINER, 'node', '-e', script, json.dumps(expected)).strip() == b'verified'
+        return docker('exec', CONTAINER, 'node', '-e', script, json.dumps(expected), ENTRY).strip() == b'verified'
     except subprocess.CalledProcessError:
         return False
 
@@ -183,7 +184,7 @@ def main() -> int:
     print(json.dumps({'mode': 'apply' if args.apply else 'plan', 'runtimeSha256': runtime_hash,
         'currentEconomicSettings': safe_current, 'changes': changes, 'validationProblems': problems,
         'liveEvidence': live_evidence(), 'restartScope': 'Shared mev-authority container and its strategies',
-        'profitMeaning': 'Positive expected retained profit; realized profit and inclusion are not guaranteed'}, indent=2))
+        'profitMeaning': 'Positive expected retained profit; realized profit and inclusion are not guaranteed'}, indent=2), flush=True)
     if not args.apply:
         return 0
     if problems:

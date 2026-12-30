@@ -1,6 +1,6 @@
 import unittest
 
-from positive_arbitrage import EDITABLE, parse_env, render, validate
+from positive_arbitrage import EDITABLE, ENTRY, parse_env, render, validate
 
 
 class PositiveArbitrageConfigTest(unittest.TestCase):
@@ -43,6 +43,9 @@ class PositiveArbitrageConfigTest(unittest.TestCase):
             render(source, {'ARB_MODE': 'live'})
         with self.assertRaises(ValueError):
             render(source, {'ARB_MAX_BRIBE_WEI': '1\nARB_MODE=live'})
+
+    def test_entry_targets_active_service_bundle(self):
+        self.assertEqual(ENTRY, '/app/services/arb/dist/arb.mjs')
 
     def test_duplicate_financial_settings_fail_instead_of_choosing_one(self):
         with self.assertRaises(ValueError):

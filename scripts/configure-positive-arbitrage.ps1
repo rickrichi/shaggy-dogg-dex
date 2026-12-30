@@ -16,7 +16,7 @@ param(
     [ValidatePattern('^[a-z0-9-]+$')]
     [string]$Zone = 'us-central1-a',
     [ValidatePattern('^[a-f0-9]{64}$')]
-    [string]$ExpectedRuntimeSha256 = 'dbcc6e7869bd4fa7ea9729f0c917ca91d4660ba8ae4bcb74dc4fac9f7a3834b4',
+    [string]$ExpectedRuntimeSha256 = '6e2b7a6ea448142a428a07ec2c314735224af3b0f8c1e4d8372fcb5e124fd567',
     [ValidatePattern('^[0-9]+$')][string]$MinNetWeiEthereum,
     [ValidatePattern('^[0-9]+$')][string]$MinNetWeiBase,
     [ValidatePattern('^[0-9]+$')][string]$BackrunMinNetWei,
