@@ -50,10 +50,12 @@ contract MorphoFlashPoolForkTest is BaseForkSupport {
 
     /// A real trade: the whole gain reaches the wallet, and going back to Aave costs its fee.
     function testProfitIsPaidInFull() public {
-        // Earlier profit waiting in the router stands in for a gap between two pools.
-        ForkToken(USDC).transfer(address(router), 100e6);
+        address recipient = address(uint160(uint256(keccak256("morphoProfitRecipient"))));
         router.setAavePool(address(pool));
-        AtomicFlashArbitrageRouter.SwapStep[] memory steps = new AtomicFlashArbitrageRouter.SwapStep[](2);
+        // Deliver the simulated price-gap spread inside the flash callback so accounting-v2
+        // measures profit created during the trade rather than pre-existing idle router funds.
+        ForkToken(USDC).approve(address(router), 100e6);
+        AtomicFlashArbitrageRouter.SwapStep[] memory steps = new AtomicFlashArbitrageRouter.SwapStep[](3);
         uint256 loan = 1_000e6;
         uint256 out = AerodromeRouterLike(AERO_ROUTER).getAmountsOut(loan, _aeroRoute(USDC, WETH))[1];
         steps[0] = AtomicFlashArbitrageRouter.SwapStep(
@@ -73,10 +75,16 @@ contract MorphoFlashPoolForkTest is BaseForkSupport {
             out,
             abi.encodeCall(V2RouterLike.swapExactTokensForTokens, (out, 0, path, address(router), block.timestamp))
         );
+        steps[2] = AtomicFlashArbitrageRouter.SwapStep(
+            USDC,
+            address(0),
+            0,
+            abi.encodeWithSignature("transferFrom(address,address,uint256)", address(this), address(router), 100e6)
+        );
         uint256 back = V2RouterLike(UNI_V2_ROUTER).getAmountsOut(out, path)[1];
-        uint256 before = ForkToken(USDC).balanceOf(address(this));
-        router.executeGenericArbitrage(USDC, loan, 1, address(this), steps);
-        require(ForkToken(USDC).balanceOf(address(this)) - before == 100e6 + back - loan, "exact profit, no fee");
+        uint256 before = ForkToken(USDC).balanceOf(recipient);
+        router.executeGenericArbitrage(USDC, loan, 1, recipient, steps);
+        require(ForkToken(USDC).balanceOf(recipient) - before == 100e6 + back - loan, "exact profit, no fee");
         _assertEmpty();
     }
 
