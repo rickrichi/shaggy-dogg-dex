@@ -3,11 +3,12 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, BarChart3, Loader2, Search } from "lucide-react";
 
+import { EquityBenchmarks } from "@/components/market-data/EquityBenchmarks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { MARKET_DATA_URL } from "@/config/market-data";
+import { EQUITY_BENCHMARKS_ENABLED, MARKET_DATA_URL } from "@/config/market-data";
 
 // ───────────────────────────── wire types (shaggy-dogg-market-data/app/market_data.py) ─────────────────
 
@@ -269,6 +270,8 @@ export default function MarketData() {
       </div>
 
       {coverage && <PairCoverage coverage={coverage} rows={allRows} onSelect={setSelected} />}
+
+      {EQUITY_BENCHMARKS_ENABLED && <EquityBenchmarks />}
 
       <p className="text-center text-xs text-gray-500">
         Price = median of fresh venue mid prices (books &lt; 10 s old, spread &lt; 2%), outliers
