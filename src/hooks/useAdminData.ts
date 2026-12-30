@@ -2,22 +2,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
+  acknowledgeBotAlert,
   addFeaturedToken,
   addTokenList,
   deleteAdminChain,
   fetchAdminSession,
+  fetchBotTelemetryOverview,
   fetchDexSettings,
   listAdminChains,
   listFeaturedTokens,
   listTokenLists,
   removeFeaturedToken,
   removeTokenList,
+  updateBotRiskConfig,
   updateDexSettings,
   updateTokenList,
   upsertAdminChain,
 } from "@/lib/adminApi";
 
-import type { AdminChainInput, FeaturedTokenInput, TokenListInput } from "@/lib/adminSchemas";
+import type {
+  AdminChainInput,
+  BotRiskConfigInput,
+  FeaturedTokenInput,
+  TokenListInput,
+} from "@/lib/adminSchemas";
 
 // ============================================================================
 // Admin Session (wallet sign-in)
@@ -136,6 +144,33 @@ export function useTokenLists(enabled = true) {
   });
 
   return { lists, add, toggle, remove };
+}
+
+// ============================================================================
+// Bot Telemetry, Risk Limits & Alerts
+// ============================================================================
+
+export function useBotTelemetry(enabled = true) {
+  const qc = useQueryClient();
+  const overview = useQuery({
+    queryKey: ["botTelemetry"],
+    queryFn: fetchBotTelemetryOverview,
+    staleTime: 10_000,
+    refetchInterval: enabled ? 15_000 : false,
+    enabled,
+  });
+
+  const saveRiskConfig = useMutation({
+    mutationFn: (input: BotRiskConfigInput) => updateBotRiskConfig(input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["botTelemetry"] }),
+  });
+
+  const ackAlert = useMutation({
+    mutationFn: (id: string) => acknowledgeBotAlert(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["botTelemetry"] }),
+  });
+
+  return { overview, saveRiskConfig, ackAlert };
 }
 
 // ============================================================================

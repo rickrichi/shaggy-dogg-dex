@@ -7,6 +7,12 @@ import {
   AdminChainSchema,
   type AdminSession,
   AdminSessionSchema,
+  type BotRiskConfig,
+  type BotRiskConfigInput,
+  BotRiskConfigInputSchema,
+  BotRiskConfigSchema,
+  type BotTelemetryOverview,
+  BotTelemetryOverviewSchema,
   type DexSettings,
   type DexSettingsInput,
   DexSettingsSchema,
@@ -61,7 +67,11 @@ async function adminFetch<T>(
 /** Current admin session, or null when signed out. */
 export async function fetchAdminSession(): Promise<AdminSession | null> {
   try {
-    const raw = await adminFetch<{ authenticated?: boolean; address?: string; expiresAt?: number | null }>("/session");
+    const raw = await adminFetch<{
+      authenticated?: boolean;
+      address?: string;
+      expiresAt?: number | null;
+    }>("/session");
     if (raw && raw.authenticated === false) return null;
     if (!raw || !raw.address) return null;
     return AdminSessionSchema.parse(raw);
@@ -157,4 +167,21 @@ export async function updateTokenList(id: string, enabled: boolean): Promise<voi
 
 export async function removeTokenList(id: string): Promise<void> {
   await adminFetch(`/token-lists/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// ============================================================================
+// Bot Telemetry, Risk Limits & Alerts
+// ============================================================================
+
+export async function fetchBotTelemetryOverview(): Promise<BotTelemetryOverview> {
+  return BotTelemetryOverviewSchema.parse(await adminFetch("/bots/overview"));
+}
+
+export async function updateBotRiskConfig(input: BotRiskConfigInput): Promise<BotRiskConfig> {
+  const body = BotRiskConfigInputSchema.parse(input);
+  return BotRiskConfigSchema.parse(await adminFetch("/bots/risk-limits", { method: "PUT", body }));
+}
+
+export async function acknowledgeBotAlert(id: string): Promise<void> {
+  await adminFetch(`/bots/alerts/${encodeURIComponent(id)}/ack`, { method: "POST", body: {} });
 }

@@ -123,3 +123,86 @@ export const AdminSessionSchema = z.object({
   expiresAt: z.number().nullable(),
 });
 export type AdminSession = z.infer<typeof AdminSessionSchema>;
+
+// ============================================================================
+// Bot Telemetry & Signal Ensemble (server/src/routes/bots.ts)
+// ============================================================================
+
+export const BotStatusSchema = z.object({
+  bot_id: z.string(),
+  bot_type: z.enum(["arbitrage", "stock_ml", "stock_rl", "custom"]),
+  status: z.enum(["running", "stopped", "error"]),
+  last_signal_at: z.string().nullable(),
+  last_heartbeat_at: z.string(),
+  signals_generated_today: z.number().int().nonnegative(),
+  errors_today: z.number().int().nonnegative(),
+  healthy: z.boolean(),
+});
+export type BotStatus = z.infer<typeof BotStatusSchema>;
+
+export const BotSignalSchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  bot_id: z.string(),
+  bot_type: z.enum(["arbitrage", "stock_ml", "stock_rl", "custom"]),
+  symbol: z.string(),
+  action: z.enum(["buy", "sell", "hold"]),
+  confidence: z.number().min(0).max(1),
+  signal_weight: z.number().min(0).max(1),
+  price: z.number().nullable(),
+  size: z.number().nullable(),
+});
+export type BotSignal = z.infer<typeof BotSignalSchema>;
+
+export const AggregatedSignalSchema = z.object({
+  symbol: z.string(),
+  action: z.enum(["buy", "sell", "hold"]),
+  confidence: z.number().min(0).max(1),
+  strategy: z.enum(["weighted", "voting"]),
+  signal_count: z.number().int().nonnegative(),
+  bots_contributing: z.number().int().nonnegative(),
+  window_seconds: z.number().int().positive(),
+  reason: z.string().optional(),
+});
+export type AggregatedSignal = z.infer<typeof AggregatedSignalSchema>;
+
+export const BotAlertSchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  severity: z.enum(["info", "warning", "error", "critical"]),
+  alert_type: z.string(),
+  message: z.string(),
+  bot_id: z.string().nullable(),
+  symbol: z.string().nullable(),
+  acknowledged: z.boolean(),
+  acknowledged_at: z.string().nullable(),
+});
+export type BotAlert = z.infer<typeof BotAlertSchema>;
+
+export const BotRiskConfigInputSchema = z.object({
+  trading_mode: z.enum(["paper", "live"]),
+  signal_aggregation_strategy: z.enum(["weighted", "voting"]),
+  min_signal_confidence: z.number().min(0.1).max(1),
+  max_position_size_pct: z.number().min(0.01).max(1),
+  max_daily_loss_pct: z.number().min(0.005).max(1),
+  max_total_exposure_pct: z.number().min(0.05).max(1),
+  weight_arbitrage: z.number().min(0).max(1),
+  weight_stock_ml: z.number().min(0).max(1),
+  weight_stock_rl: z.number().min(0).max(1),
+  weight_custom: z.number().min(0).max(1),
+});
+export type BotRiskConfigInput = z.infer<typeof BotRiskConfigInputSchema>;
+
+export const BotRiskConfigSchema = BotRiskConfigInputSchema.extend({
+  updated_at: z.string(),
+});
+export type BotRiskConfig = z.infer<typeof BotRiskConfigSchema>;
+
+export const BotTelemetryOverviewSchema = z.object({
+  bots: z.array(BotStatusSchema),
+  signals: z.array(BotSignalSchema),
+  alerts: z.array(BotAlertSchema),
+  aggregates: z.array(AggregatedSignalSchema),
+  risk_config: BotRiskConfigSchema,
+});
+export type BotTelemetryOverview = z.infer<typeof BotTelemetryOverviewSchema>;

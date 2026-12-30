@@ -6,6 +6,7 @@ import { AlertTriangle, Copy, Loader2, Settings, Shield, Wallet } from "lucide-r
 import { createSiweMessage } from "viem/siwe";
 import { useAccount, useSignMessage } from "wagmi";
 
+import { BotTelemetryCard } from "@/components/admin/BotTelemetryCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -75,7 +76,7 @@ export default function Admin() {
 
   const refreshAuth = (): void => {
     void queryClient.invalidateQueries({ queryKey: ADMIN_SESSION_KEY });
-    for (const key of ["dexSettings", "featuredTokens", "tokenLists"]) {
+    for (const key of ["dexSettings", "featuredTokens", "tokenLists", "botTelemetry"]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
   };
@@ -666,6 +667,9 @@ export default function Admin() {
             {copyMessage && <div className="text-xs text-green-600">{copyMessage}</div>}
           </CardContent>
         </Card>
+
+        {/* Multi-bot telemetry, signal ensemble, risk limits & alerts */}
+        <BotTelemetryCard signedIn={signedIn} />
       </div>
 
       {/* Save-All (settings have a dedicated save; this mirrors that CTA) */}

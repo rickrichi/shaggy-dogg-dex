@@ -16,6 +16,7 @@ import { LaunchStore } from './launches/store.js'
 import { SupabaseLaunchStore } from './launches/supabaseStore.js'
 import { mountAdminRoutes } from './routes/admin.js'
 import { mountScannerRoutes } from './routes/arb-scanner.js'
+import { mountBotTelemetryRoutes } from './routes/bots.js'
 import { mountPrivateArbRoutes } from './routes/private-arb.js'
 import { mountCeDeFiRoutes } from './routes/cedefi.js'
 // routes
@@ -105,6 +106,12 @@ mountScannerRoutes(app, {
   store: adminStore, admins: env.ADMIN_WALLETS, origin: env.ORIGIN,
   owner: env.ARB_SCANNER_OWNER_WALLET,
   ...(env.ARB_SCANNER_INGEST_TOKEN ? {ingestToken: env.ARB_SCANNER_INGEST_TOKEN} : {}),
+})
+mountBotTelemetryRoutes(app, {
+  store: adminStore,
+  admins: env.ADMIN_WALLETS,
+  origin: env.ORIGIN,
+  ...(env.ARB_SCANNER_INGEST_TOKEN ? { ingestToken: env.ARB_SCANNER_INGEST_TOKEN } : {}),
 })
 if (env.ADMIN_WALLETS.length === 0) {
   console.warn('Admin sign-in disabled: set ADMIN_WALLETS in server/.env')
