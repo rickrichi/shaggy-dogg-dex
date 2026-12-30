@@ -7,8 +7,10 @@ import type { Chain } from "@/lib/chains/registry";
 
 const mock = vi.hoisted(() => ({
   connected: false,
+  chainId: undefined as number | undefined,
   request: vi.fn(),
   getProvider: vi.fn(),
+  switchChainAsync: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
   info: vi.fn(),
@@ -16,7 +18,11 @@ const mock = vi.hoisted(() => ({
 vi.mock("wagmi", () => ({
   useAccount: () => ({
     isConnected: mock.connected,
+    chainId: mock.chainId,
     connector: mock.connected ? { getProvider: mock.getProvider } : undefined,
+  }),
+  useSwitchChain: () => ({
+    switchChainAsync: mock.switchChainAsync,
   }),
 }));
 vi.mock("sonner", () => ({ toast: { success: mock.success, error: mock.error, info: mock.info } }));
@@ -47,8 +53,10 @@ const chain: Chain = {
 
 beforeEach(() => {
   mock.connected = false;
+  mock.chainId = undefined;
   mock.getProvider.mockResolvedValue({ request: mock.request });
   mock.request.mockResolvedValue(null);
+  mock.switchChainAsync.mockResolvedValue(undefined);
 });
 
 describe("add network through the active wallet", () => {
@@ -98,5 +106,30 @@ describe("add network through the active wallet", () => {
     expect(mock.getProvider).not.toHaveBeenCalled();
     expect(mock.request).not.toHaveBeenCalled();
     expect(result.current.error).toContain("Select a public HTTPS RPC");
+  });
+
+  it("switches networks through wagmi and skips redundant switches when already active", async () => {
+    mock.connected = true;
+    mock.chainId = 1;
+    const { result, rerender } = renderHook(() => useAddEthereumChain());
+    await act(() => result.current.switchNetwork(8453, "Base"));
+    expect(mock.switchChainAsync).toHaveBeenCalledExactlyOnceWith({ chainId: 8453 });
+    expect(result.current.switchingChainId).toBeNull();
+
+    mock.switchChainAsync.mockClear();
+    mock.chainId = 8453;
+    rerender();
+    await act(() => result.current.switchNetwork(8453, "Base"));
+    expect(mock.switchChainAsync).not.toHaveBeenCalled();
+  });
+
+  it("opens the wallet modal when switching while disconnected", async () => {
+    const event = vi.fn();
+    window.addEventListener("shaggy:open-wallet-connect", event);
+    const { result } = renderHook(() => useAddEthereumChain());
+    await act(() => result.current.switchNetwork(8453, "Base"));
+    expect(event).toHaveBeenCalledOnce();
+    expect(mock.switchChainAsync).not.toHaveBeenCalled();
+    window.removeEventListener("shaggy:open-wallet-connect", event);
   });
 });

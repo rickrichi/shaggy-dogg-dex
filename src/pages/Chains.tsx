@@ -1,13 +1,19 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isSwapChain } from "@/config/contracts";
 import { useAddEthereumChain } from "@/hooks/useAddEthereumChain";
-import { ChainPageHeader, RegistryStatus, SnapshotNote } from "@/lib/chains/components";
+import {
+  ChainPageHeader,
+  DexSupportedBadge,
+  RegistryStatus,
+  SnapshotNote,
+} from "@/lib/chains/components";
 import {
   filterChains,
   formatTvl,
@@ -23,12 +29,13 @@ export default function Chains() {
   const query = useChainRegistry();
   const [search, setSearch] = useState("");
   const [network, setNetwork] = useState<NetworkFilter>("mainnet");
+  const [dexOnly, setDexOnly] = useState(false);
   const [page, setPage] = useState(1);
   const wallet = useAddEthereumChain();
-  const filtered = useMemo(
-    () => filterChains(query.data?.chains ?? [], search, network),
-    [query.data, search, network]
-  );
+  const filtered = useMemo(() => {
+    const base = filterChains(query.data?.chains ?? [], search, network);
+    return dexOnly ? base.filter((chain) => isSwapChain(chain.chainId)) : base;
+  }, [query.data, search, network, dexOnly]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const rows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -74,6 +81,24 @@ export default function Chains() {
               <option value="all">All networks</option>
             </select>
           </label>
+          <Button
+            type="button"
+            variant={dexOnly ? "default" : "outline"}
+            size="sm"
+            aria-pressed={dexOnly}
+            className={
+              dexOnly
+                ? "h-10 bg-emerald-700 text-white hover:bg-emerald-800"
+                : "h-10 border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+            }
+            onClick={() => {
+              setDexOnly((value) => !value);
+              setPage(1);
+            }}
+          >
+            <ArrowLeftRight className="mr-1.5 size-3.5" />
+            DEX supported
+          </Button>
         </div>
         <div
           className="flex flex-wrap justify-between gap-2 px-5 py-3 text-xs text-slate-600"
@@ -101,6 +126,7 @@ export default function Chains() {
               onClick={() => {
                 setSearch("");
                 setNetwork("all");
+                setDexOnly(false);
                 setPage(1);
               }}
             >
@@ -111,6 +137,9 @@ export default function Chains() {
           <ul className="divide-y divide-slate-100">
             {rows.map((chain) => {
               const rpc = preferredRpc(chain);
+              const dexSupported = isSwapChain(chain.chainId);
+              const isActive = wallet.isConnected && wallet.currentChainId === chain.chainId;
+              const isBusy = wallet.pendingChainId !== null || wallet.switchingChainId !== null;
               return (
                 <li
                   key={chain.chainId}
@@ -125,9 +154,15 @@ export default function Chains() {
                         <span className="min-w-0 break-words">{chain.name}</span>
                         <ArrowUpRight className="size-3.5 shrink-0 text-purple-500" />
                       </Link>
+                      {dexSupported && <DexSupportedBadge />}
                       {chain.isTestnet && (
                         <Badge variant="outline" className="border-amber-200 text-amber-800">
                           Testnet
+                        </Badge>
+                      )}
+                      {isActive && (
+                        <Badge variant="secondary" className="bg-blue-50 text-blue-800">
+                          Active
                         </Badge>
                       )}
                     </div>
@@ -151,15 +186,44 @@ export default function Chains() {
                       Wallet RPC: {rpc ?? "No public HTTPS RPC available"}
                     </p>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="w-full border-purple-200 text-purple-800 sm:w-auto"
-                    disabled={!rpc || wallet.pendingChainId !== null}
-                    onClick={() => void wallet.addChain(chain, rpc)}
-                  >
-                    {wallet.pendingChainId === chain.chainId ? "Check wallet…" : "Add to wallet"}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                    {dexSupported && (
+                      <>
+                        <Button
+                          asChild
+                          size="sm"
+                          className="bg-gradient-to-r from-purple-600 to-pink-600 text-white hover:from-purple-700 hover:to-pink-700"
+                        >
+                          <Link to="/swap">
+                            <ArrowLeftRight className="mr-1.5 size-3.5" />
+                            Trade on DEX
+                          </Link>
+                        </Button>
+                        {!isActive && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                            disabled={isBusy}
+                            onClick={() => void wallet.switchNetwork(chain.chainId, chain.name)}
+                          >
+                            {wallet.switchingChainId === chain.chainId
+                              ? "Switching…"
+                              : "Switch network"}
+                          </Button>
+                        )}
+                      </>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full border-purple-200 text-purple-800 sm:w-auto"
+                      disabled={!rpc || isBusy}
+                      onClick={() => void wallet.addChain(chain, rpc)}
+                    >
+                      {wallet.pendingChainId === chain.chainId ? "Check wallet…" : "Add to wallet"}
+                    </Button>
+                  </div>
                 </li>
               );
             })}

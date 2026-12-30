@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 
 import { toast } from "sonner";
 import { toHex } from "viem";
-import { useAccount } from "wagmi";
+import { useAccount, useSwitchChain } from "wagmi";
 
 import { type Chain, httpsRpcs, preferredRpc } from "@/lib/chains/registry";
 
@@ -25,16 +25,18 @@ export function walletAddParameters(chain: Chain, selectedUrl: string | null) {
   };
 }
 
-function walletError(error: unknown): string {
+function walletError(error: unknown, fallbackMessage: string): string {
   const code = error && typeof error === "object" && "code" in error ? error.code : null;
   if (code === 4001) return "Network request cancelled in your wallet.";
   if (code === 4200 || code === -32601) return "Your wallet does not support adding networks.";
-  return error instanceof Error ? error.message : "The network could not be added to your wallet.";
+  return error instanceof Error ? error.message : fallbackMessage;
 }
 
 export function useAddEthereumChain() {
-  const { isConnected, connector } = useAccount();
+  const { isConnected, connector, chainId: currentChainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
   const [pendingChainId, setPendingChainId] = useState<number | null>(null);
+  const [switchingChainId, setSwitchingChainId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
 
@@ -65,7 +67,7 @@ export function useAddEthereumChain() {
       });
       toast.success(`${chain.name} network request accepted by your wallet.`);
     } catch (cause: unknown) {
-      const message = walletError(cause);
+      const message = walletError(cause, "The network could not be added to your wallet.");
       setError(message);
       toast.error(message);
     } finally {
@@ -73,5 +75,38 @@ export function useAddEthereumChain() {
       setPendingChainId(null);
     }
   }
-  return { addChain, pendingChainId, error, isConnected };
+
+  async function switchNetwork(chainId: number, chainName?: string) {
+    if (busy.current) return;
+    setError(null);
+    if (!isConnected) {
+      window.dispatchEvent(new CustomEvent("shaggy:open-wallet-connect"));
+      toast.info("Connect your wallet, then switch networks again.");
+      return;
+    }
+    if (currentChainId === chainId) return;
+    busy.current = true;
+    setSwitchingChainId(chainId);
+    try {
+      await switchChainAsync({ chainId });
+      toast.success(`Switched wallet to ${chainName ?? `chain ${chainId}`}.`);
+    } catch (cause: unknown) {
+      const message = walletError(cause, "Could not switch networks in your wallet.");
+      setError(message);
+      toast.error(message);
+    } finally {
+      busy.current = false;
+      setSwitchingChainId(null);
+    }
+  }
+
+  return {
+    addChain,
+    switchNetwork,
+    pendingChainId,
+    switchingChainId,
+    currentChainId,
+    error,
+    isConnected,
+  };
 }

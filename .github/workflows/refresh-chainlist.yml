@@ -1,0 +1,99 @@
+# Weekly refresh of the verified Chainlist network snapshot (public/data/rpcs.json,
+# server/src/chains/registry.json, and data/chainlist/catalog.json). Opens or updates a
+# pull request so normal CI checks run before merging and `npm run build` stays offline-safe.
+name: Refresh Chainlist Snapshot
+
+on:
+  schedule:
+    # Weekly on Monday at 06:17 UTC
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      max_rpcs:
+        description: "Maximum verified HTTPS RPCs per chain (1-10)"
+        required: false
+        default: "5"
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-chainlist-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Sync and verify chainlist snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install root and server dependencies
+        run: |
+          npm ci
+          npm ci --prefix server
+
+      - name: Refresh upstream catalog from chainid.network and DeFiLlama
+        run: npm run chains:sync -- --refresh
+
+      - name: Verify reachable HTTPS RPCs per chain
+        env:
+          CHAIN_VERIFY_MAX_RPCS: ${{ inputs.max_rpcs || '5' }}
+        run: npm run chains:verify
+
+      - name: Validate snapshot schema and backend allowlist parity
+        run: |
+          node --test scripts/sync-chainlist.test.mjs
+          npm --prefix server test -- src/chains/snapshot.test.ts src/chains/probe.test.ts
+
+      - name: Open or update pull request if snapshot changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          CHANGED=$(git status --porcelain -- data/chainlist/catalog.json public/data/rpcs.json server/src/chains/registry.json)
+          if [ -z "$CHANGED" ]; then
+            echo "Chainlist snapshot unchanged; skipping PR."
+            exit 0
+          fi
+
+          BRANCH="chore/refresh-chainlist-snapshot"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add data/chainlist/catalog.json public/data/rpcs.json server/src/chains/registry.json
+
+          SUMMARY=$(node -e '
+            const fs = require("node:fs");
+            const snap = JSON.parse(fs.readFileSync("public/data/rpcs.json", "utf8"));
+            const mainnets = snap.chains.filter((c) => !c.isTestnet).length;
+            const testnets = snap.chains.length - mainnets;
+            const rpcs = snap.chains.reduce((sum, c) => sum + c.rpc.length, 0);
+            console.log(`${snap.chains.length} reachable chains (${mainnets} mainnets, ${testnets} testnets), ${rpcs} verified HTTPS RPCs`);
+          ')
+
+          git commit -m "chore(chains): refresh verified chainlist snapshot" -m "Snapshot summary: ${SUMMARY}"
+          git push --force-with-lease origin "$BRANCH"
+
+          EXISTING=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          BODY=$(printf "Automated weekly refresh of the verified Chainlist network directory snapshot.\n\n- **Summary:** %s\n- **Files updated:** \`data/chainlist/catalog.json\`, \`public/data/rpcs.json\`, \`server/src/chains/registry.json\`\n- **Checks run:** \`scripts/sync-chainlist.test.mjs\`, \`server/src/chains/snapshot.test.ts\`, \`server/src/chains/probe.test.ts\`\n" "$SUMMARY")
+
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" --body "$BODY"
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(chains): refresh verified chainlist snapshot" \
+              --body "$BODY"
+          fi

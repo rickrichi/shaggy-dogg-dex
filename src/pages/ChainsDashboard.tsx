@@ -1,8 +1,15 @@
 import { Link } from "react-router-dom";
 
-import { ArrowUpRight } from "lucide-react";
+import { ArrowLeftRight, ArrowUpRight } from "lucide-react";
 
-import { ChainPageHeader, RegistryStatus, SnapshotNote } from "@/lib/chains/components";
+import { Button } from "@/components/ui/button";
+import { isSwapChain } from "@/config/contracts";
+import {
+  ChainPageHeader,
+  DexSupportedBadge,
+  RegistryStatus,
+  SnapshotNote,
+} from "@/lib/chains/components";
 import { formatTvl, networkStats, useChainRegistry } from "@/lib/chains/registry";
 
 export default function ChainsDashboard() {
@@ -54,31 +61,52 @@ export default function ChainsDashboard() {
           </p>
         ) : (
           <ol className="space-y-5">
-            {stats.topChains.map((chain, index) => (
-              <li key={chain.chainId}>
-                <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-                  <Link
-                    to={`/chains/${chain.chainId}`}
-                    className="inline-flex min-w-0 items-center gap-2 font-medium text-slate-900 hover:text-purple-700 hover:underline"
-                  >
-                    <span className="w-5 shrink-0 font-mono text-xs text-slate-400">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <span className="truncate">{chain.name}</span>
-                    <ArrowUpRight className="size-3 shrink-0" />
-                  </Link>
-                  <span className="shrink-0 font-mono text-xs text-slate-700">
-                    {formatTvl(chain.tvl)}
-                  </span>
-                </div>
-                <div className="ml-7 h-2 overflow-hidden rounded-sm bg-slate-100">
-                  <div
-                    className="h-full rounded-sm bg-purple-600"
-                    style={{ width: `${((chain.tvl ?? 0) / largest) * 100}%` }}
-                  />
-                </div>
-              </li>
-            ))}
+            {stats.topChains.map((chain, index) => {
+              const dexSupported = isSwapChain(chain.chainId);
+              return (
+                <li key={chain.chainId}>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-3 text-sm">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Link
+                        to={`/chains/${chain.chainId}`}
+                        className="inline-flex min-w-0 items-center gap-2 font-medium text-slate-900 hover:text-purple-700 hover:underline"
+                      >
+                        <span className="w-5 shrink-0 font-mono text-xs text-slate-400">
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
+                        <span className="truncate">{chain.name}</span>
+                        <ArrowUpRight className="size-3 shrink-0" />
+                      </Link>
+                      {dexSupported && <DexSupportedBadge />}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      {dexSupported && (
+                        <Button
+                          asChild
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-xs text-purple-700 hover:bg-purple-50"
+                        >
+                          <Link to="/swap">
+                            <ArrowLeftRight className="mr-1 size-3" />
+                            Trade
+                          </Link>
+                        </Button>
+                      )}
+                      <span className="font-mono text-xs text-slate-700">
+                        {formatTvl(chain.tvl)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="ml-7 h-2 overflow-hidden rounded-sm bg-slate-100">
+                    <div
+                      className="h-full rounded-sm bg-purple-600"
+                      style={{ width: `${((chain.tvl ?? 0) / largest) * 100}%` }}
+                    />
+                  </div>
+                </li>
+              );
+            })}
           </ol>
         )}
       </section>

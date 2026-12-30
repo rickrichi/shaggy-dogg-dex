@@ -2,13 +2,20 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, Check, ExternalLink, Loader2 } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, Check, ExternalLink, Loader2 } from "lucide-react";
 import { z } from "zod";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isSwapChain } from "@/config/contracts";
 import { useAddEthereumChain } from "@/hooks/useAddEthereumChain";
-import { RegistryStatus, SnapshotNote } from "@/lib/chains/components";
+import {
+  CopyUrlButton,
+  DexSupportedBadge,
+  RegistryStatus,
+  RpcSnippets,
+  SnapshotNote,
+} from "@/lib/chains/components";
 import {
   type Chain,
   formatTvl,
@@ -98,6 +105,9 @@ function ChainContent({ chain }: { chain: Chain }) {
   const [selected, setSelected] = useState<string | null>(preferredRpc(chain));
   const [limit, setLimit] = useState(20);
   const rpcs = httpsRpcs(chain);
+  const dexSupported = isSwapChain(chain.chainId);
+  const isActive = wallet.isConnected && wallet.currentChainId === chain.chainId;
+  const isBusy = wallet.pendingChainId !== null || wallet.switchingChainId !== null;
   return (
     <div className="space-y-6">
       <Link
@@ -107,18 +117,26 @@ function ChainContent({ chain }: { chain: Chain }) {
         <ArrowLeft className="size-4" />
         All networks
       </Link>
-      <div className="grid gap-6 rounded-xl border border-purple-100 bg-white/95 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="grid gap-6 rounded-xl border border-purple-100 bg-white/95 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="min-w-0">
-          <Badge
-            variant="outline"
-            className={
-              chain.isTestnet
-                ? "border-amber-200 text-amber-800"
-                : "border-purple-200 text-purple-700"
-            }
-          >
-            {chain.isTestnet ? "Testnet" : "Mainnet"}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant="outline"
+              className={
+                chain.isTestnet
+                  ? "border-amber-200 text-amber-800"
+                  : "border-purple-200 text-purple-700"
+              }
+            >
+              {chain.isTestnet ? "Testnet" : "Mainnet"}
+            </Badge>
+            {dexSupported && <DexSupportedBadge />}
+            {isActive && (
+              <Badge variant="secondary" className="bg-blue-50 text-blue-800">
+                Active in wallet
+              </Badge>
+            )}
+          </div>
           <h1 className="mt-3 break-words text-3xl font-bold tracking-tight text-slate-950">
             {chain.name}
           </h1>
@@ -156,26 +174,61 @@ function ChainContent({ chain }: { chain: Chain }) {
             </a>
           )}
         </div>
-        <div className="flex flex-col justify-end border-t border-purple-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-          <h2 className="font-semibold text-slate-900">Add this network</h2>
-          <p className="mt-2 text-xs leading-relaxed text-slate-600">
-            Choose one HTTPS RPC below. Your connected wallet will ask you to review the network
-            details.
-          </p>
-          <p className="my-3 break-all font-mono text-[11px] text-slate-600">
-            {selected ?? "No HTTPS RPC is available."}
-          </p>
-          <Button
-            disabled={!selected || wallet.pendingChainId !== null}
-            onClick={() => void wallet.addChain(chain, selected)}
-          >
-            {wallet.pendingChainId !== null ? "Check wallet…" : "Add to wallet"}
-          </Button>
-          {wallet.error && (
-            <p role="alert" className="mt-3 text-xs text-amber-800">
-              {wallet.error}
-            </p>
+        <div className="flex flex-col justify-between gap-4 border-t border-purple-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          {dexSupported && (
+            <div className="space-y-2 border-b border-purple-100 pb-4">
+              <h2 className="font-semibold text-slate-900">DEX quick actions</h2>
+              <p className="text-xs leading-relaxed text-slate-600">
+                {chain.name} is supported on Shaggy Mutt DEX.
+              </p>
+              <div className="flex flex-col gap-2 pt-1">
+                <Button
+                  asChild
+                  className="bg-gradient-to-r from-purple-600 to-pink-600 text-white hover:from-purple-700 hover:to-pink-700"
+                >
+                  <Link to="/swap">
+                    <ArrowLeftRight className="mr-1.5 size-4" />
+                    Trade on DEX
+                  </Link>
+                </Button>
+                {!isActive && (
+                  <Button
+                    variant="outline"
+                    className="border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                    disabled={isBusy}
+                    onClick={() => void wallet.switchNetwork(chain.chainId, chain.name)}
+                  >
+                    {wallet.switchingChainId === chain.chainId ? "Switching…" : "Switch network"}
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
+          <div className="flex flex-col">
+            <h2 className="font-semibold text-slate-900">Add this network</h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              Choose one HTTPS RPC below. Your connected wallet will ask you to review the network
+              details.
+            </p>
+            <p className="my-3 break-all font-mono text-[11px] text-slate-600">
+              {selected ?? "No HTTPS RPC is available."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                className="flex-1"
+                disabled={!selected || isBusy}
+                onClick={() => void wallet.addChain(chain, selected)}
+              >
+                {wallet.pendingChainId !== null ? "Check wallet…" : "Add to wallet"}
+              </Button>
+              {selected && <CopyUrlButton value={selected} label="Copy RPC" />}
+            </div>
+            {wallet.error && (
+              <p role="alert" className="mt-3 text-xs text-amber-800">
+                {wallet.error}
+              </p>
+            )}
+          </div>
         </div>
       </div>
       <section
@@ -221,7 +274,10 @@ function ChainContent({ chain }: { chain: Chain }) {
                     </label>
                   )}
                 </div>
-                <RpcProbe chainId={chain.chainId} url={rpc.url} />
+                <div className="flex flex-wrap items-start gap-2">
+                  <CopyUrlButton value={rpc.url} />
+                  <RpcProbe chainId={chain.chainId} url={rpc.url} />
+                </div>
               </li>
             ))}
           </ul>
@@ -234,6 +290,7 @@ function ChainContent({ chain }: { chain: Chain }) {
           </div>
         )}
       </section>
+      {selected && <RpcSnippets chain={chain} rpcUrl={selected} />}
       <section
         className="rounded-xl border border-purple-100 bg-white/95 p-5"
         aria-labelledby="explorer-heading"
@@ -244,17 +301,20 @@ function ChainContent({ chain }: { chain: Chain }) {
         {chain.explorers.length ? (
           <ul className="mt-4 space-y-3">
             {chain.explorers.map((explorer) => (
-              <li key={explorer.url}>
-                <a
-                  className="inline-flex max-w-full items-center gap-2 text-sm font-medium text-purple-700 underline underline-offset-2"
-                  href={explorer.url}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  <span className="break-all">{explorer.name}</span>
-                  <ExternalLink className="size-3 shrink-0" />
-                </a>
-                <p className="mt-1 break-all font-mono text-xs text-slate-500">{explorer.url}</p>
+              <li key={explorer.url} className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <a
+                    className="inline-flex max-w-full items-center gap-2 text-sm font-medium text-purple-700 underline underline-offset-2"
+                    href={explorer.url}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    <span className="break-all">{explorer.name}</span>
+                    <ExternalLink className="size-3 shrink-0" />
+                  </a>
+                  <p className="mt-1 break-all font-mono text-xs text-slate-500">{explorer.url}</p>
+                </div>
+                <CopyUrlButton value={explorer.url} />
               </li>
             ))}
           </ul>

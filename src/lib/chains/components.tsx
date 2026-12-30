@@ -1,10 +1,181 @@
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { AlertTriangle, ArrowUpRight, Loader2, Network } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Check, Code2, Copy, Loader2, Network } from "lucide-react";
+import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
-import { type ChainRegistry, snapshotDate } from "./registry";
+import { type Chain, type ChainRegistry, snapshotDate } from "./registry";
+
+export function DexSupportedBadge() {
+  return (
+    <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-800">
+      DEX trading
+    </Badge>
+  );
+}
+
+export function CopyUrlButton({
+  value,
+  label = "Copy URL",
+  ariaLabel,
+}: {
+  value: string;
+  label?: string;
+  ariaLabel?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  async function handleCopy() {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable");
+      }
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Could not copy to clipboard.");
+    }
+  }
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      aria-label={ariaLabel ?? `${label}: ${value}`}
+      onClick={() => void handleCopy()}
+    >
+      {copied ? (
+        <>
+          <Check className="mr-1.5 size-3.5 text-emerald-600" />
+          Copied
+        </>
+      ) : (
+        <>
+          <Copy className="mr-1.5 size-3.5" />
+          {label}
+        </>
+      )}
+    </Button>
+  );
+}
+
+type SnippetKind = "curl" | "ethers" | "viem";
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+export function buildRpcSnippet(kind: SnippetKind, chain: Chain, rpcUrl: string): string {
+  const quotedUrl = JSON.stringify(rpcUrl);
+  if (kind === "curl") {
+    return [
+      `curl ${shellSingleQuote(rpcUrl)} \\`,
+      `  -X POST -H "Content-Type: application/json" \\`,
+      `  -d '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}'`,
+    ].join("\n");
+  }
+  if (kind === "ethers") {
+    return [
+      `import { JsonRpcProvider } from "ethers";`,
+      ``,
+      `const provider = new JsonRpcProvider(${quotedUrl}, ${chain.chainId});`,
+      `const blockNumber = await provider.getBlockNumber();`,
+      `console.log(blockNumber);`,
+    ].join("\n");
+  }
+  return [
+    `import { createPublicClient, http } from "viem";`,
+    ``,
+    `const client = createPublicClient({`,
+    `  transport: http(${quotedUrl}),`,
+    `});`,
+    ``,
+    `const blockNumber = await client.getBlockNumber();`,
+    `console.log(blockNumber);`,
+  ].join("\n");
+}
+
+const SNIPPET_TABS: ReadonlyArray<{ id: SnippetKind; label: string }> = [
+  { id: "curl", label: "curl" },
+  { id: "ethers", label: "ethers v6" },
+  { id: "viem", label: "viem" },
+];
+
+export function RpcSnippets({ chain, rpcUrl }: { chain: Chain; rpcUrl: string }) {
+  const [tab, setTab] = useState<SnippetKind>("curl");
+  const code = buildRpcSnippet(tab, chain, rpcUrl);
+  const activeTab = SNIPPET_TABS.find((item) => item.id === tab) ?? SNIPPET_TABS[0]!;
+
+  return (
+    <section
+      aria-labelledby="snippets-heading"
+      className="overflow-hidden rounded-xl border border-purple-100 bg-white/95"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
+        <div>
+          <h2
+            id="snippets-heading"
+            className="flex items-center gap-2 text-lg font-bold text-slate-950"
+          >
+            <Code2 className="size-4 text-purple-700" />
+            Developer quickstart
+          </h2>
+          <p className="mt-1 text-xs text-slate-600">
+            Pre-filled with your selected verified HTTPS RPC for {chain.name} (chain ID{" "}
+            {chain.chainId}).
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="RPC code snippet language"
+            className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+          >
+            {SNIPPET_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                onClick={() => setTab(item.id)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  tab === item.id
+                    ? "bg-white text-purple-800 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <CopyUrlButton
+            value={code}
+            label="Copy snippet"
+            ariaLabel={`Copy ${activeTab.label} snippet`}
+          />
+        </div>
+      </div>
+      <div role="tabpanel" className="bg-slate-950 p-4 sm:p-5">
+        <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-slate-100">
+          <code>{code}</code>
+        </pre>
+      </div>
+    </section>
+  );
+}
 
 export function RegistryStatus({
   pending,

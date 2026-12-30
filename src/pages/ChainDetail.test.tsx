@@ -11,13 +11,24 @@ import type { ChainRegistry } from "@/lib/chains/registry";
 const state = vi.hoisted(() => ({
   data: undefined as ChainRegistry | undefined,
   addChain: vi.fn(),
+  switchNetwork: vi.fn(),
+  isConnected: true,
+  currentChainId: 1 as number | undefined,
 }));
 vi.mock("@/lib/chains/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/chains/registry")>()),
   useChainRegistry: () => ({ data: state.data, isPending: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock("@/hooks/useAddEthereumChain", () => ({
-  useAddEthereumChain: () => ({ pendingChainId: null, error: null, addChain: state.addChain }),
+  useAddEthereumChain: () => ({
+    pendingChainId: null,
+    switchingChainId: null,
+    currentChainId: state.currentChainId,
+    isConnected: state.isConnected,
+    error: null,
+    addChain: state.addChain,
+    switchNetwork: state.switchNetwork,
+  }),
 }));
 
 const snapshot: ChainRegistry = {
@@ -119,6 +130,40 @@ describe("native chain details", () => {
     expect(screen.getByRole("link", { name: "Browse networks" })).toHaveAttribute(
       "href",
       "/chains"
+    );
+  });
+
+  it("shows DEX quick actions and copies verified RPC URLs to the clipboard", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderPage();
+    expect(screen.getByText("DEX trading")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Trade on DEX" })).toHaveAttribute("href", "/swap");
+    fireEvent.click(screen.getByRole("button", { name: "Switch network" }));
+    expect(state.switchNetwork).toHaveBeenCalledExactlyOnceWith(8453, "Base");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy URL: https://mainnet.base.org" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://mainnet.base.org"));
+
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("eth_blockNumber");
+    fireEvent.click(screen.getByRole("tab", { name: "ethers v6" }));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent(
+      'new JsonRpcProvider("https://mainnet.base.org", 8453)'
+    );
+    fireEvent.click(screen.getByRole("radio", { checked: false }));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent(
+      'new JsonRpcProvider("https://base.example.org", 8453)'
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "viem" }));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent('http("https://base.example.org")');
+    fireEvent.click(screen.getByRole("button", { name: "Copy viem snippet" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenLastCalledWith(
+        expect.stringContaining('transport: http("https://base.example.org")')
+      )
     );
   });
 });

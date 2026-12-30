@@ -12,13 +12,25 @@ const state = vi.hoisted(() => ({
   isPending: false,
   error: null as Error | null,
   refetch: vi.fn(),
+  addChain: vi.fn(),
+  switchNetwork: vi.fn(),
+  isConnected: true,
+  currentChainId: 8453 as number | undefined,
 }));
 vi.mock("@/lib/chains/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/chains/registry")>()),
   useChainRegistry: () => state,
 }));
 vi.mock("@/hooks/useAddEthereumChain", () => ({
-  useAddEthereumChain: () => ({ pendingChainId: null, error: null, addChain: vi.fn() }),
+  useAddEthereumChain: () => ({
+    pendingChainId: null,
+    switchingChainId: null,
+    currentChainId: state.currentChainId,
+    isConnected: state.isConnected,
+    error: null,
+    addChain: state.addChain,
+    switchNetwork: state.switchNetwork,
+  }),
 }));
 
 const snapshot: ChainRegistry = {
@@ -30,7 +42,7 @@ const snapshot: ChainRegistry = {
   reachability: {
     checkedAt: "2026-12-29T00:00:00.000Z",
     catalogChains: 200,
-    reachableChains: 2,
+    reachableChains: 3,
     checkedEndpoints: 200,
   },
   chains: [
@@ -51,6 +63,24 @@ const snapshot: ChainRegistry = {
       infoURL: null,
       isTestnet: false,
       tvl: 100,
+    },
+    {
+      chainId: 56,
+      name: "BNB Smart Chain Mainnet",
+      shortName: "bnb",
+      nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+      rpc: [
+        {
+          url: "https://bsc.example.org",
+          tracking: "none",
+          verifiedAt: "2026-12-29T00:00:00.000Z",
+          height: "100",
+        },
+      ],
+      explorers: [],
+      infoURL: null,
+      isTestnet: false,
+      tvl: 50,
     },
     {
       chainId: 11155111,
@@ -123,5 +153,18 @@ describe("native chain directory", () => {
     expect(screen.getByText("No matching networks")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByRole("link", { name: "Sepolia" })).toBeVisible();
+  });
+
+  it("highlights DEX-supported chains, filters to them, and exposes Trade and Switch actions", () => {
+    renderPage();
+    expect(screen.getByText("DEX trading")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Trade on DEX" })).toHaveAttribute("href", "/swap");
+    fireEvent.click(screen.getByRole("button", { name: "Switch network" }));
+    expect(state.switchNetwork).toHaveBeenCalledExactlyOnceWith(1, "Ethereum Mainnet");
+
+    expect(screen.getByRole("link", { name: "BNB Smart Chain Mainnet" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "DEX supported" }));
+    expect(screen.queryByRole("link", { name: "BNB Smart Chain Mainnet" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Ethereum Mainnet" })).toBeVisible();
   });
 });
