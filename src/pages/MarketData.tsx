@@ -1,14 +1,23 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, BarChart3, Loader2, Search } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  Loader2,
+  Search,
+  Zap,
+} from "lucide-react";
 
 import { EquityBenchmarks } from "@/components/market-data/EquityBenchmarks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { EQUITY_BENCHMARKS_ENABLED, MARKET_DATA_URL } from "@/config/market-data";
+import { MARKET_DATA_URL } from "@/config/market-data";
 
 // ───────────────────────────── wire types (shaggy-dogg-market-data/app/market_data.py) ─────────────────
 
@@ -77,9 +86,7 @@ async function getJson<T>(path: string): Promise<T> {
   try {
     response = await fetch(`${MARKET_DATA_URL}${path}`, { signal: AbortSignal.timeout(15_000) });
   } catch {
-    throw new MarketDataError(
-      `Market-Data service unreachable at ${MARKET_DATA_URL || window.location.origin}`
-    );
+    throw new MarketDataError("Market data is temporarily unavailable. Please try again shortly.");
   }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -148,11 +155,11 @@ export default function MarketData() {
     <div className="mx-auto max-w-6xl space-y-6">
       <div className="text-center">
         <h1 className="mb-2 bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-3xl font-bold text-transparent">
-          Shaggy Dogg Crypto Market-Data
+          Market data &amp; opportunities
         </h1>
         <p className="text-gray-600">
-          Self-hosted prices from live exchange order books and Base on-chain pools — no third-party
-          price API.
+          Live crypto prices and daily equity benchmarks, with route economics and verified wallet
+          activity close at hand.
         </p>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs">
           {status.data ? (
@@ -179,6 +186,55 @@ export default function MarketData() {
           )}
         </div>
       </div>
+
+      <nav
+        aria-label="Market opportunities"
+        className="flex flex-col divide-y divide-purple-100 overflow-hidden rounded-xl border border-purple-100 bg-white/90 sm:flex-row sm:divide-x sm:divide-y-0"
+      >
+        <a
+          href="#equity-benchmarks"
+          className="group flex min-w-0 flex-1 items-start gap-3 p-4 transition-colors hover:bg-purple-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600"
+        >
+          <BarChart3 className="mt-0.5 size-4 shrink-0 text-purple-600" />
+          <span>
+            <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              Equity benchmarks
+              <ArrowUpRight className="size-3.5 text-purple-600" />
+            </span>
+            <span className="mt-1 block text-xs text-slate-600">Daily stock and ETF closes</span>
+          </span>
+        </a>
+        <Link
+          to="/arbitrage/flash-loans"
+          className="group flex min-w-0 flex-1 items-start gap-3 p-4 transition-colors hover:bg-purple-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600"
+        >
+          <Zap className="mt-0.5 size-4 shrink-0 text-purple-600" />
+          <span>
+            <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              Flash-loan opportunities
+              <ArrowUpRight className="size-3.5 text-purple-600" />
+            </span>
+            <span className="mt-1 block text-xs text-slate-600">
+              Review estimated route economics
+            </span>
+          </span>
+        </Link>
+        <Link
+          to="/activity"
+          className="group flex min-w-0 flex-1 items-start gap-3 p-4 transition-colors hover:bg-purple-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600"
+        >
+          <Activity className="mt-0.5 size-4 shrink-0 text-purple-600" />
+          <span>
+            <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              Confirmed activity
+              <ArrowUpRight className="size-3.5 text-purple-600" />
+            </span>
+            <span className="mt-1 block text-xs text-slate-600">Verified wallet transactions</span>
+          </span>
+        </Link>
+      </nav>
+
+      <EquityBenchmarks />
 
       <Card className="bg-white/80 backdrop-blur-sm">
         <CardHeader className="flex flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
@@ -271,13 +327,10 @@ export default function MarketData() {
 
       {coverage && <PairCoverage coverage={coverage} rows={allRows} onSelect={setSelected} />}
 
-      {EQUITY_BENCHMARKS_ENABLED && <EquityBenchmarks />}
-
       <p className="text-center text-xs text-gray-500">
         Price = median of fresh venue mid prices (books &lt; 10 s old, spread &lt; 2%), outliers
         beyond 1.5% rejected, USDT/USDC quotes converted at the live stablecoin rate. 24h change
         uses Market-Data&apos;s own history once it covers 24 hours, otherwise exchange 24h tickers.
-        Service: {MARKET_DATA_URL || window.location.origin}
       </p>
     </div>
   );
@@ -372,9 +425,8 @@ function ServiceDown({ message }: { message: string }) {
       <AlertTriangle className="mt-0.5 size-4 shrink-0" />
       <div>
         <p className="font-medium">{message}</p>
-        <p className="mt-1 font-mono text-xs">
-          cd C:\Users\fbada\source\repos\shaggy-dogg-market-data; uv run uvicorn app.main:app --port
-          8010
+        <p className="mt-1 text-xs">
+          Live crypto prices are temporarily unavailable. This panel will retry automatically.
         </p>
       </div>
     </div>

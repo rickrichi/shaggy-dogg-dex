@@ -13,6 +13,21 @@ import {
 
 const HISTORY_SESSIONS = 90;
 
+function adjustmentLabel(basis: string): string {
+  switch (basis) {
+    case "split_and_dividend_adjusted":
+      return "Adjusted for splits and dividends";
+    case "split_adjusted":
+      return "Adjusted for splits";
+    case "provider_adjusted":
+      return "Adjusted by data provider";
+    case "unadjusted":
+      return "Unadjusted closing prices";
+    default:
+      return "Adjustment details unavailable";
+  }
+}
+
 function formatPrice(value: number | null, currency = "USD"): string {
   if (value === null) return "—";
   return new Intl.NumberFormat("en-US", {
@@ -129,7 +144,7 @@ export function EquityBenchmarks() {
   );
 
   return (
-    <Card className="bg-white/80 backdrop-blur-sm">
+    <Card id="equity-benchmarks" className="scroll-mt-40 bg-white/80 backdrop-blur-sm">
       <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <CardTitle className="flex items-center gap-2">
@@ -137,8 +152,8 @@ export function EquityBenchmarks() {
             Macro &amp; Equity Benchmarks
           </CardTitle>
           <p className="mt-1 text-xs text-slate-600">
-            Daily close benchmarks served from scheduled snapshots (refreshes every 5 min,
-            independent of live crypto feeds).
+            Daily stock and ETF closes, checked every 5 minutes independently of live crypto.
+            Informational benchmarks; these equities are not flash-borrowable EVM assets.
           </p>
         </div>
         {summary.data && (
@@ -168,15 +183,29 @@ export function EquityBenchmarks() {
           >
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             <div>
-              <p className="font-medium">Equity benchmarks are currently unavailable.</p>
+              <p className="font-medium">
+                {summary.data
+                  ? "Equity refresh unavailable. Showing the last available snapshot."
+                  : "Equity benchmarks are currently unavailable."}
+              </p>
               <p className="mt-0.5 text-amber-800">
                 {summary.error instanceof Error
                   ? summary.error.message
                   : "Could not reach the equity snapshot endpoint."}{" "}
-                Live crypto panels above remain unaffected.
+                Crypto pricing loads independently.
               </p>
             </div>
           </div>
+        )}
+
+        {summary.data && instruments.length === 0 && (
+          <p
+            role="status"
+            className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600"
+          >
+            No equity benchmarks are available yet. Prices will appear when the next daily snapshot
+            is available.
+          </p>
         )}
 
         {summary.data && instruments.length > 0 && (
@@ -198,16 +227,24 @@ export function EquityBenchmarks() {
                     return (
                       <tr
                         key={inst.symbol}
-                        onClick={() => setSelectedSymbol(inst.symbol)}
-                        className={`cursor-pointer border-t border-slate-100 transition-colors hover:bg-purple-50/70 ${
+                        className={`border-t border-slate-100 transition-colors hover:bg-purple-50/70 ${
                           isSelected ? "bg-purple-50/60" : ""
                         }`}
                       >
                         <td className="py-2.5 pr-3">
-                          <div className="font-semibold text-slate-950">{inst.symbol}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {inst.name} · {inst.exchange}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSymbol(inst.symbol)}
+                            aria-pressed={isSelected}
+                            className="rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600"
+                          >
+                            <span className="block font-semibold text-slate-950">
+                              {inst.symbol}
+                            </span>
+                            <span className="block text-[11px] text-slate-500">
+                              {inst.name} · {inst.exchange}
+                            </span>
+                          </button>
                         </td>
                         <td className="py-2.5 pr-3 text-right font-mono">
                           <div>{formatPrice(inst.close, inst.currency)}</div>
@@ -240,7 +277,8 @@ export function EquityBenchmarks() {
                       {active.symbol} · {active.name}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      {active.exchange} · {active.currency} · {active.adjustmentBasis}
+                      {active.exchange} · {active.currency} ·{" "}
+                      {adjustmentLabel(active.adjustmentBasis)}
                     </p>
                   </div>
                   <div className="text-right font-mono">

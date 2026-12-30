@@ -6,6 +6,7 @@
 docs/
 documentation/
 audit/
+research/
 reports/
 .agents/
 .zencoder/
@@ -58,3 +59,32 @@ node_modules.corrupt-*/
 dogfood-output/
 test-results/
 .tmp/
+
+# Private bot sources excluded locally through .git/info/exclude. Keep these
+# excluded from direct CLI uploads too; .vercelignore replaces .gitignore.
+src/scanner.ts
+src/scanner-artifacts/
+src/scanner-artifacts.js
+src/scanner-artifacts.d.ts
+src/backrun.js
+src/backrun.d.ts
+src/config.js
+src/config.d.ts
+src/executor.js
+src/executor.d.ts
+src/live.js
+src/live.d.ts
+src/routeEconomics.js
+src/routeEconomics.d.ts
+src/scan.js
+src/scan.d.ts
+src/summary.js
+src/summary.d.ts
+src/tick-liquidity.js
+src/tick-liquidity.d.ts
+src/tier1-reference.js
+src/tier1-reference.d.ts
+src/tier2-optimizer.js
+src/tier2-optimizer.d.ts
+src/venues.js
+src/venues.d.ts

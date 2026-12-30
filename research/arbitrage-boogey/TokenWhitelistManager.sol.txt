@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract TokenWhitelistManager {
+    struct PendingWhitelist {
+        address token;
+        uint256 unlockTime;
+    }
+
+    mapping(address => PendingWhitelist) public pendingWhitelist;
+    mapping(address => bool) public whitelistedTokens;
+    address[] public approvedTokens;
+
+    address public owner;
+
+    event TokenProposed(address indexed token, uint256 unlockTime);
+    event TokenWhitelisted(address indexed token);
+    event TokenRemoved(address indexed token);
+
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Not authorized");
+        _;
+    }
+
+    constructor() {
+        owner = msg.sender;
+    }
+
+    function getWhitelistedTokens() external view returns (address[] memory) {
+        return approvedTokens;
+    }
+
+
+    function proposeWhitelistToken(address token) external onlyOwner {
+        require(token != address(0), "Invalid token address");
+        require(!whitelistedTokens[token], "Token already approved");
+        require(pendingWhitelist[token].unlockTime == 0, "Token already pending");
+
+        pendingWhitelist[token] = PendingWhitelist(token, block.timestamp + 1 days);
+        emit TokenProposed(token, block.timestamp + 1 days);
+    }
+
+    function batchProposeWhitelistTokens(address[] calldata tokens) external onlyOwner {
+        for (uint256 i = 0; i < tokens.length; i++) {
+            address token = tokens[i];
+            require(token != address(0), "Invalid token address");
+            require(!whitelistedTokens[token], "Token already approved");
+            require(pendingWhitelist[token].unlockTime == 0, "Token already pending");
+            pendingWhitelist[token] = PendingWhitelist(token, block.timestamp + 1 days);
+            emit TokenProposed(token, block.timestamp + 1 days);
+        }
+    }
+
+    function batchApproveWhitelistTokens(address[] calldata tokens) external onlyOwner {
+        for (uint256 i = 0; i < tokens.length; i++) {
+            address token = tokens[i];
+            require(pendingWhitelist[token].unlockTime > 0, "Token not proposed");
+            require(pendingWhitelist[token].unlockTime <= block.timestamp, "Timelock active");
+
+            whitelistedTokens[token] = true;
+            approvedTokens.push(token);
+            delete pendingWhitelist[token];
+            emit TokenWhitelisted(token);
+        }
+    }
+
+    function removeWhitelistToken(address token) external onlyOwner {
+        require(whitelistedTokens[token], "Token not approved");
+
+        whitelistedTokens[token] = false;
+
+        for (uint256 i = 0; i < approvedTokens.length; i++) {
+            if (approvedTokens[i] == token) {
+                approvedTokens[i] = approvedTokens[approvedTokens.length - 1];
+                approvedTokens.pop();
+                break;
+            }
+        }
+
+        emit TokenRemoved(token);
+    }
+
+    function getApprovedTokens() external view returns (address[] memory) {
+        return approvedTokens;
+    }
+}

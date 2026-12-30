@@ -81,10 +81,16 @@ async function fetchEquityJson<T>(
   schema: z.ZodType<T>,
   signal?: AbortSignal
 ): Promise<T> {
-  const response = await fetch(`${MARKET_DATA_URL}${path}`, {
-    signal: signal ?? AbortSignal.timeout(15_000),
-    credentials: "same-origin",
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${MARKET_DATA_URL}${path}`, {
+      signal: signal ?? AbortSignal.timeout(15_000),
+      credentials: "same-origin",
+    });
+  } catch (error: unknown) {
+    if (signal?.aborted) throw error;
+    throw new Error("Equity data is temporarily unavailable. Please try again shortly.");
+  }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = (body as { detail?: unknown } | null)?.detail;

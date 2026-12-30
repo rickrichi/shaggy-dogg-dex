@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EquityBenchmarks } from "./EquityBenchmarks";
@@ -23,7 +23,7 @@ const summaryPayload = {
       exchange: "NYSE Arca",
       currency: "USD",
       source: "stooq",
-      adjustmentBasis: "provider_adjusted",
+      adjustmentBasis: "split_and_dividend_adjusted",
       sessionDate: "2026-12-29",
       close: 592.5,
       adjustedClose: null,
@@ -98,11 +98,12 @@ const historyFor = (symbol: string) => ({
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <EquityBenchmarks />
     </QueryClientProvider>
   );
+  return { ...view, client };
 }
 
 beforeEach(() => {
@@ -132,11 +133,13 @@ describe("EquityBenchmarks", () => {
     await waitFor(() => expect(screen.getByText("SPY")).toBeVisible());
     expect(screen.getAllByText(/Data as of 2026-12-29/).length).toBeGreaterThan(0);
     expect(screen.getByText(/vs\. previous trading session/)).toBeVisible();
+    expect(screen.getByText(/Adjusted for splits and dividends/)).toBeVisible();
 
     fireEvent.click(screen.getByText("COIN"));
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: /COIN · Coinbase Global, Inc\./ })).toBeVisible()
     );
+    expect(screen.getByText(/Adjusted by data provider/)).toBeVisible();
   });
 
   it("degrades gracefully without throwing when the equity feed is unavailable", async () => {
@@ -152,6 +155,72 @@ describe("EquityBenchmarks", () => {
         "Equity benchmarks are currently disabled"
       )
     );
-    expect(screen.getByText(/Live crypto panels above remain unaffected/)).toBeVisible();
+    expect(screen.getByText(/Crypto pricing loads independently/)).toBeVisible();
+  });
+
+  it("retains a prior close with its degraded freshness label", async () => {
+    vi.mocked(fetch).mockImplementation(
+      async (input) =>
+        new Response(
+          JSON.stringify(
+            String(input).endsWith("/api/market-data/equities")
+              ? {
+                  ...summaryPayload,
+                  status: "degraded",
+                  availableCount: 1,
+                  instruments: [
+                    {
+                      ...summaryPayload.instruments[0],
+                      freshness: "degraded",
+                      adjustmentBasis: "unknown_basis",
+                    },
+                  ],
+                }
+              : historyFor("SPY")
+          ),
+          { headers: { "Content-Type": "application/json" } }
+        )
+    );
+    renderPanel();
+    await waitFor(() => expect(screen.getByText("Retained prior close")).toBeVisible());
+    expect(screen.getAllByText("$592.50")[0]).toBeVisible();
+    expect(screen.getAllByText(/Data as of 2026-12-29/).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Current session")).toBeNull();
+    expect(screen.getByText(/Adjustment details unavailable/)).toBeVisible();
+    expect(screen.queryByText(/unknown_basis/)).toBeNull();
+  });
+
+  it("uses a user-facing availability message for network failures", async () => {
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    renderPanel();
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Equity data is temporarily unavailable. Please try again shortly."
+      )
+    );
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  });
+
+  it("keeps prior prices visible when a background refresh has a network failure", async () => {
+    vi.mocked(fetch).mockImplementation(
+      async (input) =>
+        new Response(
+          JSON.stringify(
+            String(input).endsWith("/api/market-data/equities") ? summaryPayload : historyFor("SPY")
+          ),
+          { headers: { "Content-Type": "application/json" } }
+        )
+    );
+    const { client } = renderPanel();
+    await waitFor(() => expect(screen.getByText("SPY")).toBeVisible());
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["md-equities-summary"] });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Showing the last available snapshot.")
+    );
+    expect(screen.getAllByText("$592.50")[0]).toBeVisible();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
   });
 });

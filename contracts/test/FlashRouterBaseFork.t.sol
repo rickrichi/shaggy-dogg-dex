@@ -233,26 +233,29 @@ contract FlashRouterBaseForkTest is BaseForkSupport {
     /// KI-R2: an operator can move any non-borrowed token the router holds through generic steps.
     function testKnownIssueOperatorCanMoveOtherTokensHeldByRouter() public {
         ForkToken(WETH).transfer(address(router), 1 ether);
-        ForkToken(USDC).transfer(address(router), 5e6); // covers the flash premium
+        ForkToken(USDC).transfer(address(router), 5e6); // must now remain reserved
         vm.prank(ADMIN);
         router.setOperator(OPERATOR, true);
-        AtomicFlashArbitrageRouter.SwapStep[] memory steps = new AtomicFlashArbitrageRouter.SwapStep[](1);
+        AtomicFlashArbitrageRouter.SwapStep[] memory cycle = _crossVenueSteps(1_000e6);
+        AtomicFlashArbitrageRouter.SwapStep[] memory steps = new AtomicFlashArbitrageRouter.SwapStep[](3);
         steps[0] = AtomicFlashArbitrageRouter.SwapStep(
             WETH, address(0), 0, abi.encodeWithSelector(ForkToken.transfer.selector, OPERATOR, 1 ether)
         );
+        steps[1] = cycle[0];
+        steps[2] = cycle[1];
         vm.prank(OPERATOR);
         router.executeGenericArbitrage(USDC, 1_000e6, 0, address(0), steps);
         require(ForkToken(WETH).balanceOf(OPERATOR) == 1 ether, "operator took the router's WETH");
     }
 
-    /// KI-R3: a balance of the borrowed asset already in the router is paid out as profit.
-    function testKnownIssueExistingBalanceIsPaidOutAsProfit() public {
+    /// Regression for KI-R3: idle balances cannot fund the fee or become a payout.
+    function testExistingBalanceCannotSubsidizeAnEmptyFlashRoute() public {
         ForkToken(USDC).transfer(address(router), 100e6);
         uint256 before = _usdc(ADMIN);
         vm.prank(ADMIN);
+        vm.expectRevert(bytes(GUARD));
         router.requestFlashLoan(USDC, 1_000e6, abi.encode(uint256(0)));
-        uint256 paid = _usdc(ADMIN) - before;
-        require(paid > 99e6 && paid < 100e6, "pre-existing USDC paid out, less Aave's premium");
-        require(_usdc(address(router)) == 0, "router emptied");
+        require(_usdc(ADMIN) == before, "idle balance paid out");
+        require(_usdc(address(router)) == 100e6, "idle balance consumed");
     }
 }

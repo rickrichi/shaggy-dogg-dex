@@ -170,5 +170,12 @@
       4660,
       4821
     ]
+  },
+  {
+    "kind": "router",
+    "build": "accounting-v2-1b6b1ed4",
+    "creationHash": "0x1b6b1ed412832cc4d6917a90d57a765c5e706a6cf62660efaea3d2416c51ee48",
+    "codeHash": "0xa90c0aec3ca29d34f8d91763e0acc711118a93be292f1e64a83c8b220124abff",
+    "immutables": []
   }
 ]

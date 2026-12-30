@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+interface IERC20 {
+    function balanceOf(address account) external view returns (uint256);
+    function transfer(address recipient, uint256 amount) external returns (bool);
+    function approve(address spender, uint256 amount) external returns (bool);
+    function transferFrom(address sender, address recipient, uint256 amount) external returns (bool);
+}
+
+interface IUniswapV2Router02 {
+    function swapExactTokensForTokens(
+        uint256 amountIn,
+        uint256 amountOutMin,
+        address[] calldata path,
+        address to,
+        uint256 deadline
+    ) external returns (uint256[] memory amounts);
+}
+
+contract Arbitrage {
+    address public owner;
+
+    event TradeExecuted(
+        address router1,
+        address router2,
+        address token1,
+        address token2,
+        uint256 inputAmount,
+        uint256 outputAmount
+    );
+
+    constructor() payable {  // Added payable modifier here
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Not authorized");
+        _;
+    }
+
+    // Execute arbitrage trade
+    function executeTrade(
+        address router1,
+        address router2,
+        address token1,
+        address token2,
+        uint256 amount
+    ) external onlyOwner {
+        require(router1 != address(0) && router2 != address(0), "Invalid router addresses");
+        require(token1 != address(0) && token2 != address(0), "Invalid token addresses");
+        require(amount > 0, "Amount must be greater than 0");
+
+        // Check if contract has enough tokens
+        require(IERC20(token1).balanceOf(address(this)) >= amount, "Insufficient token1 balance");
+
+        // Approve token1 for trading on router1
+        IERC20(token1).approve(router1, amount);
+
+        // Create path arrays properly
+        address[] memory path1 = new address[](2);
+        path1[0] = token1;
+        path1[1] = token2;
+
+        uint256[] memory amountsOut1 = IUniswapV2Router02(router1).swapExactTokensForTokens(
+            amount,
+            0, // Accept any amount of token2
+            path1,
+            address(this),
+            block.timestamp
+        );
+
+        uint256 receivedAmount = amountsOut1[1];
+
+        // Approve token2 for trading on router2
+        IERC20(token2).approve(router2, receivedAmount);
+
+        // Create second path array
+        address[] memory path2 = new address[](2);
+        path2[0] = token2;
+        path2[1] = token1;
+
+        uint256[] memory amountsOut2 = IUniswapV2Router02(router2).swapExactTokensForTokens(
+            receivedAmount,
+            amount, // Ensure we get more token1 than we started with
+            path2,
+            address(this),
+            block.timestamp
+        );
+
+        // Ensure profit
+        require(amountsOut2[1] > amount, "No profit from arbitrage!");
+
+        // Reset approvals to 0 for security
+        IERC20(token1).approve(router1, 0);
+        IERC20(token2).approve(router2, 0);
+
+        emit TradeExecuted(
+            router1,
+            router2,
+            token1,
+            token2,
+            amount,
+            amountsOut2[1]
+        );
+    }
+
+    // Withdraw tokens
+    function withdrawTokens(address token) external onlyOwner {
+        require(token != address(0), "Invalid token address");
+        uint256 balance = IERC20(token).balanceOf(address(this));
+        require(balance > 0, "No tokens to withdraw");
+
+        IERC20(token).transfer(owner, balance);
+    }
+
+    // Allow receiving ETH
+    receive() external payable {}
+
+    // Emergency withdraw ETH
+    function withdrawETH() external onlyOwner {
+        payable(owner).transfer(address(this).balance);
+    }
+}

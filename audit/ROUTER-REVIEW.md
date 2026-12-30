@@ -1,5 +1,13 @@
 # AtomicFlashArbitrageRouter: line-by-line review (maintainers' self-review)
 
+Update, 2026-12-30: the historical review below describes the deployed legacy bytecode.
+Accounting-v2 source and new launch artifacts now preserve the borrowed asset's pre-loan
+balance and bind callbacks to one active loan. `AtomicFlashProfitAccountingTest` and the
+updated Base fork regression verify that idle reserves cannot subsidize a losing route or
+be paid as new profit. Existing immutable deployments remain unchanged. R2's generic-call
+operator powers and R4's per-leg minimum-output behavior remain relevant. See
+`research/arbitrage-boogey/README.md` for the implementation boundary and test mapping.
+
 Contract: `contracts/src/AtomicFlashArbitrageRouter.sol` (491 lines), deployed at
 `0xdF77eBFB6e0468aE4e94b13Fc9881427B82178Fd` (admin `0x9dC0…47C98`, Aave pool `0xA238…d1c5`).
 This is a pre-audit review, not an audit. Tests: `contracts/test/FlashRouterBaseFork.t.sol` (12), run on a Base

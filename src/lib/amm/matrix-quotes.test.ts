@@ -59,4 +59,16 @@ describe("Matrix Base routes", () => {
     expect(await fetchMatrixDexQuotes(["SOL/USDC"])).toEqual({});
     expect(multicall).not.toHaveBeenCalled();
   });
+  it("never presents a zero output as an available price", async () => {
+    multicall.mockResolvedValueOnce([{ status: "success", result: [0n, 1n, 0, 75000n] }]);
+    const quote = (await fetchMatrixDexQuotes(["ETH/USDC"]))["ETH/USDC"];
+    expect(quote?.status).toBe("unavailable");
+    expect(quote?.output).toBeUndefined();
+  });
+  it("does not turn a reverted quote into a zero-priced opportunity", async () => {
+    multicall.mockResolvedValueOnce([{ status: "failure", error: new Error("wrong router ABI") }]);
+    const quote = (await fetchMatrixDexQuotes(["ETH/USDC"]))["ETH/USDC"];
+    expect(quote?.status).toBe("unavailable");
+    expect(quote?.output).toBeUndefined();
+  });
 });

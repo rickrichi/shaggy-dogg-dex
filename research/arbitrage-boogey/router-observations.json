@@ -1,0 +1,117 @@
+{
+  "checkedAt": "2026-12-30T10:29:58.041Z",
+  "purpose": "Historical observations only; not a trading allowlist or contract identity verification.",
+  "entries": [
+    {
+      "chainId": 1,
+      "claimedProtocol": "Uniswap V2",
+      "address": "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D",
+      "checkedAt": "2026-12-30T10:29:57.641Z",
+      "rpc": "https://ethereum-rpc.publicnode.com/",
+      "blockNumber": 26742526,
+      "blockHash": "0x590234a65915739173be41937fe8c76b0a9f9159eab262f208e124905b214e7a",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0xa324bc7db3d091b6f1a2d526e48a9c7039e03b3cc35f7d44b15ac7a1544c11d2"
+    },
+    {
+      "chainId": 1,
+      "claimedProtocol": "Sushi V2",
+      "address": "0xd9e1cE17f2641f24aE83637ab66a2cca9C378B9F",
+      "checkedAt": "2026-12-30T10:29:57.554Z",
+      "rpc": "https://ethereum-rpc.publicnode.com/",
+      "blockNumber": 26742526,
+      "blockHash": "0x590234a65915739173be41937fe8c76b0a9f9159eab262f208e124905b214e7a",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0x2cd062d965df55b27a1f2d3c926212a046256dfc4191d9c32c82c5efbf3b231f"
+    },
+    {
+      "chainId": 1,
+      "claimedProtocol": "Pancake V3",
+      "address": "0xEfF92A263d31888d860bD50809A8D171709b7b1c",
+      "checkedAt": "2026-12-30T10:29:57.568Z",
+      "rpc": "https://ethereum-rpc.publicnode.com/",
+      "blockNumber": 26742526,
+      "blockHash": "0x590234a65915739173be41937fe8c76b0a9f9159eab262f208e124905b214e7a",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0x24acd5c770aaf54c3f357dc1d8906d09b5ddbd9e0075982ea378b22e47cc8c53"
+    },
+    {
+      "chainId": 56,
+      "claimedProtocol": "Pancake V2 (mislabeled Uniswap in old notes)",
+      "address": "0x10ED43C718714eb63d5aA57B78B54704E256024E",
+      "checkedAt": "2026-12-30T10:29:57.499Z",
+      "rpc": "https://bsc-rpc.publicnode.com/",
+      "blockNumber": 142351969,
+      "blockHash": "0xab9403bc51b17d5e61b89643ef905314fcf4941609d4556e0dc8305499ad48fa",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0x69aef35de7236f9ae83edadff736f01ea40edd8919b2e73d87dea5d3255b8c3e"
+    },
+    {
+      "chainId": 56,
+      "claimedProtocol": "Sushi V2",
+      "address": "0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506",
+      "checkedAt": "2026-12-30T10:29:57.487Z",
+      "rpc": "https://bsc-rpc.publicnode.com/",
+      "blockNumber": 142351969,
+      "blockHash": "0xab9403bc51b17d5e61b89643ef905314fcf4941609d4556e0dc8305499ad48fa",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0x421d96100b3502a31bd1cad18b7699bc47f0141386ca79e9f559aaef5129d798"
+    },
+    {
+      "chainId": 56,
+      "claimedProtocol": "Pancake V3",
+      "address": "0x13f4EA83D0bd40E75C8222255bc855a974568Dd4",
+      "checkedAt": "2026-12-30T10:29:57.497Z",
+      "rpc": "https://bsc-rpc.publicnode.com/",
+      "blockNumber": 142351969,
+      "blockHash": "0xab9403bc51b17d5e61b89643ef905314fcf4941609d4556e0dc8305499ad48fa",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0x25cbde77f2ef6d474c31f738e67ab99e604471170d8a0ab4f544cbaba969d078"
+    },
+    {
+      "chainId": 137,
+      "claimedProtocol": "Sushi V2",
+      "address": "0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506",
+      "checkedAt": "2026-12-30T10:29:57.881Z",
+      "rpc": "https://api.blockvectra.com/v1/polygon_mainnet/public",
+      "blockNumber": 99947372,
+      "blockHash": "0x4a2b3128584cd003aa6982ae7c58ff26caade1514bb17de07b8c30318fc07fe9",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0x5da4cd2a2fc4070c482c487062c59c6547264daa32d8294b45a5f3b40522b84f"
+    },
+    {
+      "chainId": 11155111,
+      "claimedProtocol": "Uniswap V3 SwapRouter02",
+      "address": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+      "checkedAt": "2026-12-30T10:29:58.003Z",
+      "rpc": "https://ethereum-sepolia-rpc.blockreq.com/v1/rpc/public",
+      "blockNumber": 12442396,
+      "blockHash": "0xc05db8cb7c67e9416ff9a778dd5fc7f30fc324bb88333d72ea2648c12e865154",
+      "status": "code-present-identity-unverified",
+      "runtimeCodeHash": "0xe7f98ee73dfe6d5c96cbf8936920f496b1b82f24326d6a415b4144a2252271de"
+    },
+    {
+      "chainId": 11155111,
+      "claimedProtocol": "Uniswap V2 (copied mainnet address in old notes)",
+      "address": "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D",
+      "checkedAt": "2026-12-30T10:29:58.020Z",
+      "rpc": "https://ethereum-sepolia-rpc.blockreq.com/v1/rpc/public",
+      "blockNumber": 12442396,
+      "blockHash": "0xc05db8cb7c67e9416ff9a778dd5fc7f30fc324bb88333d72ea2648c12e865154",
+      "status": "no-code-at-claimed-address",
+      "runtimeCodeHash": null
+    },
+    {
+      "chainId": 5,
+      "claimedProtocol": "Goerli historical claims",
+      "address": null,
+      "status": "excluded-no-verified-registry-endpoint"
+    },
+    {
+      "chainId": 97,
+      "claimedProtocol": "Pancake V2 historical testnet claim",
+      "address": "0xD99D1c33F9fC3444f8101754aBC46c52416550D1",
+      "status": "excluded-no-verified-registry-endpoint"
+    }
+  ]
+}

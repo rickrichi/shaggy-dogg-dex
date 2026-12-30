@@ -5,10 +5,11 @@ import "./Interfaces.sol";
 
 /**
  * @title AtomicFlashArbitrageRouter
- * @notice Production-grade uncollateralized Flash Loan Arbitrage Router for Aave v3 on Base Mainnet.
+ * @notice Flash Loan Arbitrage Router for Aave v3 and compatible adapters on Base Mainnet.
  * @dev Executes cyclical arbitrage across Uniswap V2, Aerodrome, and custom liquidity pools.
- * Guarantees zero-loss atomic safety: reverts if net profit after flash fee and gas does not meet target.
- * Automatically transfers 100% of realized arbitrage profit directly to the recipient's wallet in the same block.
+ * Preserves the borrowed asset's pre-loan balance and enforces a profit floor after the lender fee.
+ * Callers must price gas separately and include that cost in their chosen profit floor.
+ * Transfers newly realized profit to the recipient; pre-existing balances remain in the router.
  */
 contract AtomicFlashArbitrageRouter is IFlashLoanSimpleReceiver {
     uint256 private constant _NOT_ENTERED = 1;
@@ -19,6 +20,10 @@ contract AtomicFlashArbitrageRouter is IFlashLoanSimpleReceiver {
     mapping(address => bool) public isOperator;
 
     uint256 private _reentrancyStatus = _NOT_ENTERED;
+    address private _activeLoanAsset;
+    uint256 private _activeLoanAmount;
+    uint256 private _balanceBeforeLoan;
+    bool private _awaitingCallback;
 
     enum RouteType {
         GENERIC_STEPS,      // 0: arbitrary low-level router/pool calls
@@ -83,6 +88,12 @@ contract AtomicFlashArbitrageRouter is IFlashLoanSimpleReceiver {
     }
 
     receive() external payable {}
+
+    /// Version 2 profit events exclude the borrowed asset's balance before the loan.
+    /// Legacy routers have no version getter and included idle balances in their payouts.
+    function profitAccountingVersion() external pure returns (uint8) {
+        return 2;
+    }
 
     // ──────────────────────────────────────────────────────────────────────────
     // ADMIN CONFIGURATION
@@ -244,6 +255,9 @@ contract AtomicFlashArbitrageRouter is IFlashLoanSimpleReceiver {
     ) external override returns (bool) {
         require(msg.sender == aavePool, "Caller must be Aave pool");
         require(initiator == address(this), "Initiator must be this contract");
+        require(_awaitingCallback, "No active loan");
+        require(asset == _activeLoanAsset && amount == _activeLoanAmount, "Loan context mismatch");
+        _awaitingCallback = false;
 
         uint256 minNetProfit = 0;
         address profitRecipient = admin;
@@ -275,11 +289,11 @@ contract AtomicFlashArbitrageRouter is IFlashLoanSimpleReceiver {
         uint256 totalDebt = amount + premium;
         uint256 finalBalance = IERC20(asset).balanceOf(address(this));
         require(
-            finalBalance >= totalDebt + minNetProfit,
+            finalBalance >= _balanceBeforeLoan + totalDebt + minNetProfit,
             "Insufficient profit: Anti-loss guard triggered"
         );
 
-        uint256 netProfit = finalBalance - totalDebt;
+        uint256 netProfit = finalBalance - _balanceBeforeLoan - totalDebt;
 
         emit FlashArbitrageExecuted(asset, amount, premium, netProfit, profitRecipient);
         if (netProfit > 0) {
@@ -403,6 +417,11 @@ contract AtomicFlashArbitrageRouter is IFlashLoanSimpleReceiver {
     }
 
     function _dispatchFlashLoan(address asset, uint256 amount, bytes memory params) internal {
+        require(asset != address(0), "Invalid loan asset");
+        _activeLoanAsset = asset;
+        _activeLoanAmount = amount;
+        _balanceBeforeLoan = IERC20(asset).balanceOf(address(this));
+        _awaitingCallback = true;
         emit FlashArbitrageInitiated(asset, amount);
         IPool(aavePool).flashLoanSimple(
             address(this),
@@ -411,6 +430,10 @@ contract AtomicFlashArbitrageRouter is IFlashLoanSimpleReceiver {
             params,
             0 // referralCode
         );
+        require(!_awaitingCallback, "Loan callback missing");
+        delete _activeLoanAsset;
+        delete _activeLoanAmount;
+        delete _balanceBeforeLoan;
     }
 
     // ──────────────────────────────────────────────────────────────────────────

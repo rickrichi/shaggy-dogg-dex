@@ -1,0 +1,24 @@
+{
+  "sourceDirectory": "arbitrage_boogey",
+  "copiedAt": "2026-12-30",
+  "files": [
+    {
+      "originalRelativePath": "arbitrage_boogey.sol",
+      "retainedAs": "arbitrage_boogey.sol.txt",
+      "originalSha256": "9b07b1a1f73396db96307f8d6dd88b979c757dce7ad091b9df1647c044dd5676",
+      "retainedSha256": "9a240a9b1d1633a1e10eff8ff0d09bdc96bec4297932fd5d6a2a516eb4e3631d",
+      "retainedLineEndings": "LF",
+      "trailingWhitespaceRemoved": true,
+      "use": "Non-executable historical reference only"
+    },
+    {
+      "originalRelativePath": "boogy_down_sol_scripts/TokenWhitelistManager.sol",
+      "retainedAs": "TokenWhitelistManager.sol.txt",
+      "originalSha256": "be98a2a5dc4acb6a9fcf797d4d9d97faf604196d08ee9c3f1a6bc811a0788cf8",
+      "retainedSha256": "ce3a819acf42ed8d125ba3310086976b9f40f5b7e14328506f88eb4b6f907b9e",
+      "retainedLineEndings": "LF",
+      "trailingWhitespaceRemoved": true,
+      "use": "Non-executable historical reference only"
+    }
+  ]
+}

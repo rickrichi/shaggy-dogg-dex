@@ -91,7 +91,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
 ];
 
 // Shown in the desktop bar; the rest sit under "More".
-const PRIMARY = ["Swap", "Liquidity", "Stake", "Markets", "Portfolio"];
+const PRIMARY = ["Swap", "Market Data", "Arbitrage", "Portfolio"];
 
 const NavButton = ({ item, active }: { item: NavItem; active: boolean }) => {
   const Icon = item.icon;

@@ -36,7 +36,7 @@ Full line-by-line self-review: `ROUTER-REVIEW.md`. Summary:
 | --- | --- | --- | --- |
 | KI-R1 | High (operations) | Routers deployed via `LaunchpadSuiteDeployer` revoke the deploying contract and transfer `admin` to the creator with no extra operators. | `FlashRouterBaseForkTest.testInitialisationAndKnownIssueDeployerIsOperator`, `LaunchpadSuiteBaseForkTest.testEveryContractIsWiredToTheLaunch` |
 | KI-R2 | High (trust) | An operator can move any token the router holds via generic steps; only the borrowed asset is protected by the profit guard. Reproduced with real WETH and a real Aave flash loan. | `testKnownIssueOperatorCanMoveOtherTokensHeldByRouter` |
-| KI-R3 | Medium | Pre-existing balances of the borrowed asset are counted as profit and paid out (reproduced with a real Aave flash loan). | `testKnownIssueExistingBalanceIsPaidOutAsProfit` |
+| KI-R3 | Medium, fixed in accounting-v2 source and new launch artifacts; existing deployments unchanged | Legacy routers count pre-existing borrowed-asset balances as profit. Version 2 preserves the pre-loan balance, requires the whole route to cover principal, premium and the profit floor, and pays only newly created profit. | `AtomicFlashProfitAccountingTest`, `FlashRouterBaseForkTest.testExistingBalanceCannotSubsidizeAnEmptyFlashRoute` |
 | KI-R4 | Medium (MEV) | All swaps use `amountOutMin = 0`; protection is the final profit guard only. | `testAntiLossGuardRevertsALosingRouteAndAnUnmetTarget` |
 
 Aave-borrowed funds cannot be taken by an operator: the callback requires principal, premium and `minNetProfit` to be covered or the transaction reverts.

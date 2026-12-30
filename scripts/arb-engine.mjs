@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Contract, FetchRequest, Interface, JsonRpcProvider, Wallet, WebSocketProvider, ZeroAddress, getAddress, id } from 'ethers';
 import { createEngineTelemetry } from './arb-engine-telemetry.mjs';
+import { createCoalescingRunner, readProfitAccountingVersion, realizedProfitUnits } from './arb-engine-safety.mjs';
 
 const LIVE = process.argv.includes('--live');
 const env = (k, d) => process.env[k] ?? d;
@@ -106,6 +107,7 @@ const SWAP = {
   cl: new Interface(['function exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160))']),
 };
 const ROUTER = new Interface([
+  'function profitAccountingVersion() view returns (uint8)',
   'function admin() view returns (address)',
   'function isOperator(address) view returns (bool)',
   'function aavePool() view returns (address)',
@@ -400,8 +402,8 @@ function encodeTrade(t, recipient) {
   return ROUTER.encodeFunctionData('executeGenericArbitrage', [start.address, BigInt(t.x), 1n, recipient, steps]);
 }
 
-// Slack stays in your router and is paid out by a later trade in the same token (or by rescueTokens).
-// It is tracked so that it is never mistaken for that later trade's profit.
+// Legacy routers include idle balances in payouts; v2 routers retain those balances.
+// Track reserves so legacy events are adjusted without subtracting them again on v2.
 async function readLeftovers(ctx) {
   await Promise.all(Object.keys(ctx.leftovers).map(async (token) => {
     const c = new Contract(token, ['function balanceOf(address) view returns (uint256)'], ctx.provider);
@@ -441,7 +443,7 @@ async function trade(t, ctx) {
   if (receipt.status === 1) {
     const ev = receipt.logs.map((l) => { try { return ROUTER.parseLog(l); } catch { return null; } }).find((e) => e?.name === 'FlashArbitrageExecuted');
     const { address } = t.loop.start;
-    const got = Number((ev?.args.netProfit ?? 0n) - ctx.leftovers[address]) * t.loop.start.usd;
+    const got = Number(realizedProfitUnits(ev?.args.netProfit ?? 0n, ctx.leftovers[address], ctx.profitAccountingVersion)) * t.loop.start.usd;
     ctx.leftovers[address] = 0n;
     await readLeftovers(ctx);
     stats.earned += got;
@@ -512,7 +514,7 @@ async function session(key, url) {
     const { tokens, pools, loops } = world;
     telemetry.world(tokens, pools, loops, stats, share);
 
-    const ctx = { provider, chainId, wallet: null, nonce: 0, ethUsd: tokens[1].usd * 1e18, baseFee: 0, busy: false, leftovers: Object.fromEntries(tokens.slice(0, 2).map((x) => [x.address, 0n])) };
+    const ctx = { provider, chainId, wallet: null, nonce: 0, ethUsd: tokens[1].usd * 1e18, baseFee: 0, leftovers: Object.fromEntries(tokens.slice(0, 2).map((x) => [x.address, 0n])) };
     ctx.readers = [provider, ...CFG.http.filter((u) => u !== url).map((u) => {
       const q = new FetchRequest(u);
       q.timeout = 5_000;
@@ -529,6 +531,7 @@ async function session(key, url) {
     readers = ctx.readers.slice(1);
     await readLeftovers(ctx);
     const call = async (fn, args) => ROUTER.decodeFunctionResult(fn, await provider.call({ to: NET.router, data: ROUTER.encodeFunctionData(fn, args) }))[0];
+    ctx.profitAccountingVersion = await readProfitAccountingVersion(() => call('profitAccountingVersion'));
     if ((await new Contract(await call('aavePool'), ABI, provider).FLASHLOAN_PREMIUM_TOTAL()) !== 0n) throw fatal('The router lender charges a fee; this engine expects the zero-fee Morpho adapter');
     if (key) {
       if (await call('admin') !== key.address && !(await call('isOperator', [key.address]))) throw fatal(`${key.address} is not authorized on the router`);
@@ -564,14 +567,12 @@ async function session(key, url) {
       return null;
     };
 
+    const runCheck = createCoalescingRunner(async (list) => {
+      try { await act(await confirm(list)); } catch { /* a failed fee read is retried on the next change */ }
+    }, () => setTimeout(() => check(loops), 50));
     const check = async (list) => {
       if (!open || !ctx.baseFee || Date.now() - ctx.freshAt > 2_000) return; // never trade on prices from a dead feed
-      if (ctx.busy) { ctx.again = true; return; }
-      ctx.busy = true;
-      try { await act(await confirm(list)); } catch { /* a failed fee read is retried on the next change */ } finally {
-        ctx.busy = false;
-        if (ctx.again) { ctx.again = false; setTimeout(() => check(loops), 50); }
-      }
+      await runCheck(list); // includes submission and the receipt wait inside trade()
     };
 
     const act = async (t) => {
