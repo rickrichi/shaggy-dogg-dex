@@ -218,5 +218,98 @@ describe('bot telemetry HTTP routes', () => {
       signal_aggregation_strategy: 'voting',
       max_daily_loss_pct: 0.05,
     })
+
+    // Shadow risk monitor: ingest 5 consecutive failed outcomes -> trips consecutive_failures breaker
+    for (let i = 0; i < 5; i++) {
+      const outcomeRes = await app.request('/api/arb-scanner/bots/outcome', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          botId: 'base-arb-01',
+          symbol: 'WETH/USDC',
+          attempted: true,
+          landed: false,
+          profitUsd: 0,
+          gasCostUsd: 2.5,
+          actualSlippageBps: 12,
+          expectedSlippageBps: 5,
+        }),
+      })
+      expect(outcomeRes.status).toBe(201)
+    }
+
+    const monitorRes = await app.request('/api/admin/bots/risk-monitor?regime=bull_low_vol', {
+      headers: { Cookie: cookie },
+    })
+    expect(monitorRes.status).toBe(200)
+    const monitor = (await monitorRes.json()) as {
+      mode: string
+      executionAuthority: boolean
+      cannotOverrideExecution: boolean
+      openBreakerCount: number
+      metrics: { consecutiveFailures: number; landingRate: number }
+      breakers: Array<{ breaker_type: string; state: string }>
+      advisoryKelly: { mode: string; dataQuality: string; recommendedFraction: number }
+    }
+    expect(monitor.mode).toBe('shadow')
+    expect(monitor.executionAuthority).toBe(false)
+    expect(monitor.cannotOverrideExecution).toBe(true)
+    expect(monitor.metrics.consecutiveFailures).toBe(5)
+    expect(monitor.metrics.landingRate).toBe(0)
+    expect(
+      monitor.breakers.find((b) => b.breaker_type === 'consecutive_failures')?.state,
+    ).toBe('open')
+    expect(monitor.advisoryKelly.dataQuality).toBe('INSUFFICIENT_DATA')
+    expect(monitor.advisoryKelly.recommendedFraction).toBe(0)
+
+    // Admin transitions breaker to HALF_OPEN (with CSRF header)
+    const resetRes = await app.request('/api/admin/bots/circuit-breakers/consecutive_failures/reset', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: ORIGIN,
+        'X-Admin-Request': '1',
+      },
+      body: JSON.stringify({ targetState: 'half_open' }),
+    })
+    expect(resetRes.status).toBe(200)
+    expect(await resetRes.json()).toMatchObject({
+      ok: true,
+      mode: 'shadow',
+      executionAuthority: false,
+      breaker: { breaker_type: 'consecutive_failures', state: 'half_open' },
+    })
+
+    // Shadow Kelly evaluation is strictly clamped to updated hard cap (0.25)
+    const sizingRes = await app.request('/api/admin/bots/sizing/evaluate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: ORIGIN,
+        'X-Admin-Request': '1',
+      },
+      body: JSON.stringify({
+        edge: 0.4,
+        variance: 0.01,
+        sampleCount: 40,
+        kellyFraction: 0.5,
+        maxDrawdownPct: 0.2,
+        regime: 'bull_low_vol',
+      }),
+    })
+    expect(sizingRes.status).toBe(200)
+    const sizing = (await sizingRes.json()) as {
+      mode: string
+      executionAuthority: boolean
+      recommendedFraction: number
+      hardCapFraction: number
+      clampedByHardCap: boolean
+    }
+    expect(sizing.mode).toBe('shadow')
+    expect(sizing.executionAuthority).toBe(false)
+    expect(sizing.hardCapFraction).toBe(0.25)
+    expect(sizing.recommendedFraction).toBeLessThanOrEqual(0.25)
   })
 })

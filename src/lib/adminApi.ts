@@ -13,6 +13,7 @@ import {
   BotRiskConfigSchema,
   type BotTelemetryOverview,
   BotTelemetryOverviewSchema,
+  type CircuitBreakerType,
   type DexSettings,
   type DexSettingsInput,
   DexSettingsSchema,
@@ -20,6 +21,12 @@ import {
   type FeaturedTokenInput,
   FeaturedTokenInputSchema,
   FeaturedTokenSchema,
+  type ShadowKellyRecommendation,
+  ShadowKellyRecommendationSchema,
+  type ShadowRiskMonitor,
+  ShadowRiskMonitorSchema,
+  type ShadowSizingEvaluateInput,
+  ShadowSizingEvaluateInputSchema,
   type TokenList,
   type TokenListInput,
   TokenListInputSchema,
@@ -184,4 +191,32 @@ export async function updateBotRiskConfig(input: BotRiskConfigInput): Promise<Bo
 
 export async function acknowledgeBotAlert(id: string): Promise<void> {
   await adminFetch(`/bots/alerts/${encodeURIComponent(id)}/ack`, { method: "POST", body: {} });
+}
+
+// ============================================================================
+// Shadow Risk Monitoring, Circuit Breakers & Advisory Kelly Sizing
+// ============================================================================
+
+export async function fetchBotRiskMonitor(regime?: string): Promise<ShadowRiskMonitor> {
+  const qs = regime ? `?regime=${encodeURIComponent(regime)}` : "";
+  return ShadowRiskMonitorSchema.parse(await adminFetch(`/bots/risk-monitor${qs}`));
+}
+
+export async function resetBotCircuitBreaker(
+  breakerType: CircuitBreakerType,
+  targetState: "half_open" | "closed" = "half_open"
+): Promise<void> {
+  await adminFetch(`/bots/circuit-breakers/${encodeURIComponent(breakerType)}/reset`, {
+    method: "POST",
+    body: { targetState },
+  });
+}
+
+export async function evaluateShadowKellySizing(
+  input: ShadowSizingEvaluateInput
+): Promise<ShadowKellyRecommendation> {
+  const body = ShadowSizingEvaluateInputSchema.parse(input);
+  return ShadowKellyRecommendationSchema.parse(
+    await adminFetch("/bots/sizing/evaluate", { method: "POST", body })
+  );
 }

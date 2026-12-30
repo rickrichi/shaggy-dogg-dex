@@ -9,6 +9,11 @@ import { bodyLimit } from 'hono/body-limit'
 import { getCookie } from 'hono/cookie'
 import { z } from 'zod'
 
+import {
+  ALL_CIRCUIT_BREAKER_TYPES,
+  computeShadowKellyRecommendation,
+  type CircuitBreakerType,
+} from '../bots/risk-engine.js'
 import { BotTelemetryStore } from '../bots/store.js'
 import { normalizeOrigin } from '../cors/origins.js'
 import { rateLimit } from '../middleware/rateLimit.js'
@@ -56,6 +61,41 @@ const AlertInput = z.object({
   botId: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/).nullish(),
   symbol: z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9/_.-]+$/).nullish(),
   metadata: MetadataSchema,
+})
+
+const RegimeSchema = z.enum([
+  'bull_low_vol',
+  'bull_high_vol',
+  'sideways',
+  'bear_low_vol',
+  'bear_high_vol',
+])
+
+const OutcomeInput = z.object({
+  botId: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/),
+  symbol: z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9/_.-]+$/),
+  attempted: z.boolean().default(true),
+  landed: z.boolean(),
+  profitUsd: z.number().finite().min(-1_000_000).max(1_000_000),
+  gasCostUsd: z.number().finite().min(0).max(100_000),
+  actualSlippageBps: z.number().finite().min(-10_000).max(10_000).optional(),
+  expectedSlippageBps: z.number().finite().min(-10_000).max(10_000).optional(),
+  volatilityRatio: z.number().finite().min(0).max(100).nullish(),
+  regime: RegimeSchema.optional(),
+  metadata: MetadataSchema,
+})
+
+const BreakerResetInput = z.object({
+  targetState: z.enum(['half_open', 'closed']).default('half_open'),
+})
+
+const ShadowSizingInput = z.object({
+  edge: z.number().finite().min(-10).max(10),
+  variance: z.number().finite().min(0).max(100),
+  sampleCount: z.number().int().min(0).max(1_000_000).default(30),
+  kellyFraction: z.number().finite().min(0.01).max(1).default(0.25),
+  maxDrawdownPct: z.number().finite().min(0.01).max(0.5).default(0.15),
+  regime: RegimeSchema.default('sideways'),
 })
 
 const RiskConfigInput = z.object({
@@ -139,6 +179,58 @@ export function mountBotTelemetryRoutes(app: Hono, opts: BotTelemetryRouteOption
     return ok ? c.json({ ok: true }) : c.json({ error: 'Alert not found' }, 404)
   })
 
+  // Shadow risk monitoring & advisory Kelly endpoints (read-only / shadow-only; zero execution authority)
+  app.get('/api/admin/bots/risk-monitor', (c) => {
+    const regimeParam = c.req.query('regime')
+    const parsedRegime = RegimeSchema.safeParse(regimeParam)
+    return c.json(
+      telemetry.evaluateRiskMonitor({
+        regime: parsedRegime.success ? parsedRegime.data : 'sideways',
+      }),
+    )
+  })
+
+  app.post('/api/admin/bots/circuit-breakers/:type/reset', async (c) => {
+    const rawType = c.req.param('type') as CircuitBreakerType
+    if (!ALL_CIRCUIT_BREAKER_TYPES.includes(rawType)) {
+      return c.json({ error: 'Unknown circuit breaker type' }, 400)
+    }
+    let body: unknown = {}
+    try {
+      const text = await c.req.text()
+      if (text.trim().length > 0) body = JSON.parse(text)
+    } catch {
+      return c.json({ error: 'Invalid JSON' }, 400)
+    }
+    const parsed = BreakerResetInput.safeParse(body)
+    if (!parsed.success) return c.json({ error: 'Invalid breaker reset payload' }, 400)
+    const breaker = telemetry.resetCircuitBreaker(rawType, parsed.data.targetState)
+    return c.json({ ok: true, mode: 'shadow', executionAuthority: false, breaker })
+  })
+
+  app.post('/api/admin/bots/sizing/evaluate', async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'Invalid JSON' }, 400)
+    }
+    const parsed = ShadowSizingInput.safeParse(body)
+    if (!parsed.success) return c.json({ error: 'Invalid sizing input' }, 400)
+    const riskConfig = telemetry.getRiskConfig()
+    const recommendation = computeShadowKellyRecommendation({
+      edge: parsed.data.edge,
+      variance: parsed.data.variance,
+      sampleCount: parsed.data.sampleCount,
+      kellyFraction: parsed.data.kellyFraction,
+      maxDrawdownPct: Math.min(parsed.data.maxDrawdownPct, riskConfig.max_daily_loss_pct),
+      regime: parsed.data.regime,
+      hardMaxPositionPct: riskConfig.max_position_size_pct,
+      hardMaxTotalExposurePct: riskConfig.max_total_exposure_pct,
+    })
+    return c.json(recommendation)
+  })
+
   // ── Machine-to-machine ingest (Bearer ARB_SCANNER_INGEST_TOKEN) ─────────────
   app.use('/api/arb-scanner/bots/*', noStore, requireIngestToken)
   app.use(
@@ -188,6 +280,19 @@ export function mountBotTelemetryRoutes(app: Hono, opts: BotTelemetryRouteOption
     if (!parsed.success) return c.json({ error: 'Invalid alert payload' }, 400)
     const alert = telemetry.recordAlert(parsed.data)
     return c.json({ ok: true, alert }, 201)
+  })
+
+  app.post('/api/arb-scanner/bots/outcome', async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'Invalid JSON' }, 400)
+    }
+    const parsed = OutcomeInput.safeParse(body)
+    if (!parsed.success) return c.json({ error: 'Invalid trade outcome payload' }, 400)
+    const result = telemetry.recordTradeOutcome(parsed.data)
+    return c.json({ ok: true, ...result }, 201)
   })
 
   return telemetry

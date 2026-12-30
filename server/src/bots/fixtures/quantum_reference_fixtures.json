@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "description": "Shared cross-language numerical reference fixtures validated by both Python (shaggy-dogg-market-data) and TypeScript (shaggy-dogg-dex/server).",
+  "tolerance": 1e-9,
+  "kellyReferenceCases": [
+    {
+      "name": "standard_quarter_kelly_not_dd_bound",
+      "edge": 0.02,
+      "variance": 0.04,
+      "kellyFraction": 0.25,
+      "maxDrawdown": 0.20,
+      "hardCapFraction": 0.30,
+      "expectedFractionalKelly": 0.125,
+      "expectedDrawdownKelly": 0.125
+    },
+    {
+      "name": "drawdown_constrained_half_kelly",
+      "edge": 0.05,
+      "variance": 0.04,
+      "kellyFraction": 0.50,
+      "maxDrawdown": 0.10,
+      "hardCapFraction": 0.30,
+      "expectedFractionalKelly": 0.625,
+      "expectedDrawdownKelly": 0.2145922746781116
+    },
+    {
+      "name": "hard_cap_overrides_drawdown_kelly",
+      "edge": 0.05,
+      "variance": 0.04,
+      "kellyFraction": 0.50,
+      "maxDrawdown": 0.10,
+      "hardCapFraction": 0.15,
+      "expectedFractionalKelly": 0.625,
+      "expectedDrawdownKelly": 0.15
+    },
+    {
+      "name": "negative_edge_returns_zero",
+      "edge": -0.01,
+      "variance": 0.04,
+      "kellyFraction": 0.25,
+      "maxDrawdown": 0.20,
+      "hardCapFraction": 0.30,
+      "expectedFractionalKelly": 0.0,
+      "expectedDrawdownKelly": 0.0
+    },
+    {
+      "name": "zero_variance_returns_zero",
+      "edge": 0.02,
+      "variance": 0.0,
+      "kellyFraction": 0.25,
+      "maxDrawdown": 0.20,
+      "hardCapFraction": 0.30,
+      "expectedFractionalKelly": 0.0,
+      "expectedDrawdownKelly": 0.0
+    },
+    {
+      "name": "extreme_edge_clamped_before_dd_and_hard_cap",
+      "edge": 1.0,
+      "variance": 0.01,
+      "kellyFraction": 0.25,
+      "maxDrawdown": 0.20,
+      "hardCapFraction": 0.30,
+      "expectedFractionalKelly": 1.0,
+      "expectedDrawdownKelly": 0.30
+    }
+  ],
+  "regimeMultipliers": {
+    "bull_low_vol": 1.2,
+    "bull_high_vol": 1.0,
+    "sideways": 0.8,
+    "bear_low_vol": 0.6,
+    "bear_high_vol": 0.3
+  },
+  "regimeReferenceCases": [
+    {
+      "name": "daily_bull_low_vol",
+      "samplingIntervalSec": 86400,
+      "prices": [100.0, 100.3, 100.6, 100.9, 101.2, 101.5, 101.8, 102.1, 102.4, 102.7, 103.0, 103.3, 103.6, 103.9, 104.2, 104.5],
+      "expectedRegime": "bull_low_vol",
+      "expectedMultiplier": 1.2
+    },
+    {
+      "name": "daily_bull_high_vol",
+      "samplingIntervalSec": 86400,
+      "prices": [100.0, 104.0, 101.0, 106.0, 102.0, 108.0, 103.0, 110.0, 105.0, 113.0, 108.0, 117.0, 111.0, 121.0, 115.0, 126.0],
+      "expectedRegime": "bull_high_vol",
+      "expectedMultiplier": 1.0
+    },
+    {
+      "name": "daily_bear_low_vol",
+      "samplingIntervalSec": 86400,
+      "prices": [100.0, 99.7, 99.4, 99.1, 98.8, 98.5, 98.2, 97.9, 97.6, 97.3, 97.0, 96.7, 96.4, 96.1, 95.8, 95.5],
+      "expectedRegime": "bear_low_vol",
+      "expectedMultiplier": 0.6
+    },
+    {
+      "name": "daily_bear_high_vol",
+      "samplingIntervalSec": 86400,
+      "prices": [100.0, 95.0, 98.0, 92.0, 96.0, 89.0, 93.0, 85.0, 90.0, 82.0, 87.0, 79.0, 84.0, 75.0, 80.0, 71.0],
+      "expectedRegime": "bear_high_vol",
+      "expectedMultiplier": 0.3
+    },
+    {
+      "name": "daily_sideways_reachable",
+      "samplingIntervalSec": 86400,
+      "prices": [100.0, 100.1, 99.9, 100.05, 99.95, 100.0, 100.08, 99.92, 100.02, 99.98, 100.04, 99.96, 100.01, 99.99, 100.03, 99.97],
+      "expectedRegime": "sideways",
+      "expectedMultiplier": 0.8
+    }
+  ],
+  "entropyReferenceCases": [
+    {
+      "name": "constant_distribution_zero_entropy",
+      "nBins": 10,
+      "returns": [0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001],
+      "expectedEntropy": 0.0
+    },
+    {
+      "name": "uniform_ten_bin_distribution_unit_entropy",
+      "nBins": 10,
+      "returns": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.99, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.99],
+      "expectedEntropy": 1.0
+    },
+    {
+      "name": "concentrated_two_bin_95_5_split",
+      "nBins": 10,
+      "returns": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+      "expectedEntropy": 0.08621407475879368
+    }
+  ]
+}

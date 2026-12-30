@@ -6,7 +6,9 @@ import {
   addFeaturedToken,
   addTokenList,
   deleteAdminChain,
+  evaluateShadowKellySizing,
   fetchAdminSession,
+  fetchBotRiskMonitor,
   fetchBotTelemetryOverview,
   fetchDexSettings,
   listAdminChains,
@@ -14,6 +16,7 @@ import {
   listTokenLists,
   removeFeaturedToken,
   removeTokenList,
+  resetBotCircuitBreaker,
   updateBotRiskConfig,
   updateDexSettings,
   updateTokenList,
@@ -23,7 +26,9 @@ import {
 import type {
   AdminChainInput,
   BotRiskConfigInput,
+  CircuitBreakerType,
   FeaturedTokenInput,
+  ShadowSizingEvaluateInput,
   TokenListInput,
 } from "@/lib/adminSchemas";
 
@@ -171,6 +176,35 @@ export function useBotTelemetry(enabled = true) {
   });
 
   return { overview, saveRiskConfig, ackAlert };
+}
+
+export function useRiskMonitor(enabled = true) {
+  const qc = useQueryClient();
+  const monitor = useQuery({
+    queryKey: ["riskMonitor"],
+    queryFn: () => fetchBotRiskMonitor(),
+    staleTime: 15_000,
+    refetchInterval: enabled ? 20_000 : false,
+    retry: false,
+    enabled,
+  });
+
+  const resetBreaker = useMutation({
+    mutationFn: ({
+      breakerType,
+      targetState,
+    }: {
+      breakerType: CircuitBreakerType;
+      targetState: "half_open" | "closed";
+    }) => resetBotCircuitBreaker(breakerType, targetState),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["riskMonitor"] }),
+  });
+
+  const evaluateSizing = useMutation({
+    mutationFn: (input: ShadowSizingEvaluateInput) => evaluateShadowKellySizing(input),
+  });
+
+  return { monitor, resetBreaker, evaluateSizing };
 }
 
 // ============================================================================

@@ -206,3 +206,99 @@ export const BotTelemetryOverviewSchema = z.object({
   risk_config: BotRiskConfigSchema,
 });
 export type BotTelemetryOverview = z.infer<typeof BotTelemetryOverviewSchema>;
+
+// ============================================================================
+// Shadow Risk Monitoring, Circuit Breakers & Advisory Kelly Sizing
+// ============================================================================
+
+export const CircuitBreakerTypeSchema = z.enum([
+  "win_rate",
+  "drawdown",
+  "gas_cost",
+  "consecutive_failures",
+  "volatility_spike",
+  "execution_failures",
+  "anomalous_slippage",
+]);
+export type CircuitBreakerType = z.infer<typeof CircuitBreakerTypeSchema>;
+
+export const CircuitBreakerStateSchema = z.enum(["closed", "open", "half_open"]);
+export type CircuitBreakerState = z.infer<typeof CircuitBreakerStateSchema>;
+
+export const RiskDataQualitySchema = z.enum(["OK", "INSUFFICIENT_DATA", "STALE_DATA"]);
+export type RiskDataQuality = z.infer<typeof RiskDataQualitySchema>;
+
+export const CircuitBreakerRowSchema = z.object({
+  breaker_type: CircuitBreakerTypeSchema,
+  state: CircuitBreakerStateSchema,
+  triggered_at: z.string().nullable(),
+  trigger_reason: z.string().nullable(),
+  trigger_value: z.number().nullable(),
+  threshold_value: z.number().nullable(),
+  recovery_attempts: z.number().int().nonnegative(),
+  last_reset_at: z.string().nullable(),
+  updated_at: z.string(),
+});
+export type CircuitBreakerRow = z.infer<typeof CircuitBreakerRowSchema>;
+
+export const ShadowKellyRecommendationSchema = z.object({
+  mode: z.literal("shadow"),
+  executionAuthority: z.literal(false),
+  cannotOverrideExecution: z.literal(true),
+  timestamp: z.string(),
+  dataQuality: RiskDataQualitySchema,
+  rawFractionalKelly: z.number(),
+  drawdownAdjustedKelly: z.number(),
+  regimeMultiplier: z.number(),
+  hardCapFraction: z.number(),
+  recommendedFraction: z.number(),
+  clampedByHardCap: z.boolean(),
+  clampedByDrawdown: z.boolean(),
+  explanation: z.string(),
+});
+export type ShadowKellyRecommendation = z.infer<typeof ShadowKellyRecommendationSchema>;
+
+export const RiskObservabilityMetricsSchema = z.object({
+  sampleCount: z.number().int().nonnegative(),
+  attemptedCount: z.number().int().nonnegative(),
+  landedCount: z.number().int().nonnegative(),
+  landingRate: z.number().nullable(),
+  failureBurstCount: z.number().int().nonnegative(),
+  failureBurstRate: z.number().nullable(),
+  consecutiveFailures: z.number().int().nonnegative(),
+  gasToProfitRatio: z.number().nullable(),
+  totalProfitUsd: z.number(),
+  totalGasUsd: z.number(),
+  peakBalanceUsd: z.number(),
+  currentBalanceUsd: z.number(),
+  drawdownPct: z.number(),
+  meanSlippageDeviationBps: z.number().nullable(),
+  maxSlippageDeviationBps: z.number().nullable(),
+  latestOutcomeAt: z.string().nullable(),
+});
+
+export const ShadowRiskMonitorSchema = z.object({
+  mode: z.literal("shadow"),
+  executionAuthority: z.literal(false),
+  cannotOverrideExecution: z.literal(true),
+  timestamp: z.string(),
+  dataQuality: RiskDataQualitySchema,
+  advisoryTradingAllowed: z.boolean(),
+  openBreakerCount: z.number().int().nonnegative(),
+  halfOpenBreakerCount: z.number().int().nonnegative(),
+  metrics: RiskObservabilityMetricsSchema,
+  breakers: z.array(CircuitBreakerRowSchema),
+  advisoryKelly: ShadowKellyRecommendationSchema,
+  explanation: z.string(),
+});
+export type ShadowRiskMonitor = z.infer<typeof ShadowRiskMonitorSchema>;
+
+export const ShadowSizingEvaluateInputSchema = z.object({
+  edge: z.number().finite().min(-10).max(10),
+  variance: z.number().finite().min(0).max(100),
+  sampleCount: z.number().int().min(0).max(1_000_000),
+  kellyFraction: z.number().finite().min(0.01).max(1),
+  maxDrawdownPct: z.number().finite().min(0.01).max(0.5),
+  regime: z.enum(["bull_low_vol", "bull_high_vol", "sideways", "bear_low_vol", "bear_high_vol"]),
+});
+export type ShadowSizingEvaluateInput = z.infer<typeof ShadowSizingEvaluateInputSchema>;

@@ -6,6 +6,18 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 
+import {
+  ALL_CIRCUIT_BREAKER_TYPES,
+  defaultBreakerRow,
+  evaluateShadowRisk,
+  type CircuitBreakerRow,
+  type CircuitBreakerState,
+  type CircuitBreakerType,
+  type MarketRegime,
+  type ShadowRiskEvaluation,
+  type TradeOutcomeRecord,
+} from './risk-engine.js'
+
 export type BotType = 'arbitrage' | 'stock_ml' | 'stock_rl' | 'custom'
 export type BotRunStatus = 'running' | 'stopped' | 'error'
 export type SignalAction = 'buy' | 'sell' | 'hold'
@@ -80,6 +92,7 @@ export interface AggregatedSignal {
 const HEARTBEAT_TTL_MS = 5 * 60_000
 const MAX_SIGNAL_ROWS = 2_000
 const MAX_ALERT_ROWS = 500
+const MAX_OUTCOME_ROWS = 2_000
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS bot_status (
@@ -135,6 +148,32 @@ CREATE TABLE IF NOT EXISTS bot_risk_config (
   weight_stock_ml REAL NOT NULL DEFAULT 0.3,
   weight_stock_rl REAL NOT NULL DEFAULT 0.4,
   weight_custom REAL NOT NULL DEFAULT 0.25,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_trade_outcomes (
+  id TEXT PRIMARY KEY,
+  timestamp TEXT NOT NULL,
+  timestamp_ms INTEGER NOT NULL,
+  bot_id TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  attempted INTEGER NOT NULL DEFAULT 1,
+  landed INTEGER NOT NULL DEFAULT 0,
+  profit_usd REAL NOT NULL DEFAULT 0,
+  gas_cost_usd REAL NOT NULL DEFAULT 0,
+  actual_slippage_bps REAL NOT NULL DEFAULT 0,
+  expected_slippage_bps REAL NOT NULL DEFAULT 0,
+  metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_bot_trade_outcomes_ts ON bot_trade_outcomes (timestamp_ms DESC);
+CREATE TABLE IF NOT EXISTS bot_circuit_breakers (
+  breaker_type TEXT PRIMARY KEY,
+  state TEXT NOT NULL DEFAULT 'closed',
+  triggered_at TEXT,
+  trigger_reason TEXT,
+  trigger_value REAL,
+  threshold_value REAL,
+  recovery_attempts INTEGER NOT NULL DEFAULT 0,
+  last_reset_at TEXT,
   updated_at TEXT NOT NULL
 );
 `
@@ -647,5 +686,216 @@ export class BotTelemetryStore {
       aggregates,
       risk_config,
     }
+  }
+
+  // ── Shadow Risk Monitoring & Circuit Breakers (Advisory Only) ──────────────
+
+  private loadBreakerMap(now = new Date()): Map<CircuitBreakerType, CircuitBreakerRow> {
+    const rows = this.db.prepare('SELECT * FROM bot_circuit_breakers').all() as Array<{
+      breaker_type: CircuitBreakerType
+      state: CircuitBreakerState
+      triggered_at: string | null
+      trigger_reason: string | null
+      trigger_value: number | null
+      threshold_value: number | null
+      recovery_attempts: number
+      last_reset_at: string | null
+      updated_at: string
+    }>
+    const map = new Map<CircuitBreakerType, CircuitBreakerRow>()
+    for (const type of ALL_CIRCUIT_BREAKER_TYPES) {
+      map.set(type, defaultBreakerRow(type, now))
+    }
+    for (const row of rows) {
+      if (ALL_CIRCUIT_BREAKER_TYPES.includes(row.breaker_type)) {
+        map.set(row.breaker_type, row)
+      }
+    }
+    return map
+  }
+
+  private saveBreakerRows(rows: readonly CircuitBreakerRow[]): void {
+    const stmt = this.db.prepare(
+      `INSERT INTO bot_circuit_breakers (
+        breaker_type, state, triggered_at, trigger_reason, trigger_value,
+        threshold_value, recovery_attempts, last_reset_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(breaker_type) DO UPDATE SET
+        state = excluded.state,
+        triggered_at = excluded.triggered_at,
+        trigger_reason = excluded.trigger_reason,
+        trigger_value = excluded.trigger_value,
+        threshold_value = excluded.threshold_value,
+        recovery_attempts = excluded.recovery_attempts,
+        last_reset_at = excluded.last_reset_at,
+        updated_at = excluded.updated_at`,
+    )
+    for (const row of rows) {
+      stmt.run(
+        row.breaker_type,
+        row.state,
+        row.triggered_at,
+        row.trigger_reason,
+        row.trigger_value,
+        row.threshold_value,
+        row.recovery_attempts,
+        row.last_reset_at,
+        row.updated_at,
+      )
+    }
+  }
+
+  listTradeOutcomes(limit = 500): TradeOutcomeRecord[] {
+    const safeLimit = Math.min(MAX_OUTCOME_ROWS, Math.max(1, Math.trunc(limit)))
+    const rows = this.db
+      .prepare('SELECT * FROM bot_trade_outcomes ORDER BY timestamp_ms DESC LIMIT ?')
+      .all(safeLimit) as Array<{
+      id: string
+      timestamp: string
+      timestamp_ms: number
+      bot_id: string
+      symbol: string
+      attempted: number
+      landed: number
+      profit_usd: number
+      gas_cost_usd: number
+      actual_slippage_bps: number
+      expected_slippage_bps: number
+      metadata_json: string
+    }>
+    return rows.reverse().map((row) => ({
+      id: row.id,
+      timestamp: row.timestamp,
+      timestamp_ms: row.timestamp_ms,
+      bot_id: row.bot_id,
+      symbol: row.symbol,
+      attempted: row.attempted === 1,
+      landed: row.landed === 1,
+      profit_usd: row.profit_usd,
+      gas_cost_usd: row.gas_cost_usd,
+      actual_slippage_bps: row.actual_slippage_bps,
+      expected_slippage_bps: row.expected_slippage_bps,
+      metadata: parseMeta(row.metadata_json),
+    }))
+  }
+
+  recordTradeOutcome(
+    input: {
+      botId: string
+      symbol: string
+      attempted?: boolean | undefined
+      landed: boolean
+      profitUsd: number
+      gasCostUsd: number
+      actualSlippageBps?: number | undefined
+      expectedSlippageBps?: number | undefined
+      volatilityRatio?: number | null | undefined
+      regime?: MarketRegime | undefined
+      metadata?: Record<string, unknown> | undefined
+    },
+    now = new Date(),
+  ): { outcome: TradeOutcomeRecord; riskMonitor: ShadowRiskEvaluation } {
+    const id = randomUUID()
+    const ts = now.toISOString()
+    const tsMs = now.getTime()
+    const symbol = input.symbol.trim().toUpperCase()
+    const attempted = input.attempted ?? true
+    const actualSlip = input.actualSlippageBps ?? 0
+    const expectedSlip = input.expectedSlippageBps ?? 0
+    const meta = input.metadata ?? {}
+
+    this.db
+      .prepare(
+        `INSERT INTO bot_trade_outcomes (
+          id, timestamp, timestamp_ms, bot_id, symbol, attempted, landed,
+          profit_usd, gas_cost_usd, actual_slippage_bps, expected_slippage_bps, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        ts,
+        tsMs,
+        input.botId.trim(),
+        symbol,
+        attempted ? 1 : 0,
+        input.landed ? 1 : 0,
+        input.profitUsd,
+        input.gasCostUsd,
+        actualSlip,
+        expectedSlip,
+        JSON.stringify(meta),
+      )
+
+    this.db
+      .prepare(
+        `DELETE FROM bot_trade_outcomes WHERE id NOT IN (
+          SELECT id FROM bot_trade_outcomes ORDER BY timestamp_ms DESC LIMIT ?
+        )`,
+      )
+      .run(MAX_OUTCOME_ROWS)
+
+    const outcome: TradeOutcomeRecord = {
+      id,
+      timestamp: ts,
+      timestamp_ms: tsMs,
+      bot_id: input.botId.trim(),
+      symbol,
+      attempted,
+      landed: input.landed,
+      profit_usd: input.profitUsd,
+      gas_cost_usd: input.gasCostUsd,
+      actual_slippage_bps: actualSlip,
+      expected_slippage_bps: expectedSlip,
+      metadata: meta,
+    }
+
+    const riskMonitor = this.evaluateRiskMonitor({
+      volatilityRatio: input.volatilityRatio ?? null,
+      regime: input.regime ?? 'sideways',
+      now,
+    })
+
+    return { outcome, riskMonitor }
+  }
+
+  evaluateRiskMonitor(
+    opts: { volatilityRatio?: number | null; regime?: MarketRegime; now?: Date } = {},
+  ): ShadowRiskEvaluation {
+    const now = opts.now ?? new Date()
+    const cfg = this.getRiskConfig()
+    const outcomes = this.listTradeOutcomes(500)
+    const existing = this.loadBreakerMap(now)
+    const evaluation = evaluateShadowRisk(outcomes, existing, {
+      hardMaxPositionPct: cfg.max_position_size_pct,
+      hardMaxTotalExposurePct: cfg.max_total_exposure_pct,
+      hardMaxDailyLossPct: cfg.max_daily_loss_pct,
+      volatilityRatio: opts.volatilityRatio ?? null,
+      regime: opts.regime ?? 'sideways',
+      now,
+    })
+    this.saveBreakerRows(evaluation.breakers)
+    return evaluation
+  }
+
+  resetCircuitBreaker(
+    breakerType: CircuitBreakerType,
+    targetState: 'half_open' | 'closed' = 'half_open',
+    now = new Date(),
+  ): CircuitBreakerRow {
+    const map = this.loadBreakerMap(now)
+    const cur = map.get(breakerType) ?? defaultBreakerRow(breakerType, now)
+    const nowIso = now.toISOString()
+    const updated: CircuitBreakerRow = {
+      ...cur,
+      state: targetState,
+      recovery_attempts: cur.recovery_attempts + 1,
+      last_reset_at: nowIso,
+      updated_at: nowIso,
+      ...(targetState === 'closed'
+        ? { triggered_at: null, trigger_reason: null, trigger_value: null }
+        : {}),
+    }
+    this.saveBreakerRows([updated])
+    return updated
   }
 }

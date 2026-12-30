@@ -7,6 +7,7 @@ import { createSiweMessage } from "viem/siwe";
 import { useAccount, useSignMessage } from "wagmi";
 
 import { BotTelemetryCard } from "@/components/admin/BotTelemetryCard";
+import { RiskSafeguardsCard } from "@/components/admin/RiskSafeguardsCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -76,7 +77,13 @@ export default function Admin() {
 
   const refreshAuth = (): void => {
     void queryClient.invalidateQueries({ queryKey: ADMIN_SESSION_KEY });
-    for (const key of ["dexSettings", "featuredTokens", "tokenLists", "botTelemetry"]) {
+    for (const key of [
+      "dexSettings",
+      "featuredTokens",
+      "tokenLists",
+      "botTelemetry",
+      "riskMonitor",
+    ]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
   };
@@ -670,6 +677,9 @@ export default function Admin() {
 
         {/* Multi-bot telemetry, signal ensemble, risk limits & alerts */}
         <BotTelemetryCard signedIn={signedIn} />
+
+        {/* Shadow-only MEV circuit breakers & advisory Fractional Kelly monitor */}
+        <RiskSafeguardsCard signedIn={signedIn} />
       </div>
 
       {/* Save-All (settings have a dedicated save; this mirrors that CTA) */}

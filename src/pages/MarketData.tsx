@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { EquityBenchmarks } from "@/components/market-data/EquityBenchmarks";
+import { MarketIntelligenceCard } from "@/components/market-data/MarketIntelligenceCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -235,6 +236,8 @@ export default function MarketData() {
       </nav>
 
       <EquityBenchmarks />
+
+      <MarketIntelligenceCard selectedAsset={selected} />
 
       <Card className="bg-white/80 backdrop-blur-sm">
         <CardHeader className="flex flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
