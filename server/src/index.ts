@@ -1,5 +1,6 @@
 // server/src/index.ts
 import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
 import { Hono } from 'hono'
 import { createPublicClient, http } from 'viem'
 import { base } from 'viem/chains'
@@ -28,6 +29,7 @@ import { mountSupabaseDbWebhook } from './routes/webhooks/supabase_db.js'
 import { normalizeIp } from './utils/ip.js'
 // env & middleware
 import { env } from './env.js'
+import { handleChainProbe } from './chains/probe.js'
 
 const app = new Hono()
 
@@ -53,6 +55,10 @@ app.get('/api/block', (c) => c.json({ ok: true, now: Date.now() }))
 
 // ----- Health -----
 mountHealth(app)
+
+// Chain directory probes use a curated HTTPS allowlist and pinned public DNS.
+app.all('/api/chains/probe', (c) => handleChainProbe(c.req.raw,
+  getConnInfo(c).remote.address ?? 'unknown'))
 
 // ----- Prices with rate limiting -----
 app.use(

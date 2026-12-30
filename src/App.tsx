@@ -41,6 +41,9 @@ const DexStaking = lazy(() => import("./pages/DexStaking"));
 const Arbitrage = lazy(() => import("./pages/Arbitrage"));
 const MarketData = lazy(() => import("./pages/MarketData"));
 const Markets = lazy(() => import("./pages/Markets"));
+const Chains = lazy(() => import("./pages/Chains"));
+const ChainDetail = lazy(() => import("./pages/ChainDetail"));
+const ChainsDashboard = lazy(() => import("./pages/ChainsDashboard"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const Agents = lazy(() => import("./pages/Agents"));
 const AgentAssistant = lazy(() => import("./pages/AgentAssistant"));
@@ -227,6 +230,9 @@ export const AppRoutes = (): JSX.Element => (
     <Suspense fallback={<div className="p-6 text-center text-sm text-gray-600">Loading…</div>}>
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/chains" element={<Chains />} />
+        <Route path="/chains/dashboard" element={<ChainsDashboard />} />
+        <Route path="/chains/:chain" element={<ChainDetail />} />
         <Route path="/classic" element={<Swap />} />
         <Route path="/swap/compare" element={<Swap />} />
         <Route path="/swap" element={<Swap />} />

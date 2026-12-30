@@ -36,6 +36,8 @@
     "src/lib/base-rpc.ts",
     "scripts/add-fba-liquidity.ts",
     "api/**/*.ts",
-    "server/src/routes/paymaster-service.ts"
+    "server/src/routes/paymaster-service.ts",
+    "server/src/chains/probe.ts",
+    "server/src/chains/registry.json"
   ]
 }

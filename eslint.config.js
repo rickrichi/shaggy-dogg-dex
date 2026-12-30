@@ -44,6 +44,7 @@ export default tseslint.config(
       ".browser-profile/**",
       ".tmp/**",
       "dogfood-output/**",
+      ".claude/worktrees/**",
       "test-results/**",
       "**/*.d.ts",
       "**/*.config.js",

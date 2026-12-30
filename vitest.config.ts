@@ -49,6 +49,9 @@ export default defineConfig({
     ],
     exclude: [
       '**/node_modules/**',
+      '**/.claude/worktrees/**',
+      '.tmp/**',
+      'dogfood-output/**',
       // API server tests run in Node via server/vitest.config.ts (npm --prefix server test)
       'server/**',
       'dist/',

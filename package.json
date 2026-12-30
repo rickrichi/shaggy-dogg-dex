@@ -4,6 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "chains:sync": "node scripts/sync-chainlist.mjs",
+    "chains:verify": "tsx --tsconfig server/tsconfig.json server/src/chains/verify.ts",
     "agents:docs": "node scripts/build-agent-docs.mjs",
     "agents:dev": "tsx --tsconfig agents/tsconfig.json --env-file=agents/.env agents/main.ts",
     "agents:build": "tsup --config agents/tsup.config.ts",

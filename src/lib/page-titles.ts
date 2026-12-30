@@ -25,6 +25,8 @@ const pageNames: Record<string, string> = {
   "/stake/paymaster": "ERC-4337 Gas Paymaster",
   "/launchpad/paymaster": "ERC-4337 Gas Paymaster",
   "/markets": "Markets",
+  "/chains": "Chain Directory",
+  "/chains/dashboard": "Network Dashboard",
   "/market-data": "Market Data",
   "/mev": "MEV Bots",
   "/v4": "Uniswap v4",
@@ -51,6 +53,7 @@ export function getPageTitle(pathname: string): string {
   const path = pathname.toLowerCase().replace(/\/+$/, "") || "/";
   const arbitrage = path.match(/^\/(?:launchpad\/)?arbitrage(?:\/([^/]+))?(?:\/([^/]+))?$/);
   let name = pageNames[path] || "Page Not Found";
+  if (/^\/chains\/\d+$/.test(path)) name = `Chain ${path.split("/")[2]} · Network Explorer`;
   if (path.startsWith("/agents/review/")) name = "Review Agent Transaction";
   if (arbitrage) {
     name = arbitrageNames[arbitrage[1] || "matrix"] || "Arbitrage";

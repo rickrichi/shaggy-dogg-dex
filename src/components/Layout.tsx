@@ -13,6 +13,7 @@ import {
   Layers,
   LineChart,
   Menu,
+  Network,
   PieChart,
   Radio,
   Rocket,
@@ -61,6 +62,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "Markets",
     items: [
       { name: "Markets", href: "/markets", icon: CandlestickChart },
+      { name: "Chains", href: "/chains", icon: Network },
       { name: "DEXes", href: "/stake/dexes", icon: Waypoints },
       { name: "Market Data", href: "/market-data", icon: LineChart },
       { name: "Arbitrage", href: "/arbitrage/matrix", icon: Zap },
@@ -98,7 +100,9 @@ const NavButton = ({ item, active }: { item: NavItem; active: boolean }) => {
       asChild
       variant={active ? "default" : "ghost"}
       size="sm"
-      className={active ? "bg-gradient-to-r from-purple-600 to-pink-600 text-white" : "hover:bg-purple-100"}
+      className={
+        active ? "bg-gradient-to-r from-purple-600 to-pink-600 text-white" : "hover:bg-purple-100"
+      }
     >
       <Link to={item.href}>
         <Icon className="mr-2 size-4" />
@@ -124,6 +128,7 @@ export const Layout = ({ children }: LayoutProps) => {
   const onLiveDesk = location.pathname.startsWith("/arbitrage/live");
   const isActive = (item: NavItem) =>
     location.pathname === item.href ||
+    (item.name === "Chains" && location.pathname.startsWith("/chains/")) ||
     (item.name === "Token Studio" &&
       /^\/launchpad\/(identity|purpose|liquidity|review)\/?$/.test(location.pathname)) ||
     (item.name === "Live Desk" && onLiveDesk) ||
@@ -137,7 +142,13 @@ export const Layout = ({ children }: LayoutProps) => {
       <header className="sticky top-0 z-40 border-b border-purple-100/70 bg-white/80 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6 lg:flex-nowrap lg:px-8">
           <Link to="/" className="flex shrink-0 items-center gap-2.5">
-            <img src="/amutt-logo-256.png" alt="" width={36} height={36} className="size-9 rounded-full shadow-sm" />
+            <img
+              src="/amutt-logo-256.png"
+              alt=""
+              width={36}
+              height={36}
+              className="size-9 rounded-full shadow-sm"
+            />
             <span className="whitespace-nowrap bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-lg font-extrabold tracking-tight text-transparent">
               Shaggy Mutt
             </span>
@@ -174,7 +185,10 @@ export const Layout = ({ children }: LayoutProps) => {
                         const Icon = item.icon;
                         return (
                           <DropdownMenuItem key={item.name} asChild>
-                            <Link to={item.href} className={isActive(item) ? "font-semibold text-purple-700" : ""}>
+                            <Link
+                              to={item.href}
+                              className={isActive(item) ? "font-semibold text-purple-700" : ""}
+                            >
                               <Icon className="mr-2 size-4" />
                               {item.name}
                             </Link>
@@ -190,7 +204,12 @@ export const Layout = ({ children }: LayoutProps) => {
 
           <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="sm" className="ml-auto lg:hidden" aria-label="Open menu">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto lg:hidden"
+                aria-label="Open menu"
+              >
                 <Menu className="size-5" />
               </Button>
             </SheetTrigger>
@@ -204,7 +223,9 @@ export const Layout = ({ children }: LayoutProps) => {
               <nav className="mt-4 space-y-5" aria-label="Main">
                 {NAV_GROUPS.map((group) => (
                   <div key={group.label}>
-                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">{group.label}</p>
+                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      {group.label}
+                    </p>
                     <div className="space-y-0.5">
                       {group.items.map((item) => {
                         const Icon = item.icon;
@@ -237,9 +258,7 @@ export const Layout = ({ children }: LayoutProps) => {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
-        {children}
-      </main>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">{children}</main>
 
       <footer className="mt-auto border-t border-purple-200/50 bg-white/75 py-6 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -270,18 +289,17 @@ export const Layout = ({ children }: LayoutProps) => {
             </div>
           </div>
 
-          <div className="mt-4 rounded-xl border border-amber-200/70 bg-amber-50/80 p-3.5 text-xs leading-relaxed text-amber-900 shadow-xs">
-            <p className="font-semibold text-amber-950">
-              ⚠️ Disclaimer &amp; Risk Disclosure:
-            </p>
+          <div className="shadow-xs mt-4 rounded-xl border border-amber-200/70 bg-amber-50/80 p-3.5 text-xs leading-relaxed text-amber-900">
+            <p className="font-semibold text-amber-950">⚠️ Disclaimer &amp; Risk Disclosure:</p>
             <p className="mt-1 text-[11px] text-amber-900/90">
-              Shaggy Mutt DEX is an open-source, experimental decentralized interface for interacting
-              with smart contracts on Base. Smart contracts are provided on an &ldquo;AS-IS&rdquo;
-              basis without warranties of any kind and have not received an independent third-party audit.
-              Trading, swapping, staking, and liquidity provision involve inherent financial risks,
-              including impermanent loss, smart contract vulnerabilities, and total loss of capital.
-              Token allocations and protocol rewards are variable, non-binding, and never guaranteed.
-              Users assume full responsibility for all wallet interactions.
+              Shaggy Mutt DEX is an open-source, experimental decentralized interface for
+              interacting with smart contracts on Base. Smart contracts are provided on an
+              &ldquo;AS-IS&rdquo; basis without warranties of any kind and have not received an
+              independent third-party audit. Trading, swapping, staking, and liquidity provision
+              involve inherent financial risks, including impermanent loss, smart contract
+              vulnerabilities, and total loss of capital. Token allocations and protocol rewards are
+              variable, non-binding, and never guaranteed. Users assume full responsibility for all
+              wallet interactions.
             </p>
           </div>
         </div>
