@@ -9,7 +9,7 @@ From PowerShell in `D:\shaggy-dogg-dex`:
 This uploads the small operational helper and runs an actual SSH command, equivalent to:
 
 ```powershell
-gcloud compute ssh market-data --project=gen-lang-client-0684646719 --zone us-central1-a --command="sudo -n python3 /tmp/lumsian-positive-arbitrage.py --expected-runtime-sha256 9927b08526840cc55c99ea757d959b0389184d291a4925887618c58eaed4bcc5 --max-consecutive-failures 5"
+gcloud compute ssh market-data --project=gen-lang-client-0684646719 --zone us-central1-a --command="sudo -n python3 /tmp/lumsian-positive-arbitrage.py --expected-runtime-sha256 6d27def882fba1caff8dd074026650730a3abc3a3339020b0c0c1849da04ff5d --max-consecutive-failures 5"
 ```
 
 The default is a read-only plan. It reports numeric economic settings, compatibility with the
