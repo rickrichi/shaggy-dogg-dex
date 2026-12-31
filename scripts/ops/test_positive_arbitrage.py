@@ -47,6 +47,14 @@ class PositiveArbitrageConfigTest(unittest.TestCase):
     def test_entry_targets_active_service_bundle(self):
         self.assertEqual(ENTRY, '/app/services/arb/dist/arb.mjs')
 
+    def test_backrun_builders_validates_registered_exact_case_names(self):
+        valid_builders = 'flashbots,Titan,beaverbuild.org,Quasar,rsync,bloXroute,Eureka,JetBuilder,Bombora'
+        self.assertEqual(validate({**self.valid(), 'ARB_BACKRUN_BUILDERS': valid_builders}), [])
+        # Wrong case ('titan' vs 'Titan'), unknown builder, duplicates, and newline injection fail
+        for bad in ('titan,flashbots', 'flashbots,deprecated-xyz', 'Titan,Titan', 'Titan\nARB_MODE=live'):
+            with self.subTest(bad=bad):
+                self.assertTrue(validate({**self.valid(), 'ARB_BACKRUN_BUILDERS': bad}))
+
     def test_duplicate_financial_settings_fail_instead_of_choosing_one(self):
         with self.assertRaises(ValueError):
             parse_env('ARB_MAX_BRIBE_WEI=1\nARB_MAX_BRIBE_WEI=2\n')

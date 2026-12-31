@@ -16,13 +16,14 @@ param(
     [ValidatePattern('^[a-z0-9-]+$')]
     [string]$Zone = 'us-central1-a',
     [ValidatePattern('^[a-f0-9]{64}$')]
-    [string]$ExpectedRuntimeSha256 = '6e2b7a6ea448142a428a07ec2c314735224af3b0f8c1e4d8372fcb5e124fd567',
+    [string]$ExpectedRuntimeSha256 = '9927b08526840cc55c99ea757d959b0389184d291a4925887618c58eaed4bcc5',
     [ValidatePattern('^[0-9]+$')][string]$MinNetWeiEthereum,
     [ValidatePattern('^[0-9]+$')][string]$MinNetWeiBase,
     [ValidatePattern('^[0-9]+$')][string]$BackrunMinNetWei,
     [ValidatePattern('^[0-9]+$')][string]$MaxBribeWei,
     [ValidatePattern('^[0-9]+$')][string]$DailyLossLimitWei,
     [ValidateRange(1, 1000)][int]$MaxConsecutiveFailures = 5,
+    [ValidatePattern('^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$')][string]$BackrunBuilders,
     [switch]$Apply,
     [switch]$RestartAuthority
 )
@@ -52,6 +53,7 @@ $values = @{
     '--backrun-min-net-wei' = $BackrunMinNetWei
     '--max-bribe-wei' = $MaxBribeWei
     '--daily-loss-limit-wei' = $DailyLossLimitWei
+    '--backrun-builders' = $BackrunBuilders
 }
 foreach ($name in ($values.Keys | Sort-Object)) {
     if (-not [string]::IsNullOrEmpty($values[$name])) { $remoteArgs += @($name, $values[$name]) }

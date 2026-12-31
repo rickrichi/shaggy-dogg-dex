@@ -29,7 +29,14 @@ INTEGER_KEYS = (
 )
 FRACTION_KEYS = ('ARB_BID_FRACTION', 'ARB_BACKRUN_BID_FRACTION')
 CONTROL_KEYS = ('ARB_MAX_CONSECUTIVE_FAILURES',)
-EDITABLE = frozenset((*INTEGER_KEYS, *FRACTION_KEYS, *CONTROL_KEYS))
+BUILDER_LIST_KEYS = ('ARB_BACKRUN_BUILDERS',)
+# Exact case-sensitive builder names from live flashbots/dowg builder-registrations.json (space-free subset).
+REGISTERED_MEV_SHARE_BUILDERS = frozenset((
+    'flashbots', 'Titan', 'beaverbuild.org', 'Quasar', 'rsync', 'bloXroute',
+    'Eureka', 'JetBuilder', 'Bombora', 'Loki', 'f1b.io', 'payload',
+    'builder0x69', 'BTCS', 'Blockbeelder', 'EigenPhi', 'tbuilder', 'bobthebuilder',
+))
+EDITABLE = frozenset((*INTEGER_KEYS, *FRACTION_KEYS, *CONTROL_KEYS, *BUILDER_LIST_KEYS))
 LINE = re.compile(r'^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$')
 
 
@@ -62,6 +69,17 @@ def validate(settings: dict[str, str]) -> list[str]:
         value = settings.get(key, '')
         if not re.fullmatch(r'[0-9]+', value) or not 1 <= int(value) <= 1000:
             problems.append(key + ' must be an integer from 1 through 1000')
+    for key in BUILDER_LIST_KEYS:
+        value = settings.get(key, '')
+        if value == '':
+            continue
+        parts = value.split(',')
+        if len(parts) > 32 or len(set(parts)) != len(parts):
+            problems.append(key + ' must contain 1-32 unique comma-separated builder names')
+            continue
+        unknown = [p for p in parts if not re.fullmatch(r'[A-Za-z0-9._-]{1,40}', p) or p not in REGISTERED_MEV_SHARE_BUILDERS]
+        if unknown:
+            problems.append(key + ' contains unrecognized or wrong-case MEV-Share builders: ' + ', '.join(unknown))
     return problems
 
 
@@ -151,6 +169,7 @@ def main() -> int:
         ('max-bribe-wei', 'ARB_MAX_BRIBE_WEI'),
         ('daily-loss-limit-wei', 'ARB_DAILY_LOSS_LIMIT_WEI'),
         ('max-consecutive-failures', 'ARB_MAX_CONSECUTIVE_FAILURES'),
+        ('backrun-builders', 'ARB_BACKRUN_BUILDERS'),
     )
     for option, _ in options:
         parser.add_argument('--' + option)
@@ -171,7 +190,7 @@ def main() -> int:
     container = json.loads(docker('inspect', CONTAINER))[0]
     code = docker('exec', CONTAINER, 'cat', ENTRY)
     runtime_hash = hashlib.sha256(code).hexdigest()
-    required_controls = ('ARB_MIN_NET_WEI_', 'ARB_BACKRUN_MIN_NET_WEI', 'ARB_DAILY_LOSS_LIMIT_WEI', 'ARB_MAX_BRIBE_WEI', 'ARB_MAX_CONSECUTIVE_FAILURES')
+    required_controls = ('ARB_MIN_NET_WEI_', 'ARB_BACKRUN_MIN_NET_WEI', 'ARB_DAILY_LOSS_LIMIT_WEI', 'ARB_MAX_BRIBE_WEI', 'ARB_MAX_CONSECUTIVE_FAILURES', 'ARB_BACKRUN_BUILDERS')
     missing_controls = [key for key in required_controls if key.encode() not in code]
     if runtime_hash != args.expected_runtime_sha256:
         problems.append('Runtime hash changed; review the deployed build before applying')
@@ -179,8 +198,12 @@ def main() -> int:
         problems.append('Runtime is missing required controls: ' + ', '.join(missing_controls))
     if not container['State']['Running']:
         problems.append('Authority container is not running')
-    # Numeric whitelist only. Never emit raw config, RPC URLs, keys or live confirmations.
-    safe_current = {key: value for key, value in current.items() if key in EDITABLE and re.fullmatch(r'[0-9.]+', value)}
+    # Whitelist only. Never emit raw config, RPC URLs, keys or live confirmations.
+    safe_current = {
+        key: value for key, value in current.items()
+        if (key in EDITABLE and re.fullmatch(r'[0-9.]+', value))
+        or (key in BUILDER_LIST_KEYS and re.fullmatch(r'[A-Za-z0-9._,-]+', value))
+    }
     print(json.dumps({'mode': 'apply' if args.apply else 'plan', 'runtimeSha256': runtime_hash,
         'currentEconomicSettings': safe_current, 'changes': changes, 'validationProblems': problems,
         'liveEvidence': live_evidence(), 'restartScope': 'Shared mev-authority container and its strategies',
