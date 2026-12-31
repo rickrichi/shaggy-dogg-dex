@@ -108,7 +108,8 @@ reports/
 data/agents.sqlite*
 
 # Private notes; files already tracked under docs/ stay tracked
-/docs/
+/docs/*
+!/docs/ALPHAPLASMA_INTEGRATION.md
 
 # Persistent unattended flash-executor journals, locks and emergency stop files
 .flash-executor-state/

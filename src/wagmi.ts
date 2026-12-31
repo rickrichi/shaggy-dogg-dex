@@ -4,6 +4,7 @@ import { arbitrum, base, mainnet, optimism, polygon, sepolia } from "wagmi/chain
 import { coinbaseWallet, injected, metaMask, walletConnect } from "wagmi/connectors";
 
 import { createBaseReadTransport, goldenFleasRelayTransport } from "@/lib/base-rpc";
+import { createSafeAppConnector } from "@/lib/safe-app";
 
 import type { Config } from "wagmi";
 
@@ -98,6 +99,7 @@ const createTransport = (network: string) => {
 
 // ---------- CONNECTORS ----------
 const connectors = [
+  createSafeAppConnector(),
   injected({ target: "metaMask", shimDisconnect: true }),
   injected({ shimDisconnect: true }), // MetaMask extension + other injected wallets
   metaMask({

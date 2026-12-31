@@ -1,0 +1,12 @@
+{
+  "name": "Shaggy Mutt DEX",
+  "description": "Swap tokens, manage liquidity, and explore DeFi on Base and supported Ethereum networks.",
+  "iconPath": "amutt-logo-256.png",
+  "icons": [
+    {
+      "src": "/amutt-logo-256.png",
+      "sizes": "256x256",
+      "type": "image/png"
+    }
+  ]
+}

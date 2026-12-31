@@ -11,6 +11,13 @@ import {
 } from "./WalletConnect";
 
 const wallet = vi.hoisted(() => ({
+  account: {} as {
+    isConnected?: boolean;
+    address?: `0x${string}`;
+    chain?: { id: number; name: string };
+    connector?: { id: string };
+  },
+  disconnect: vi.fn(),
   connect: vi.fn(),
   connectors: [] as Array<{
     id: string;
@@ -25,12 +32,20 @@ const wallet = vi.hoisted(() => ({
 }));
 
 vi.mock("wagmi", () => ({
-  useAccount: () => ({ isConnected: false }),
+  useAccount: () => wallet.account,
   useBalance: () => ({}),
   useConnect: () => ({ ...wallet, isPending: false }),
-  useDisconnect: () => ({ disconnect: vi.fn() }),
+  useDisconnect: () => ({ disconnect: wallet.disconnect }),
   useSwitchChain: () => ({ switchChain: vi.fn() }),
+  useEnsName: () => ({}),
+  useEnsAvatar: () => ({}),
 }));
+
+beforeEach(() => {
+  wallet.account = { isConnected: false };
+  wallet.connectors = [];
+  wallet.connect.mockReset();
+});
 
 const connector = (id: string, provider: unknown, type = "injected") => ({
   id,
@@ -219,5 +234,77 @@ describe("WalletConnect cancel detection", () => {
     ).toBe(true);
     expect(isUserCancel(new Error("Project ID is invalid"))).toBe(false);
     expect(isUserCancel(null)).toBe(false);
+  });
+});
+
+describe("Safe App wallet connection", () => {
+  it("hides Safe when no Safe App provider is available", async () => {
+    const safe = connector("safe", undefined, "safe");
+    wallet.connectors = [safe];
+    const user = userEvent.setup();
+    render(<WalletConnect />);
+    await user.click(screen.getByRole("button", { name: "Connect Wallet" }));
+
+    await waitFor(() => expect(safe.getProvider).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /Connect Safe/ })).not.toBeInTheDocument();
+  });
+
+  it("connects the hosting Safe without selecting another connector", async () => {
+    const safe = connector("safe", { request: vi.fn() }, "safe");
+    const metamask = connector("metaMask", { isMetaMask: true });
+    wallet.connectors = [metamask, safe];
+    const user = userEvent.setup();
+    render(<WalletConnect />);
+    await user.click(screen.getByRole("button", { name: "Connect Wallet" }));
+    await user.click(await screen.findByRole("button", { name: /Connect Safe/ }));
+
+    expect(wallet.connect).toHaveBeenCalledWith({ connector: safe }, expect.any(Object));
+  });
+
+  it("keeps other wallet options usable after a failed Safe handshake", async () => {
+    const safe = connector("safe", undefined, "safe");
+    safe.getProvider.mockRejectedValue(new Error("Safe handshake timed out"));
+    wallet.connectors = [safe, connector("metaMask", { isMetaMask: true })];
+
+    await selectMetaMask();
+
+    expect(wallet.connect).toHaveBeenCalledWith(
+      { connector: expect.objectContaining({ id: "metaMask" }) },
+      expect.any(Object)
+    );
+    expect(screen.queryByRole("button", { name: /Connect Safe/ })).not.toBeInTheDocument();
+  });
+
+  it("displays Safe connection failures in the wallet picker", async () => {
+    wallet.connectors = [connector("safe", {}, "safe")];
+    wallet.connect.mockImplementation((_args, callbacks) => {
+      callbacks.onError(new Error("Safe connection rejected"));
+    });
+    const user = userEvent.setup();
+    render(<WalletConnect />);
+    await user.click(screen.getByRole("button", { name: "Connect Wallet" }));
+    await user.click(await screen.findByRole("button", { name: /Connect Safe/ }));
+
+    expect(await screen.findByText("Safe connection rejected")).toBeVisible();
+    expect(screen.getByRole("dialog")).toBeVisible();
+  });
+
+  it("shows a Safe's fixed network and supports disconnect without unsupported wallet actions", async () => {
+    wallet.account = {
+      isConnected: true,
+      address: "0x1234567890123456789012345678901234567890",
+      chain: { id: 1, name: "Ethereum" },
+      connector: { id: "safe" },
+    };
+    const user = userEvent.setup();
+    render(<WalletConnect />);
+
+    expect(screen.getByText("Safe")).toBeVisible();
+    expect(screen.getByText("Open a Base Safe to use Base features.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Switch to Base" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ SD" })).not.toBeInTheDocument();
+    expect(screen.getByText("Balance unavailable")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Disconnect wallet" }));
+    expect(wallet.disconnect).toHaveBeenCalled();
   });
 });

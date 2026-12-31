@@ -11,6 +11,7 @@ import {
   LogOut,
   QrCode,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Wallet,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { WalletIdentity } from "@/components/wallet/WalletIdentity";
 
 const CANONICAL_DAPP_HOST = "dex.lumsian.com";
 
@@ -92,7 +94,7 @@ export const WalletConnect = () => {
   const { connect, connectors, error, isPending } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain, isPending: isSwitchingChain } = useSwitchChain();
-  const { data: balance } = useBalance({ address });
+  const { data: balance, isPending: isBalancePending } = useBalance({ address });
 
   const [isOpen, setIsOpen] = useState(false);
   const [showQrView, setShowQrView] = useState(false);
@@ -104,6 +106,7 @@ export const WalletConnect = () => {
   const [showExtensionHelp, setShowExtensionHelp] = useState(false);
   const [isMetaMaskInjected, setIsMetaMaskInjected] = useState(false);
   const [isCheckingExtension, setIsCheckingExtension] = useState(false);
+  const [isSafeAvailable, setIsSafeAvailable] = useState(false);
 
   const isElectron =
     typeof window !== "undefined" &&
@@ -127,6 +130,25 @@ export const WalletConnect = () => {
   const coinbaseConnector = connectors.find(
     (c) => c.id === "coinbaseWalletSDK" || c.name.toLowerCase().includes("coinbase")
   );
+  const safeConnector = connectors.find((c) => c.id === "safe");
+  const isSafeConnected = activeConnector?.id === "safe";
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsSafeAvailable(false);
+    // The Safe connector only returns a provider after a Safe App iframe handshake.
+    void safeConnector?.getProvider().then(
+      (provider) => {
+        if (!cancelled) setIsSafeAvailable(Boolean(provider));
+      },
+      () => {
+        if (!cancelled) setIsSafeAvailable(false);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [safeConnector, isOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -338,6 +360,19 @@ export const WalletConnect = () => {
     );
   };
 
+  const handleConnectSafe = () => {
+    if (!safeConnector || !isSafeAvailable) return;
+    setConnectError(null);
+    setShowExtensionHelp(false);
+    connect(
+      { connector: safeConnector },
+      {
+        onSuccess: () => setIsOpen(false),
+        onError: (err) => setConnectError(err.message || "Safe connection failed."),
+      }
+    );
+  };
+
   // Open the DEX in default browser for desktop users wanting their browser extension
   const handleOpenInBrowser = () => {
     if (typeof window !== "undefined") {
@@ -412,13 +447,10 @@ export const WalletConnect = () => {
 
   if (isConnected && address) {
     return (
-      <div className="flex items-center justify-end space-x-2">
-        <div className="flex items-center space-x-2 rounded-xl border border-purple-200 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-sm">
-          <div className="size-2.5 animate-pulse rounded-full bg-green-500" />
-          <div className="text-left">
-            <p className="text-xs font-semibold leading-none text-gray-900">
-              {address.slice(0, 6)}...{address.slice(-4)}
-            </p>
+      <div className="flex min-w-0 justify-end">
+        <div className="wallet-account-surface flex min-w-0 flex-wrap items-center gap-2 px-3 py-2">
+          <div className="min-w-0 text-left">
+            <WalletIdentity key={address} address={address} />
             <div className="mt-1 flex items-center space-x-1.5">
               <Badge
                 variant={chain?.id === 8453 ? "default" : "secondary"}
@@ -430,15 +462,23 @@ export const WalletConnect = () => {
               >
                 {chain?.id === 8453 ? "Base" : chain?.name || "Unknown Chain"}
               </Badge>
-              <span className="text-[11px] text-gray-600">
-                {balance ? parseFloat(balance.formatted).toFixed(4) : "0.0000"}{" "}
-                {balance?.symbol || "ETH"}
+              {isSafeConnected && (
+                <Badge variant="outline" className="h-4 px-1.5 py-0 text-[10px]">
+                  Safe
+                </Badge>
+              )}
+              <span className="text-[11px] text-muted-foreground">
+                {balance
+                  ? `${parseFloat(balance.formatted).toFixed(4)} ${balance.symbol}`
+                  : isBalancePending
+                    ? "Loading balance…"
+                    : "Balance unavailable"}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center space-x-1 border-l border-gray-200 pl-2">
-            {chain?.id !== 8453 && (
+          <div className="flex items-center space-x-1 border-l border-border pl-2">
+            {chain?.id !== 8453 && !isSafeConnected && (
               <Button
                 variant="default"
                 size="sm"
@@ -450,25 +490,33 @@ export const WalletConnect = () => {
                 {isSwitchingChain ? "Switching..." : "Switch to Base"}
               </Button>
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleAddSdToken}
-              title="Add SD token to wallet"
-              className="h-7 border-purple-300 bg-white/80 px-2 text-[11px] font-semibold text-purple-700 hover:bg-purple-100"
-            >
-              + SD
-            </Button>
+            {!isSafeConnected && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleAddSdToken}
+                title="Add SD token to wallet"
+                className="h-7 border-purple-300 bg-white/80 px-2 text-[11px] font-semibold text-purple-700 hover:bg-purple-100"
+              >
+                + SD
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
               onClick={() => disconnect()}
               title="Disconnect Wallet"
+              aria-label="Disconnect wallet"
               className="size-7 p-0 text-gray-500 hover:bg-red-50 hover:text-red-600"
             >
               <LogOut className="size-3.5" />
             </Button>
           </div>
+          {isSafeConnected && chain?.id !== 8453 && (
+            <p className="w-full text-xs text-muted-foreground">
+              Open a Base Safe to use Base features.
+            </p>
+          )}
         </div>
       </div>
     );
@@ -692,6 +740,25 @@ export const WalletConnect = () => {
             </div>
           ) : (
             <div className="space-y-3 pt-2">
+              {isSafeAvailable && (
+                <button
+                  type="button"
+                  onClick={handleConnectSafe}
+                  disabled={isPending}
+                  className="wallet-option flex w-full items-center justify-between gap-3 p-3.5 text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <ShieldCheck className="size-5 shrink-0 text-primary" />
+                    <div>
+                      <span className="font-semibold">Connect Safe</span>
+                      <p className="text-xs text-muted-foreground">
+                        Use the Safe account hosting this app
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              )}
               {/* Option 1: MetaMask Mobile / QR Code (via WalletConnect) */}
               <button
                 type="button"

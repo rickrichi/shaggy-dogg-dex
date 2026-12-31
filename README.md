@@ -69,6 +69,10 @@ regenerate `public/whitepaper.html` and `public/whitepaper.md`.
 
 ## Quick Start
 
+Wallet connections support ENS names and avatars, plus Safe App connections. See
+[the AlphaPlasma integration guide](docs/ALPHAPLASMA_INTEGRATION.md) for the adapted
+features, hosting configuration, and Safe custom-app setup.
+
 The Lumsian agent integration adds `/agents` (documentation), `/agents/assistant`, and wallet review at `/agents/review/:planId`. See [the implementation and deployment guide](docs/AGENT_PLATFORM.md) for Console grants/OAuth, the independent DEX service, local MCP, plugin, CLI, model configuration, and rollout checks. Build the agent service separately with `npm run agents:build`.
 
 1. Install dependencies: `npm install`

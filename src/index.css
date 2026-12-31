@@ -35,6 +35,11 @@
 
     --radius: 0.5rem;
 
+    /* Selected AlphaPlasma tokens, scoped to wallet components. */
+    --wallet-radius: 16px;
+    --wallet-shadow: 0 4px 6px rgb(0 0 0 / 10%);
+    --wallet-transition: 150ms;
+
     --sidebar-background: 220 23% 95%;
     --sidebar-foreground: 215 25% 27%;
     --sidebar-primary: 221 83% 53%;
@@ -97,6 +102,47 @@
   pre,
   code {
     @apply font-mono;
+  }
+}
+
+.wallet-account-surface,
+.wallet-option {
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--wallet-radius);
+  background: hsl(var(--card));
+  color: hsl(var(--card-foreground));
+  box-shadow: var(--wallet-shadow);
+}
+
+.wallet-account-name {
+  max-width: min(36vw, 14rem);
+  font-size: clamp(0.75rem, 1.6vw, 0.875rem);
+}
+
+.wallet-option {
+  transition:
+    background-color var(--wallet-transition),
+    border-color var(--wallet-transition);
+}
+
+.wallet-option:hover:not(:disabled) {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--accent));
+}
+
+.wallet-option:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+.wallet-option:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallet-option {
+    transition: none;
   }
 }
 
